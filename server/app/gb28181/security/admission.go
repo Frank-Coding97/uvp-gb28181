@@ -26,6 +26,7 @@ type Admission struct {
 
 	mu        sync.Mutex
 	banned    map[string]time.Time
+	banHits   map[banHitKey]banHit
 	windows   map[string]windowCounter
 	conns     map[string]map[string]struct{}
 	connProps map[string]sip.TransportReadProps
@@ -44,6 +45,18 @@ type Admission struct {
 type windowCounter struct {
 	started time.Time
 	count   int
+}
+
+type banHitKey struct {
+	source    string
+	transport string
+	minute    time.Time
+}
+
+type banHit struct {
+	count int64
+	first time.Time
+	last  time.Time
 }
 
 type messageIdentity struct {
@@ -118,6 +131,15 @@ func (a *Admission) Ban(sourceIP string, expiresAt time.Time) error {
 	return nil
 }
 
+// replaceBan installs the new decision and separates hits from the old one
+// without letting the source through between decisions.
+func (a *Admission) replaceBan(source string, expiresAt time.Time) map[banHitKey]banHit {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.banned[source] = expiresAt
+	return a.takeBanHitsLocked()
+}
+
 func (a *Admission) Unban(sourceIP string) {
 	ip, err := ValidateSource(sourceIP)
 	if err != nil {
@@ -160,12 +182,16 @@ func (a *Admission) IsBanned(sourceIP string) bool {
 	now := a.clock.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	expires, ok := a.banned[ip.String()]
+	return a.isBannedLocked(ip.String(), now)
+}
+
+func (a *Admission) isBannedLocked(source string, now time.Time) bool {
+	expires, ok := a.banned[source]
 	if !ok {
 		return false
 	}
 	if !expires.IsZero() && !now.Before(expires) {
-		delete(a.banned, ip.String())
+		delete(a.banned, source)
 		return false
 	}
 	return true
@@ -181,17 +207,49 @@ func (a *Admission) RejectBannedSource(info sip.TransportReadProps) bool {
 }
 
 func (a *Admission) rejectBannedSource(info sip.TransportReadProps, policy Policy, now time.Time, source string) bool {
-	if policy.Mode == ModeObserve || !a.IsBanned(source) || policy.IsAllowlisted(source) {
+	if policy.Mode == ModeObserve {
 		return false
 	}
 	a.mu.Lock()
-	rules := a.rules
-	a.mu.Unlock()
-	if rules.IsTrustedSource(source, "", now) {
+	if !a.isBannedLocked(source, now) || policy.IsAllowlisted(source) || a.rules.IsTrustedSource(source, "", now) {
+		a.mu.Unlock()
 		return false
 	}
+	if a.banHits != nil {
+		key := banHitKey{source: source, transport: normalizedTransport(info.Transport), minute: now.UTC().Truncate(time.Minute)}
+		hit, exists := a.banHits[key]
+		if exists || len(a.banHits) < securityEventQueueCapacity {
+			hit.count++
+			if !exists || now.Before(hit.first) {
+				hit.first = now
+			}
+			if !exists || now.After(hit.last) {
+				hit.last = now
+			}
+			a.banHits[key] = hit
+			a.mu.Unlock()
+			a.dropped.Add(1)
+			return true
+		}
+	}
+	a.mu.Unlock()
 	_, _ = a.reject(info, ReasonActiveBan, source, messageIdentity{method: "UNKNOWN"}, "")
 	return true
+}
+
+func (a *Admission) takeBanHits() map[banHitKey]banHit {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.takeBanHitsLocked()
+}
+
+func (a *Admission) takeBanHitsLocked() map[banHitKey]banHit {
+	if len(a.banHits) == 0 {
+		return nil
+	}
+	hits := a.banHits
+	a.banHits = make(map[banHitKey]banHit)
+	return hits
 }
 
 // Filter is suitable for sip.TransportReadFilter. TCP/TLS reads are framed

@@ -181,7 +181,8 @@ func NewPersistentRuntime(ctx context.Context, store Store, clock Clock, agent F
 		r.mu.Unlock()
 	}
 	r.stop, r.done = make(chan struct{}), make(chan struct{})
-	r.persist = newEventPersister(store, r.clock)
+	r.persist = newEventPersister(store)
+	r.admit.banHits = make(map[banHitKey]banHit)
 	go r.runAgentMaintenance()
 	return r, nil
 }
@@ -221,10 +222,7 @@ func (r *Runtime) Record(event Event) error {
 		}
 		event.Action = ActionDrop
 		r.bans.RecordBlocked(event.SourceIP, event.Occurred)
-		recorded := r.events.Record(event)
-		if recorded && r.persist != nil && !r.persist.Enqueue(event) {
-			r.persistDropped.Add(1)
-		}
+		r.recordEvent(event)
 		r.publishCurrent()
 		return nil
 	}
@@ -232,10 +230,7 @@ func (r *Runtime) Record(event Event) error {
 	if err != nil {
 		return err
 	}
-	recorded := r.events.Record(event)
-	if recorded && r.persist != nil && !r.persist.Enqueue(event) {
-		r.persistDropped.Add(1)
-	}
+	recorded := r.recordEvent(event)
 	if !recorded && decision == nil {
 		return nil
 	}
@@ -246,12 +241,37 @@ func (r *Runtime) Record(event Event) error {
 		if !r.scorer.HasDecision(*decision) {
 			return nil
 		}
+		_, replacing := r.bans.Get(decision.SourceIP, r.clock.Now())
+		replacing = replacing && !r.Policy().IsAllowlisted(decision.SourceIP)
+		if replacing {
+			r.recordBanHits(r.admit.replaceBan(decision.SourceIP, decision.ExpiresAt()))
+		}
 		r.bans.Upsert(*decision, "auto")
-		_ = r.admit.Ban(decision.SourceIP, decision.ExpiresAt())
+		if !replacing {
+			_ = r.admit.Ban(decision.SourceIP, decision.ExpiresAt())
+		}
 		err = r.applyBan(*decision)
 	}
 	r.publishCurrent()
 	return err
+}
+
+func (r *Runtime) recordEvent(event Event) bool {
+	if event.Occurred.IsZero() {
+		event.Occurred = r.clock.Now()
+	}
+	item, ok := aggregateEvent(event)
+	if ok {
+		r.recordAggregate(item)
+	}
+	return ok
+}
+
+func (r *Runtime) recordAggregate(item EventAggregate) {
+	r.events.add(item)
+	if r.persist != nil && !r.persist.enqueue(item) {
+		r.persistDropped.Add(item.Count)
+	}
 }
 
 // applyBan persists intent before kernel enforcement; failures remain visible
@@ -479,6 +499,7 @@ func (r *Runtime) Unban(identifier, actor string) error {
 	}
 	r.scorer.Unban(item.Decision.SourceIP)
 	r.admit.Unban(item.Decision.SourceIP)
+	r.flushBanHits()
 	r.bans.Unban(item.Decision.SourceIP, actor, r.clock.Now())
 	return nil
 }
@@ -509,17 +530,46 @@ func (r *Runtime) AgentStatus() AgentStatus {
 
 func (r *Runtime) runAgentMaintenance() {
 	defer close(r.done)
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
+	agentTicker := time.NewTicker(10 * time.Second)
+	defer agentTicker.Stop()
+	hitTicker := time.NewTicker(time.Second)
+	defer hitTicker.Stop()
 	for {
 		select {
 		case <-r.stop:
+			r.enforcementMu.Lock()
+			r.flushBanHits()
+			r.enforcementMu.Unlock()
 			return
-		case <-ticker.C:
+		case <-hitTicker.C:
+			r.enforcementMu.Lock()
+			flushed := r.flushBanHits()
+			r.enforcementMu.Unlock()
+			if flushed {
+				r.publishCurrent()
+			}
+		case <-agentTicker.C:
 			_ = r.reconcileAgent()
 			r.publishCurrent()
 		}
 	}
+}
+
+// Caller holds enforcementMu to keep hit attribution ordered with ban changes.
+func (r *Runtime) flushBanHits() bool {
+	return r.recordBanHits(r.admit.takeBanHits())
+}
+
+func (r *Runtime) recordBanHits(hits map[banHitKey]banHit) bool {
+	for key, hit := range hits {
+		r.bans.recordBlocked(key.source, hit.last, hit.count)
+		r.recordAggregate(EventAggregate{
+			BucketAt: hit.first.Truncate(time.Minute), SourceIP: key.source, Transport: key.transport,
+			Method: "UNKNOWN", RiskScope: ScopeSource, Reason: ReasonActiveBan,
+			Action: ActionDrop, Count: hit.count, FirstSeenAt: hit.first, LastSeenAt: hit.last,
+		})
+	}
+	return len(hits) != 0
 }
 
 // Reconciliation also restores rules after a standalone firewall-agent restart.

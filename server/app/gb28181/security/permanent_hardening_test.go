@@ -86,10 +86,11 @@ func TestBanPersistenceFailureRetriesBeforeEnforcement(t *testing.T) {
 	require.Empty(t, agent.reconcileCalls[len(agent.reconcileCalls)-1])
 }
 func TestPersisterBacklogIsBoundedOnDatabaseFailure(t *testing.T) {
-	p := &eventPersister{clock: &fakeClock{now: time.Now()}}
+	p := &eventPersister{}
 	pending := map[string]EventAggregate{}
+	now := time.Now()
 	for i := 0; i < securityEventQueueCapacity+50; i++ {
-		p.aggregate(pending, Event{Transport: "TCP", SourceIP: "198.51.100.10", Method: fmt.Sprint(i)})
+		p.aggregate(pending, EventAggregate{Transport: "TCP", SourceIP: "198.51.100.10", Method: fmt.Sprint(i), BucketAt: now, Count: 1})
 	}
 	require.Len(t, pending, securityEventQueueCapacity)
 	require.EqualValues(t, 50, p.dropped.Load())

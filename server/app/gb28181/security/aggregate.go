@@ -36,39 +36,68 @@ func NewAggregateStore(maxKeys int) *AggregateStore {
 	return &AggregateStore{maxKeys: maxKeys, items: make(map[string]EventAggregate)}
 }
 
-func (s *AggregateStore) Record(event Event) bool {
+func aggregateEvent(event Event) (EventAggregate, bool) {
 	ip, err := ValidateSource(event.SourceIP)
 	if err != nil {
-		return false
+		return EventAggregate{}, false
 	}
 	now := event.Occurred
 	if now.IsZero() {
 		now = time.Now()
 	}
-	bucket := now.Truncate(time.Minute)
-	key := aggregateKey(bucket, ip.String(), event.DeviceID, riskScopeForEvent(event), event.Transport, event.Method, event.Reason, event.Action)
+	return EventAggregate{
+		BucketAt: now.Truncate(time.Minute), SourceIP: ip.String(), DeviceID: event.DeviceID,
+		RiskScope: riskScopeForEvent(event), Transport: event.Transport, Method: event.Method,
+		UserAgent: event.UserAgent, Reason: event.Reason, Action: event.Action,
+		Count: 1, ScoreDelta: int64(event.Score), FirstSeenAt: now, LastSeenAt: now,
+	}, true
+}
+
+func (s *AggregateStore) Record(event Event) bool {
+	item, ok := aggregateEvent(event)
+	if ok {
+		s.add(item)
+	}
+	return ok
+}
+
+func (s *AggregateStore) add(incoming EventAggregate) {
+	key := incoming.key()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, ok := s.items[key]
-	if !ok {
-		if len(s.items) >= s.maxKeys {
-			var oldest string
-			var at time.Time
-			for key, value := range s.items {
-				if at.IsZero() || value.LastSeenAt.Before(at) {
-					oldest, at = key, value.LastSeenAt
-				}
-			}
-			delete(s.items, oldest)
-			s.dropped++
-		}
-		item = EventAggregate{BucketAt: bucket, SourceIP: ip.String(), DeviceID: event.DeviceID, RiskScope: riskScopeForEvent(event), Transport: event.Transport, Method: event.Method, UserAgent: event.UserAgent, Reason: event.Reason, Action: event.Action, FirstSeenAt: now}
+	if ok {
+		item.merge(incoming)
+		s.items[key] = item
+		return
 	}
-	item.Count++
-	item.ScoreDelta += int64(event.Score)
-	item.LastSeenAt = now
-	s.items[key] = item
-	return true
+	if len(s.items) >= s.maxKeys {
+		var oldest string
+		var at time.Time
+		for key, value := range s.items {
+			if at.IsZero() || value.LastSeenAt.Before(at) {
+				oldest, at = key, value.LastSeenAt
+			}
+		}
+		delete(s.items, oldest)
+		s.dropped++
+	}
+	s.items[key] = incoming
+}
+
+func (item EventAggregate) key() string {
+	return aggregateKey(item.BucketAt, item.SourceIP, item.DeviceID, item.RiskScope, item.Transport, item.Method, item.Reason, item.Action)
+}
+
+func (item *EventAggregate) merge(incoming EventAggregate) {
+	item.Count += incoming.Count
+	item.ScoreDelta += incoming.ScoreDelta
+	if incoming.FirstSeenAt.Before(item.FirstSeenAt) {
+		item.FirstSeenAt = incoming.FirstSeenAt
+	}
+	if incoming.LastSeenAt.After(item.LastSeenAt) {
+		item.LastSeenAt = incoming.LastSeenAt
+	}
 }
 
 func (s *AggregateStore) Snapshot() []EventAggregate {
@@ -172,14 +201,20 @@ func (s *BanStore) MarkApplied(sourceIP string, at time.Time) {
 }
 
 func (s *BanStore) RecordBlocked(sourceIP string, at time.Time) {
+	s.recordBlocked(sourceIP, at, 1)
+}
+
+func (s *BanStore) recordBlocked(sourceIP string, at time.Time, count int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, ok := s.items[sourceIP]
-	if !ok || (item.Status != BanActive && item.Status != BanAgentFailed) {
+	if !ok || item.Status == BanUnbanned || at.Before(item.Decision.CreatedAt) || !item.Decision.ActiveAt(at) {
 		return
 	}
-	item.BlockedCountAfterBan++
-	item.LastBlockedAt = at
+	item.BlockedCountAfterBan += count
+	if at.After(item.LastBlockedAt) {
+		item.LastBlockedAt = at
+	}
 	s.items[sourceIP] = item
 }
 
