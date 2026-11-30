@@ -47,6 +47,8 @@ func main() {
 		err = runHTTPSRender(os.Args[2:])
 	case "ports-sync":
 		err = runPortsSync(os.Args[2:])
+	case "redis-check":
+		err = runRedisCheck(os.Args[2:])
 	case "secret-sync":
 		err = runSecretSync(os.Args[2:])
 	case "rtc-externip":
@@ -97,6 +99,7 @@ func usage() {
 		"  uvp-setup https-repair-port --root <包根> --conflict <旧端口> --fallback <新端口>",
 		"      # 端口重排后修存量 settings.json：只在落盘端口 == conflict 时改成 fallback",
 		"  uvp-setup config-get --yml <config.yml> --section S --key K   # 读段落内标量（可嵌套）",
+		"  uvp-setup redis-check --yml <config.yml>   # 验证外接 Redis 连接及认证",
 		"  uvp-setup config-set --yml <config.yml> --section S --key K --value V [--if-empty]",
 		"      # 改段落内一个标量（逐字保留其余内容）；--if-empty = 只在当前为空时才写（首启兜底）",
 		"  uvp-setup https-render --root <包根>   # 应用页面保存的 HTTPS 配置",

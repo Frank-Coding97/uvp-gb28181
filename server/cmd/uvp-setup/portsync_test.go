@@ -105,6 +105,27 @@ func TestSyncYAMLPortsIsSectionScoped(t *testing.T) {
 	}
 }
 
+func TestPortsSyncPreservesExternalRedisPort(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yml")
+	envPath := filepath.Join(dir, "config.env")
+	if err := os.WriteFile(envPath, []byte("UVP_REDIS_MODE=external\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	copyFile(t, filepath.Join(repoRoot(t), "server", "config", "config.example.yml"), path)
+	before := yamlValue(t, path, "redis", "port")
+	if err := runPortsSync([]string{"--env", envPath, "--yml", path, "--http", "51002", "--redis", "51003", "--preserve-redis"}); err != nil {
+		t.Fatal(err)
+	}
+	if after := yamlValue(t, path, "redis", "port"); after != before {
+		t.Fatalf("external Redis port changed: %q -> %q", before, after)
+	}
+	env, err := os.ReadFile(envPath)
+	if err != nil || !strings.Contains(string(env), "UVP_REDIS_MODE=external\n") {
+		t.Fatalf("external mode was lost: %v", err)
+	}
+}
+
 // TestWriteEnvFilePreservesForeignKeys 钉住「非托管键原样保留」。
 //
 // ⛔ 踩过的真事：Linux 版早期实现用 `> config.env` 全量覆盖、只写端口键，
@@ -251,8 +272,6 @@ func TestSyncZLMIniDisablesDirMenu(t *testing.T) {
 	})
 }
 
-
-//
 // ⛔ 背景：Windows 包的 config.ini 直接从 Linux 那份搬过来，里面写着
 //
 //	`bin=/usr/bin/ffmpeg` —— 在 Windows 上**永远解不开**（r19 起一直如此，

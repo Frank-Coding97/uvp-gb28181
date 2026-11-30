@@ -346,6 +346,10 @@ fi
 [ -x "$SERVER_DIR/bin/uvp-firewall-agent" ] || fail "缺少主机防火墙代理：$SERVER_DIR/bin/uvp-firewall-agent"
 [ -x "$DEPLOY_DIR/bin/redis-server" ] || fail "缺少 redis-server：$DEPLOY_DIR/bin/redis-server（先跑 deploy/standalone/build-redis.sh）"
 [ -x "$DEPLOY_DIR/bin/redis-cli" ]    || fail "缺少 redis-cli：$DEPLOY_DIR/bin/redis-cli（先跑 deploy/standalone/build-redis.sh）"
+if [ "$PKG_ARCH" = arm64 ]; then
+  grep -qx 'MALLOC=libc' "$DEPLOY_DIR/bin/redis-buildinfo.txt" 2>/dev/null \
+    || fail "ARM64 Redis 必须重新以 MALLOC=libc 构建，才能兼容 64KB 系统页"
+fi
 [ -f "$SQLITE_DIR/baseline.sql" ]     || fail "缺少 SQLite 基线：$SQLITE_DIR/baseline.sql（先跑 generate.py）"
 
 # ZLM（平台靠它推流/取流/录像，缺了整套功能跑不起来）
@@ -894,6 +898,8 @@ PORT_ZLM_RTP_RANGE="$(pkg_port_or_die UVP_ZLM_RTP_RANGE ZLM_RTP_RANGE)" || exit 
   printf 'UVP_HTTPS_PORT=%s\n' "$PORT_HTTPS"
   printf 'UVP_HTTP_PORT=%s\n' "$PORT_BACKEND"
   printf 'UVP_REDIS_PORT=%s\n' "$PORT_REDIS"
+  printf '# 外接 Redis 时设为 external，并在 config.yml 的 redis 段填写连接信息。\n'
+  printf 'UVP_REDIS_MODE=bundled\n'
   printf '# [uvp-ports] ---- 流媒体（ZLMediaKit）----\n'
   printf 'UVP_ZLM_HTTP_PORT=%s\n' "$PORT_ZLM_HTTP"
   printf 'UVP_ZLM_SSL_PORT=%s\n' "$PORT_ZLM_SSL"

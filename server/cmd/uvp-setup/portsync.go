@@ -62,11 +62,12 @@ var markerKeys = []string{
 }
 
 type portSet struct {
-	http      int
-	redis     int
-	https     int
-	nginxHTTP int
-	zlm       zlmPorts
+	http          int
+	redis         int
+	preserveRedis bool
+	https         int
+	nginxHTTP     int
+	zlm           zlmPorts
 }
 
 type zlmPorts struct {
@@ -111,6 +112,7 @@ func runPortsSync(args []string) error {
 
 	http := fs.Int("http", 0, "后端 HTTP 端口")
 	redis := fs.Int("redis", 0, "Redis 端口")
+	preserveRedis := fs.Bool("preserve-redis", false, "保留 config.yml 中的外接 Redis 端口")
 	https := fs.Int("https", 0, "nginx HTTPS 端口")
 	nginxHTTP := fs.Int("nginx-http", 0, "nginx HTTP 端口")
 	zHTTP := fs.Int("zlm-http", 0, "ZLM HTTP 端口")
@@ -132,6 +134,7 @@ func runPortsSync(args []string) error {
 	}
 	ports := portSet{
 		http: *http, redis: *redis, https: *https, nginxHTTP: *nginxHTTP,
+		preserveRedis: *preserveRedis,
 		zlm: zlmPorts{
 			http: *zHTTP, ssl: *zSSL, rtsp: *zRTSP, rtmp: *zRTMP, rtc: *zRTC,
 			signaling: *zSig, signalingSSL: *zSigSSL, srt: *zSRT, onvif: *zONVIF,
@@ -359,6 +362,9 @@ func syncYAMLPorts(path string, ports portSet) error {
 	changed := 0
 	var missed []string
 	for _, e := range edits {
+		if ports.preserveRedis && e.section == "redis" {
+			continue
+		}
 		ok, err := replaceYAMLScalar(lines, e.section, e.key, e.value)
 		if err != nil {
 			return err

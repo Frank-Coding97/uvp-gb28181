@@ -26,7 +26,7 @@
 #                            ⛔ 出 aarch64 包时设 linux/arm64，并把底座换成对应的
 #                               arm64 镜像（uvp/linux-builder:glibc217-arm64）。
 #   UVP_REDIS_VERSION        默认 7.4.9（对齐包内现版本；升版本要重跑门禁与冒烟）
-#   UVP_REDIS_MALLOC         默认 jemalloc（Linux 上 redis 自己的默认值，与包内现版本一致）
+#   UVP_REDIS_MALLOC         amd64 默认 jemalloc，arm64 默认 libc（兼容 64KB 系统页）
 #                            ⛔ 若老工具链编 jemalloc 5.3.0 失败，可用 MALLOC=libc 兜底：
 #                               UVP_REDIS_MALLOC=libc ./build-redis.sh
 #   UVP_GLIBC_MAX            默认 2.17
@@ -41,7 +41,10 @@ DEST="${1:-$SCRIPT_DIR/bin}"
 BUILDER_IMAGE="${UVP_LINUX_BUILDER_IMAGE:-uvp/linux-builder:glibc217}"
 BUILD_PLATFORM="${UVP_BUILD_PLATFORM:-linux/amd64}"
 REDIS_VERSION="${UVP_REDIS_VERSION:-7.4.9}"
-REDIS_MALLOC="${UVP_REDIS_MALLOC:-jemalloc}"
+case "$BUILD_PLATFORM" in
+  linux/arm64|linux/arm64/*) REDIS_MALLOC="${UVP_REDIS_MALLOC:-libc}" ;;
+  *) REDIS_MALLOC="${UVP_REDIS_MALLOC:-jemalloc}" ;;
+esac
 GLIBC_MAX="${UVP_GLIBC_MAX:-2.17}"
 SRC_ROOT="${UVP_REDIS_WORKDIR:-/tmp/uvp-redis-build}"
 SRC_PROVIDED="${UVP_SRCDIR:-}"
@@ -166,9 +169,10 @@ fi
 #   ⛔ 别"顺手打开" BUILD_TLS：那会退回动态链系统 OpenSSL，本脚本就白修了。
 #
 # ⛔ MALLOC：Linux 上 redis 默认用 jemalloc（静态编进二进制，不产生 .so 依赖）。
-#   包内现版本就是 jemalloc-5.3.0，这里保持一致，避免"顺手改内存分配器"带来的行为漂移。
+#   ARM64 内核可能使用 64KB 页，采用 libc 避免 jemalloc 编译期页大小限制。
 #   老工具链若编不动 jemalloc，用 UVP_REDIS_MALLOC=libc 兜底。
 cd "redis-${REDIS_VERSION}"
+make distclean > "$SRC_ROOT/clean.log" 2>&1 || fail "清理 Redis 上次构建失败（详见 $SRC_ROOT/clean.log）"
 log "make（BUILD_TLS=no，MALLOC=${REDIS_MALLOC}）"
 make -j"$(nproc 2>/dev/null || echo 2)" BUILD_TLS=no MALLOC="$REDIS_MALLOC" \
   > "$SRC_ROOT/make.log" 2>&1 || {
@@ -180,6 +184,11 @@ make -j"$(nproc 2>/dev/null || echo 2)" BUILD_TLS=no MALLOC="$REDIS_MALLOC" \
 
 [ -x src/redis-server ] || fail "产物 src/redis-server 不存在"
 [ -x src/redis-cli ]    || fail "产物 src/redis-cli 不存在"
+redis_version_output="$(src/redis-server --version)" || fail "Redis 构建产物无法运行"
+case "$redis_version_output" in
+  *"malloc=${REDIS_MALLOC}"*) ;;
+  *) fail "Redis 实际内存分配器与构建参数 ${REDIS_MALLOC} 不一致" ;;
+esac
 
 # ---------------------------------------------------------------- 装配 ----
 mkdir -p "$DEST"

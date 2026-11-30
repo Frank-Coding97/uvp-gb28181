@@ -194,7 +194,11 @@ print_port_plan() {
   det "  · 其它媒体   ${ZLM_SRT_PORT}/udp（SRT） · ${ZLM_ONVIF_PORT}/tcp（ONVIF） · ${ZLM_ICE_PORT}/udp（STUN）"
   det "  · 媒体收流   ${ZLM_RTP_RANGE} UDP+TCP（成对占用）"
   ok "仅本机，无需放行"
-  det "  · Redis      ${REDIS_PORT}/tcp（只监听 ${REDIS_BIND}）"
+  if [ "${REDIS_MODE:-bundled}" = external ]; then
+    det "  · Redis      外接实例（连接信息见 config/config.yml）"
+  else
+    det "  · Redis      ${REDIS_PORT}/tcp（只监听 ${REDIS_BIND}）"
+  fi
 
   fw="$(_firewall_hint "$fw_from" "$fw_to")"
   if [ -n "$fw" ]; then
@@ -962,6 +966,12 @@ HTTP_PORT="${UVP_HTTP_PORT:-$(read_port_env UVP_HTTP_PORT)}"
 HTTP_PORT="${HTTP_PORT:-$HTTP_PORT_DEFAULT}"
 REDIS_PORT="${UVP_REDIS_PORT:-$(read_port_env UVP_REDIS_PORT)}"
 REDIS_PORT="${REDIS_PORT:-$REDIS_PORT_DEFAULT}"
+REDIS_MODE="$(read_env_file UVP_REDIS_MODE)"
+REDIS_MODE="${REDIS_MODE:-bundled}"
+case "$REDIS_MODE" in
+  bundled|external) ;;
+  *) fail "UVP_REDIS_MODE 仅支持 bundled 或 external，请检查 config/config.env" ;;
+esac
 # ⛔ Redis 只监听回环：它没有密码，暴露到公网等于把后端的会话存储敞开。
 #   后端与 Redis 同机，走回环即可。
 REDIS_BIND="${UVP_REDIS_BIND:-127.0.0.1}"
@@ -1245,7 +1255,9 @@ check_ports_free() {
     _check_one 51000 tcp "HTTP（浏览器访问管理页面 + 明文 API）" NGINX_HTTP_PORT
   fi
   _check_one 51002 tcp "后端 HTTP（仅本机 nginx 转发）"   HTTP_PORT
-  _check_one 51003 tcp "Redis（仅回环）"                  REDIS_PORT
+  if [ "${REDIS_MODE:-bundled}" = bundled ]; then
+    _check_one 51003 tcp "Redis（仅回环）"                REDIS_PORT
+  fi
   _check_one 51004 tcp "ZLM HTTP API（平台开关流）"       ZLM_HTTP_PORT
   _check_one 51005 tcp "ZLM RTSP（设备拉流播放）"         ZLM_RTSP_PORT
   _check_one 51006 tcp "ZLM RTMP"                         ZLM_RTMP_PORT
@@ -1356,9 +1368,11 @@ check_ports_free() {
 #   轮询上限 15 秒；**超时也放行**：让随后的预检给出具体占用者，比在这里静默干等有用。
 wait_ports_released() {
   local i p busy
+  local redis_wait_port=""
+  if [ "${REDIS_MODE:-bundled}" = bundled ]; then redis_wait_port="$REDIS_PORT"; fi
   for i in $(seq 1 60); do
     busy=0
-    for p in "$NGINX_HTTP_PORT" "$NGINX_HTTPS_PORT" "$HTTP_PORT" "$REDIS_PORT" \
+    for p in "$NGINX_HTTP_PORT" "$NGINX_HTTPS_PORT" "$HTTP_PORT" "$redis_wait_port" \
              "$ZLM_HTTP_PORT" "$ZLM_RTSP_PORT" "$ZLM_RTMP_PORT" "$ZLM_SSL_PORT" \
              "$ZLM_RTC_PORT" "$ZLM_SIGNALING_PORT" "$ZLM_SIGNALING_SSL_PORT" \
              "$ZLM_ONVIF_PORT"; do
@@ -1433,7 +1447,10 @@ port_holder() {
   # 拿不到名字时，先判断是不是**本系统自己**（最常见的自占用，值得精确指认）
   case "$port" in
     "$HTTP_PORT")      printf '%s' "本包的后端（先执行 ./uvp-gb28181-ctl.sh stop）"; return 0 ;;
-    "$REDIS_PORT")     printf '%s' "本包的 Redis（先执行 ./uvp-gb28181-ctl.sh stop）";  return 0 ;;
+    "$REDIS_PORT")
+      if [ "${REDIS_MODE:-bundled}" = bundled ]; then
+        printf '%s' "本包的 Redis（先执行 ./uvp-gb28181-ctl.sh stop）"; return 0
+      fi ;;
     "$ZLM_HTTP_PORT")  printf '%s' "本包的 ZLM（先执行 ./uvp-gb28181-ctl.sh stop）";    return 0 ;;
     "$NGINX_HTTPS_PORT") printf '%s' "本包的 nginx（先执行 ./uvp-gb28181-ctl.sh stop）"; return 0 ;;
   esac
@@ -1887,10 +1904,20 @@ serve_firewall_agent() {
 # ---------------------------------------------------------------- Redis ----
 
 redis_healthy() {
+  if [ "${REDIS_MODE:-bundled}" = external ]; then
+    "$SETUP_BIN" redis-check --yml "$CONF" >/dev/null 2>&1
+    return
+  fi
   "$REDIS_CLI" -h "$REDIS_BIND" -p "$REDIS_PORT" ping 2>/dev/null | grep -q PONG
 }
 
 start_redis() {
+  if [ "${REDIS_MODE:-bundled}" = external ]; then
+    local endpoint
+    endpoint="$("$SETUP_BIN" redis-check --yml "$CONF")" || fail "外接 Redis 不可用，请检查 config/config.yml"
+    ok "外接 Redis 连接成功（${endpoint}）"
+    return 0
+  fi
   if redis_healthy; then
     log "Redis 已在运行（端口 ${REDIS_PORT}）"
     return 0
@@ -1927,6 +1954,10 @@ start_redis() {
 }
 
 stop_redis() {
+  if [ "${REDIS_MODE:-bundled}" = external ]; then
+    log "外接 Redis 由管理员维护"
+    return 0
+  fi
   # ⛔ SIGTERM 而非 kill -9：Redis 收到 SIGTERM 会先执行最后的 AOF flush
   #   再退出；kill -9 会留下需要下次启动回放的 AOF 文件。
   stop_by_pidfile "$REDIS_PID_FILE" "$REDIS_BIN" "Redis"
@@ -2880,6 +2911,9 @@ sync_ports_into_config() {
     --zlm-ice "$ZLM_ICE_PORT"
     --zlm-rtp-proxy "$ZLM_RTP_PROXY_PORT" --zlm-rtp-range "$ZLM_RTP_RANGE"
     --user-set "$user_set")
+  if [ "${REDIS_MODE:-bundled}" = external ]; then
+    args+=(--preserve-redis)
+  fi
 
   local rc=0
   "$SETUP_BIN" "${args[@]}" || rc=$?
@@ -2997,6 +3031,7 @@ case "${1:-start}" in
     #   原来所有行都是同一层级的碎句子，出了错得逐行读才知道卡在哪。
     log "阶段 1/3 · 环境检查"
     check_preconditions
+    if [ "$REDIS_MODE" = external ]; then start_redis; fi
     # ⛔⛔ 端口预检必须在**任何组件启动之前**：端口被别人占着而我们照常启动时，
     #   nginx 会连到别人的服务上，而 status 仍报「运行中」——
     #   客户看到的是别的系统的页面，全程却没有任何报错（今天真实踩到）。
@@ -3081,7 +3116,7 @@ case "${1:-start}" in
     stop_zlm
     stop_redis
     stop_firewall_agent
-    if redis_healthy || zlm_healthy || backend_healthy; then
+    if { [ "${REDIS_MODE:-bundled}" = bundled ] && redis_healthy; } || zlm_healthy || backend_healthy; then
       fail "升级停服不完整，拒绝继续备份和迁移"
     fi
     log "业务服务已停止，管理页面与升级助手继续提供升级进度"
@@ -3102,7 +3137,7 @@ case "${1:-start}" in
     #   而人还以为「服务已经停了，应该是别的东西占了端口」。
     # ⛔ 必须用 if，不能写 `x && y`：条件为假时 set -e 会把脚本直接带走。
     _still=""
-    if redis_healthy;   then _still="${_still} Redis"; fi
+    if [ "${REDIS_MODE:-bundled}" = bundled ] && redis_healthy; then _still="${_still} Redis"; fi
     if zlm_healthy;     then _still="${_still} ZLM"; fi
     if backend_healthy; then _still="${_still} 后端"; fi
     if nginx_healthy;   then _still="${_still} nginx"; fi
@@ -3147,7 +3182,15 @@ case "${1:-start}" in
     "$0" start
     ;;
   status)
-    redis_healthy    && log "Redis:  运行中（端口 ${REDIS_PORT}）"  || log "Redis:  未运行"
+    if [ "$REDIS_MODE" = external ]; then
+      if endpoint="$("$SETUP_BIN" redis-check --yml "$CONF" 2>/dev/null)"; then
+        log "Redis:  外接实例可用（${endpoint}）"
+      else
+        log "Redis:  外接实例不可用（检查 config/config.yml）"
+      fi
+    else
+      redis_healthy && log "Redis:  运行中（端口 ${REDIS_PORT}）" || log "Redis:  未运行"
+    fi
     zlm_healthy      && log "ZLM:    运行中（端口 ${ZLM_HTTP_PORT}）" || log "ZLM:    未运行"
     backend_healthy && log "后端:  运行中（端口 ${HTTP_PORT}）"    || log "后端:  未运行"
     if [ -x "$NGINX_BIN" ]; then

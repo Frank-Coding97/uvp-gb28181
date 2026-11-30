@@ -236,6 +236,14 @@ config/    全部配置（config.yml + config.env，含密钥）
 - **升级**：解压新包覆盖原目录（`data/`、`config/` 会保留），再 `restart`。
   ⚠️ 不要删 `data/` 和 `config/`。
 
+### 使用外接 Redis
+
+如已自行部署 Redis，先停止 UVP，再在 `config/config.env` 中设置 `UVP_REDIS_MODE=external`。
+在 `config/config.yml` 中设置 `server.cachetype: redis`，并填写 `redis.host`、`redis.port`、
+`redis.password`（无密码留空）及 `redis.indexdb`。执行 `./uvp-gb28181-ctl.sh start` 后会验证连接和认证。
+外接 Redis 由管理员独立管理，UVP 启停及在线升级期间保持其运行，连接配置保存在 `config/`。
+切回内置模式时先停止 UVP，将 `UVP_REDIS_MODE` 改为 `bundled`，并将 Redis 连接配置恢复为本机内置实例。
+
 如果使用 MySQL 或 PostgreSQL，升级助手会按 `config/config.yml` 生成外置数据库备份注册；备份口令不会写入注册文件。请在 `config/config.env` 或 systemd 的 `EnvironmentFile` 中显式设置
 `UVP_UPGRADE_DB_PASSWORD=<数据库备份账号口令>`，也可以用
 `UVP_UPGRADE_DB_PASSWORD_ENV=<自定义变量名>` 指定变量名。口令缺失时升级会在停服前阻断，SQLite 不需要该变量。外置备份默认最多 8 GiB；数据库更大时由管理员显式设置
