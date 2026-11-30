@@ -1,4 +1,4 @@
-import { Camera, HardDrive, Network } from "@lucide/vue";
+import { Cctv, HardDrive, Network } from "@lucide/vue";
 
 /**
  * 设备类型：IPC（摄像机）/ NVR（硬盘录像机）/ 下级国标平台。
@@ -59,7 +59,7 @@ export function normalizeDeviceType(raw?: string | null): DeviceType {
   return isDeviceType(token) ? token : DEFAULT_DEVICE_TYPE;
 }
 
-const DEVICE_TYPE_ICONS = { ipc: Camera, nvr: HardDrive, platform: Network } as const;
+const DEVICE_TYPE_ICONS = { ipc: Cctv, nvr: HardDrive, platform: Network } as const;
 
 export function deviceTypeIcon(raw?: string | null) {
   return DEVICE_TYPE_ICONS[normalizeDeviceType(raw)];

@@ -105,7 +105,7 @@ describe("ChannelSourceTree", () => {
     api.listDevices.mockImplementation(async (params: { page?: number }) => {
       const id = params.page === 2 ? 2 : 1;
       const name = id === 1 ? "一号设备" : "二号设备";
-      const item = { ...device(id, `device-${id}`, name), ...(id === 2 ? { deviceType: "platform" } : {}) };
+      const item = { ...device(id, `device-${id}`, name), deviceType: id === 2 ? "platform" : "ipc" };
       return { code: 0, data: { list: [item], total: 120, onlineTotal: 1, offlineTotal: 119 } };
     });
     api.listChannels.mockResolvedValue({ code: 0, data: { list: [channel] } });
@@ -171,7 +171,7 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.get("[data-test=device-filter-toggle]").attributes("aria-expanded")).toBe("true");
     expect(wrapper.find("[data-test=device-status-online]").exists()).toBe(true);
     expect(wrapper.text()).toContain("一号设备");
-    expect(wrapper.get('[data-node-key="root:device:1"] .tree-node svg').classes()).toContain("lucide-camera");
+    expect(wrapper.get('[data-node-key="root:device:1"] .tree-node svg').classes()).toContain("lucide-cctv");
     expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').classes()).toContain("online");
     expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').attributes("title")).toBe("在线");
     expect(wrapper.find('[data-node-key="root:device:1"] .node-status').exists()).toBe(false);
