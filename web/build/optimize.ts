@@ -15,7 +15,9 @@ const include = [
   // 只在懒加载页面里用到（s-qrcode-draw / share 页），启动扫描漏掉就会在
   // 首次打开“SIP 接入信息”时被当场发现 ⇒ Vite 临时重跑预构建 ⇒ 旧 hash 的
   // deps 请求 504（Outdated Optimize Dep）⇒ 之后所有动态 import 全都失败。
-  "qrcode"
+  "qrcode",
+  // 设备列表进入时就会加载地图依赖，启动时一并预构建。
+  "maplibre-gl"
 ];
 
 /**
