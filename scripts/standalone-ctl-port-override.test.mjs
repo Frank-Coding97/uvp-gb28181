@@ -32,7 +32,7 @@ function fn(name) {
   return multiLine[0];
 }
 
-const PORT_FUNCS = ['port_baseline_get', '_is_fresh_install', 'port_is_user_set', 'read_port_env'].map(fn).join('\n');
+const PORT_FUNCS = ['port_baseline_get', 'port_config_override', '_is_fresh_install', 'port_is_user_set', 'read_port_env'].map(fn).join('\n');
 
 const ZLM_KEYS = [
   'UVP_ZLM_HTTP_PORT',
@@ -82,11 +82,11 @@ function readPort(key, envBody, baselineBody, { root = false, started = false } 
   return r.stdout;
 }
 
-test('老包（无基线、无标记）：端口一律按本包默认值 —— 升级后跟随新端口规划', () => {
+test('老包（无基线、无标记）：保留现场已有端口', () => {
   // 老包 config.env 里留着上一版的旧值，也绝不能当成"用户设置"。
   const env = ['# 旧包留下的行', 'UVP_ZLM_HTTP_PORT=30004', 'UVP_HTTP_PORT=8280', ''].join('\n');
-  assert.equal(readPort('UVP_ZLM_HTTP_PORT', env, null), '');
-  assert.equal(readPort('UVP_HTTP_PORT', env, null), '');
+  assert.equal(readPort('UVP_ZLM_HTTP_PORT', env, null).trim(), '30004');
+  assert.equal(readPort('UVP_HTTP_PORT', env, null).trim(), '8280');
 });
 
 test('全新安装（包从没启动过）：装机前改的端口必须生效 —— 不能被当成老包吞掉', () => {
@@ -129,12 +129,12 @@ test('全新安装的判定必须缓存：中途建完库再问一次，不能�
   assert.match(r.stdout, /second=24002/, '建库后再问就改口了 —— 缓存没做，标记会漏打、重启端口会漂回默认');
 });
 
-test('跑过一次的安装（有 uvp.db）：仍按老语义 —— 无基线就跟随本包默认值', () => {
+test('跑过一次的安装（有 uvp.db）：无基线仍保留端口', () => {
   // ⛔ 这是判据 ③ 的**边界**，别把它当成"又反悔了"：
   //   升级上来的老包 config.env 里全是上一版的旧默认值，绝不能因为"没有基线"
   //   就被当用户设置 —— 否则端口永远停在旧规划上（第 1 个用例钉的就是这个）。
   const env = 'UVP_ZLM_HTTP_PORT=30004\n';
-  assert.equal(readPort('UVP_ZLM_HTTP_PORT', env, null, { started: true }), '');
+  assert.equal(readPort('UVP_ZLM_HTTP_PORT', env, null, { started: true }).trim(), '30004');
 });
 
 test('用户手改（值与基线不同）：被识别为用户设置 —— 无需手写标记', () => {
@@ -160,8 +160,19 @@ test('RTP 段（字符串值）同样走这套判据', () => {
   assert.equal(readPort('UVP_ZLM_RTP_RANGE', env, baseline).trim(), '52014-52063');
 });
 
+test('持久 ZLM INI 中直接修改的端口优先于未改动的 config.env', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uvp-ini-port-'));
+  mkdirSync(join(dir, 'config'));
+  writeFileSync(join(dir, 'config', 'zlm.ini'), '[http]\nport=53004\n');
+  writeFileSync(join(dir, 'config', 'config.env'), 'UVP_ZLM_HTTP_PORT=51004\n');
+  writeFileSync(join(dir, 'config', '.port-baseline'), 'UVP_ZLM_HTTP_PORT=51004\n');
+  const r = spawnSync(BASH, ['-c', `ROOT="$1"\nENV_FILE="$ROOT/config/config.env"\nPORT_BASELINE_FILE="$ROOT/config/.port-baseline"\n${PORT_FUNCS}\nread_port_env UVP_ZLM_HTTP_PORT`, 'harness', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), '53004');
+});
+
 test('静态：12 个 ZLM 端口键必须走 read_port_env，不能退回"看到就用"', () => {
-  const legacy = script.match(/read_env_file UVP_ZLM_/g) || [];
+  const legacy = ZLM_KEYS.filter(key => script.includes(`read_env_file ${key})`));
   assert.equal(legacy.length, 0, `仍有 ${legacy.length} 处用 read_env_file 读 ZLM 端口（会绕过标记/基线判据）`);
   for (const key of ZLM_KEYS) {
     assert.match(

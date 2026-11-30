@@ -91,7 +91,7 @@ test('reset-password 的拦截逻辑还在：config.yml 的口令被改过就拒
 
 test('reset-password 复用 uvp-setup，不再自己写哈希（跨平台同一份实现）', () => {
   const body = ctl.slice(ctl.indexOf('reset_admin_password()'));
-  assert.match(body.slice(0, 2000), /"\$SETUP_BIN" reset-admin --root "\$ROOT" --username "\$username"/,
+  assert.match(body.slice(0, 2000), /"\$SETUP_BIN" reset-admin --root "\$ROOT" --db "\$db_path" --username "\$username"/,
     'Linux 侧必须调 bin/uvp-setup reset-admin（与 Windows 同一份实现）');
   // 老版在脚本里写死 $2a$ 哈希常量并自己 UPDATE 库 —— 那正是"两个平台各写一套"的来源。
   assert.doesNotMatch(ctl, /CTL_FACTORY_HASH/,

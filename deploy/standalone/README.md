@@ -249,6 +249,10 @@ config/    全部配置（config.yml + config.env，含密钥）
 `UVP_UPGRADE_DB_PASSWORD_ENV=<自定义变量名>` 指定变量名。口令缺失时升级会在停服前阻断，SQLite 不需要该变量。外置备份默认最多 8 GiB；数据库更大时由管理员显式设置
 `UVP_UPGRADE_EXTERNAL_BACKUP_MAX_BYTES=<正整数字节数>`，容量预检会按该上限保留空间。SQL Server 可以正常启动，但当前版本不自动执行其备份或在线升级，会在停服前给出受控维护升级提示。
 
+更换数据库连接配置后，需要重启升级助手以更新备份登记。可先执行 `./uvp-gb28181-ctl.sh stop-updater`，再执行 `./uvp-gb28181-ctl.sh start-updater`。升级前会检查备份登记与当前数据库一致。
+
+ZLM 在发布目录下的录像会迁移至 `data/zlm-recordings`，既有独立绝对录像目录继续使用。在线升级保留录像目录，数据库升级备份不重复拷贝其中的大文件。
+
 ---
 
 ## 七、目录说明

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 type registeredPreflight struct {
@@ -31,7 +33,53 @@ func LoadRegisteredPreflight(path string) (func(context.Context) (PreflightSnaps
 // the helper does not reopen a mutable path after startup.
 func NewRegisteredPreflight(registration Registration) func(context.Context) (PreflightSnapshot, error) {
 	p := registeredPreflight{registration: registration, run: runPreflightCommand}
-	return p.read
+	return func(ctx context.Context) (PreflightSnapshot, error) {
+		snapshot, err := p.read(ctx)
+		if err != nil {
+			return PreflightSnapshot{}, err
+		}
+		if registration.Deployment == "standalone" || registration.Deployment == "systemd" {
+			if err := validateRegisteredDatabase(registration, snapshot.DatabaseDialect); err != nil {
+				return PreflightSnapshot{}, err
+			}
+		}
+		return snapshot, nil
+	}
+}
+
+// Backup must use the same database as the source and migration commands.
+// A running helper holds a registration snapshot until it is restarted.
+func validateRegisteredDatabase(registration Registration, dialect string) error {
+	root := registration.Standalone.Root
+	config := viper.New()
+	config.SetConfigFile(filepath.Join(root, "config", "config.yml"))
+	if err := config.ReadInConfig(); err != nil {
+		return errors.New("无法读取当前数据库配置，拒绝升级")
+	}
+	configured, err := PreflightDatabaseDialect(config)
+	if err != nil || configured != dialect {
+		return errors.New("当前数据库配置与升级预检不一致，拒绝升级")
+	}
+	stale := errors.New("数据库连接已变更，请重启升级助手以重新登记数据库后再升级")
+	if dialect == "sqlite" {
+		path := config.GetString("gormv2.sqlite.write.database")
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		if registration.DatabaseBackup != nil || filepath.Clean(path) != filepath.Clean(registration.Standalone.SQLiteDatabase) {
+			return stale
+		}
+		return nil
+	}
+	backup := registration.DatabaseBackup
+	if backup == nil {
+		return stale
+	}
+	current, enabled, err := ExternalBackupRegistrationFromConfig(config, backup.PasswordEnv, backup.MaxBackupBytes)
+	if err != nil || !enabled || *current != *backup {
+		return stale
+	}
+	return nil
 }
 
 func (p registeredPreflight) read(ctx context.Context) (PreflightSnapshot, error) {

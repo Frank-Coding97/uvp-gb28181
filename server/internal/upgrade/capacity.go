@@ -40,7 +40,11 @@ func RegisteredCapacityPreflight(layout RegisteredLayout, deployment string, run
 		}
 		var backup uint64
 		for _, name := range []string{"config", "data"} {
-			size, err := treeStorageSize(ctx, filepath.Join(layout.Root, name))
+			exclude := ""
+			if name == "data" && deployment == "standalone" {
+				exclude = filepath.Join(layout.Root, name, "zlm-recordings")
+			}
+			size, err := treeStorageSize(ctx, filepath.Join(layout.Root, name), exclude)
 			if err != nil {
 				return err
 			}
@@ -134,7 +138,7 @@ func checkCapacity(required []spaceRequirement, probe func(string) (filesystemCa
 	return nil
 }
 
-func treeStorageSize(ctx context.Context, root string) (uint64, error) {
+func treeStorageSize(ctx context.Context, root, exclude string) (uint64, error) {
 	var total uint64
 	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if errors.Is(err, os.ErrNotExist) && path == root {
@@ -142,6 +146,9 @@ func treeStorageSize(ctx context.Context, root string) (uint64, error) {
 		}
 		if err != nil {
 			return err
+		}
+		if path == exclude && info.IsDir() {
+			return filepath.SkipDir
 		}
 		if err := ctx.Err(); err != nil {
 			return err

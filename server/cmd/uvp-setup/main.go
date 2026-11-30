@@ -49,6 +49,8 @@ func main() {
 		err = runPortsSync(os.Args[2:])
 	case "redis-check":
 		err = runRedisCheck(os.Args[2:])
+	case "zlm-record-path":
+		err = runZLMRecordPath(os.Args[2:])
 	case "secret-sync":
 		err = runSecretSync(os.Args[2:])
 	case "rtc-externip":

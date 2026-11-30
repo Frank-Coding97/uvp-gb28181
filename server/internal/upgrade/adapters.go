@@ -196,6 +196,7 @@ func (a *StandaloneAdapter) Backup(ctx context.Context, record TaskRecord) error
 			if err != nil {
 				return err
 			}
+			excluded["zlm-recordings"] = struct{}{}
 			if err := copyTreeExcept(source, filepath.Join(backupRoot, name), excluded); err != nil {
 				return fmt.Errorf("backup %s: %w", name, err)
 			}
@@ -1969,6 +1970,9 @@ func copyTreeExcept(source, destination string, excluded map[string]struct{}) er
 			return err
 		}
 		if _, skip := excluded[rel]; skip {
+			if info.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		target := filepath.Join(destination, rel)

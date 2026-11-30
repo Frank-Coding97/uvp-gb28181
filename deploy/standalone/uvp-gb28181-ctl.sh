@@ -309,7 +309,7 @@ UPDATER_UNIT_NAME="uvp-gb28181-updater.service"
 #   config.env 里改，规则统一 —— 直接改值即可，**不必**再手写 UVP_USER_SET_ 标记。
 #   程序靠下面的 .port-baseline 判断"这个值是不是用户改的"：
 #     · 基线里记着上次写进去的值；文件里的值 ≠ 基线 ⇒ 认定用户手改 ⇒ 采纳并补标记；
-#     · 老包没有基线文件 ⇒ 一律按本包默认值走（与"升级后跟随新端口规划"一致）。
+#     · 老包没有基线文件 ⇒ 保留已有端口，避免升级后连接地址变化。
 #   标记仍然保留作用：它一旦写上就永久生效（基线文件丢了也不会退回默认）。
 ENV_FILE="$ROOT/config/config.env"
 # 上次落盘的端口值（由 uvp-setup ports-sync 写）。⛔ 放在 config/ 而不是 data/：
@@ -867,6 +867,49 @@ port_baseline_get() {
   sed -n "s/^$1=//p" "$PORT_BASELINE_FILE" 2>/dev/null | tail -1
 }
 
+# 已落盘的 YAML/INI 手工修改也应随升级保留。同期修改 config.env 时以它为准。
+port_config_override() {
+  local key="$1" val="$2" base="$3" section field result="" ini
+  [ -n "$base" ] && [ "$val" = "$base" ] || return 1
+  case "$key" in
+    UVP_HTTP_PORT) section=httpserver; field=port ;;
+    UVP_REDIS_PORT) section=redis; field=port ;;
+    UVP_ZLM_HTTP_PORT) section=http; field=port ;;
+    UVP_ZLM_SSL_PORT) section=http; field=sslport ;;
+    UVP_ZLM_RTSP_PORT) section=rtsp; field=port ;;
+    UVP_ZLM_RTMP_PORT) section=rtmp; field=port ;;
+    UVP_ZLM_RTC_PORT) section=rtc; field=port ;;
+    UVP_ZLM_SIGNALING_PORT) section=rtc; field=signalingPort ;;
+    UVP_ZLM_SIGNALING_SSL_PORT) section=rtc; field=signalingSslPort ;;
+    UVP_ZLM_SRT_PORT) section=srt; field=port ;;
+    UVP_ZLM_ONVIF_PORT) section=onvif; field=port ;;
+    UVP_ZLM_ICE_PORT) section=rtc; field=icePort ;;
+    UVP_ZLM_RTP_PROXY_PORT) section=rtp_proxy; field=port ;;
+    UVP_ZLM_RTP_RANGE) section=rtp_proxy; field=port_range ;;
+    *) return 1 ;;
+  esac
+  if [[ "$key" = UVP_ZLM_* ]]; then
+    [ -n "${ROOT:-}" ] || return 1
+    ini="$ROOT/config/zlm.ini"
+    [ -f "$ini" ] || return 1
+    result="$(awk -v section="[$section]" -v key="$field" '
+      {sub(/\r$/, ""); if ($0 ~ /^\[/) active=($0==section)}
+      active && index($0, key "=")==1 {print substr($0,length(key)+2); exit}' "$ini")"
+  else
+    [ -n "${BIN:-}" ] && [ -x "$BIN/uvp-setup" ] && [ -f "${CONF:-}" ] || return 1
+    result="$("$BIN/uvp-setup" config-get --yml "$CONF" --section "$section" --key "$field" 2>/dev/null)" || return 1
+  fi
+  result="${result#:}"
+  if [ "$key" = UVP_ZLM_RTP_RANGE ]; then
+    [[ "$result" =~ ^[0-9]+-[0-9]+$ ]] && [ "$result" != "$base" ] || return 1
+    printf '%s' "$result"
+    return 0
+  fi
+  case "$result" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$result" != "$base" ] && [ "$result" -ge 1 ] && [ "$result" -le 65535 ] || return 1
+  printf '%s' "$result"
+}
+
 # _is_fresh_install 判断「这一个包**从没启动过**」。
 #
 # ⛔⛔ 为什么必须单独判它（2026-11-09 在 220 上照官网教程实机演练时踩到）：
@@ -915,19 +958,14 @@ _is_fresh_install || true
 # port_is_user_set 判断某个端口键是不是「用户显式设置过」的。判据任一成立即可：
 #   ① `UVP_USER_SET_<KEY>=1` 标记（历史上手写过，或程序自动补过）；
 #   ② 文件里的值 **≠** 上次落盘基线 ⇒ 说明两次启动之间有人改过它；
-#   ③ **全新安装**（本包从没启动过、也没有基线）⇒ config.env 里的值就是现场意图。
+#   ③ 没有基线 ⇒ 保留 config.env 里的已有值。
 #
 # ⛔⛔ 为什么加 ②（2026-10-20，老板要"所有端口都能改，尤其 ZLM 那些"）：
 #   老实现只认 ① ⇒ 客户改一个端口要写**两行**（值 + 标记），漏写标记就静默失效，
 #   而且下次启动会被 ports-sync 用默认值**覆盖掉**（连痕迹都不留）。
 #   要求现场记住这个规则等于把坑留给客户 ⇒ 改成程序自己记基线、自动补标记。
 #
-# ⛔ ② 不会破坏"升级后跟随新端口规划"：老包根本没有基线文件，② 恒不成立，
-#   与既有语义逐字一致。升级上来的第一次启动仍按本包默认值走。
-#
-# ⚠️ ③ 是 2026-11-09 补的，专门堵 ② 的盲区：② 把「无基线」一律当升级，
-#   连全新装机的第一次启动也一起误伤了（客户装机前改端口 = 改了没用）。
-#   ③ 只认两个"跑过才会生成"的产物，因此**不会**让老包升级被误判成新装。
+# 已有基线时，未改动的默认端口仍可跟随新包规划。
 port_is_user_set() {
   local key="$1" val marker base
   [ -f "$ENV_FILE" ] || return 1
@@ -938,14 +976,17 @@ port_is_user_set() {
     return 0
   fi
   base="$(port_baseline_get "$key")"
+  if port_config_override "$key" "$val" "$base" >/dev/null; then
+    return 0
+  fi
   if [ -n "$base" ] && [ "$base" != "$val" ]; then
     return 0
   fi
-  # ③ 全新安装：没有基线可依，config.env 里的值就是现场要的值。
+  # ③ 没有基线可依，保留 config.env 里的已有值。
   #   ⚠️ 代价：这些值会在首次启动时被写成 UVP_USER_SET_ 标记，从而在后续升级里
   #   一直保留 —— 对现场恰恰是好事（端口不该在升级后自己变），并且基线文件丢了
   #   也不会退回默认段。
-  if [ -z "$base" ] && _is_fresh_install; then
+  if [ -z "$base" ]; then
     return 0
   fi
   return 1
@@ -953,13 +994,13 @@ port_is_user_set() {
 
 # read_port_env 读端口类配置：**只有用户设置过的才采纳**（判据见 port_is_user_set）。
 #
-# ⛔⛔ 为什么端口不能像普通键那样"看到就用"（这一轮踩了一整天才搞清）：
-#   **老包写的 config.env 里全是旧默认值**（8280/6379/443/80）。
-#   若无条件读取，客户升级包后端口永远停在旧值上 ⇒ 包里代码是新的、
-#   配置是旧的，两者**静默共存**，而且没有任何提示。
+# 通过基线识别配置变更，优先保留现场端口。
 read_port_env() {
   port_is_user_set "$1" || return 0
-  sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -1
+  local val base
+  val="$(sed -n "s/^$1=//p" "$ENV_FILE" 2>/dev/null | tail -1)"
+  base="$(port_baseline_get "$1")"
+  port_config_override "$1" "$val" "$base" || printf '%s\n' "$val"
 }
 
 HTTP_PORT="${UVP_HTTP_PORT:-$(read_port_env UVP_HTTP_PORT)}"
@@ -2066,6 +2107,7 @@ migrate_backend() {
   # accepts SQL, paths, or command text from the upgrade request.
   ensure_database
   sync_ports_into_config
+  "$SETUP_BIN" zlm-record-path --root "$ROOT" || fail "保留 ZLM 录像目录失败"
   export UVP_STANDALONE_ROOT="$ROOT"
   export UVP_VERSION_PATH="$ACTIVE_ROOT/version.json"
   export UVP_UPDATER_STATE="$UPDATER_STATE"
@@ -2809,7 +2851,15 @@ stop_zlm() {
 #   建库中途断电会留下半成品文件，只看文件存在会让后续跳过建库，
 #   表现是"文件在、库是空的"。
 ensure_database() {
-  local db_path="${UVP_DB_PATH:-./data/uvp.db}"
+  local dialect db_path
+  dialect="$(read_conf_scalar gormv2 usedbtype)"
+  [ -n "$dialect" ] || fail "数据库类型未配置（gormv2.usedbtype）"
+  if [ "$dialect" != sqlite ]; then
+    log "使用外接数据库（${dialect}）"
+    return 0
+  fi
+  db_path="$(read_conf_scalar sqlite database)"
+  [ -n "$db_path" ] || fail "SQLite 数据库路径未配置"
   local baseline="$RESOURCE/baseline/baseline.sql"
 
   [ -f "$baseline" ] || fail "缺少建库脚本 ${baseline}（包不完整？请重新解压）"
@@ -2862,11 +2912,7 @@ sync_ports_into_config() {
     REDIS_PORT="${yml_redis:-$REDIS_PORT}"
   fi
 
-  # ---- 升级兼容：老版里手工改过的 ZLM 端口 ----
-  # ⛔ 旧版对 ZLM 端口是「看到值就用」（不看标记），本版改成与主端口同一套判据
-  #   （标记 / 与基线不同）。而老实例**没有基线文件** ⇒ 首启会按本包默认值走，
-  #   客户在旧版里手工改过的媒体端口就"悄悄变回去了"。
-  #   ⇒ 不静默：只在基线不存在时逐个比一次，不同就明确告知怎么改回来。
+  # 无基线时保留旧端口；显式环境变量造成不同值时记录提示。
   if [ ! -f "$PORT_BASELINE_FILE" ]; then
     _warn_legacy_zlm_port UVP_ZLM_HTTP_PORT     "$ZLM_HTTP_PORT"
     _warn_legacy_zlm_port UVP_ZLM_SSL_PORT      "$ZLM_SSL_PORT"
@@ -2882,9 +2928,7 @@ sync_ports_into_config() {
     _warn_legacy_zlm_port UVP_ZLM_ICE_PORT      "$ZLM_ICE_PORT"
   fi
 
-  # ⛔ 只有「用户显式设过的」端口才写 UVP_USER_SET_ 标记：不带标记的老包值一律按
-  #   新默认值处理，这正好与"升级后跟着新端口规划走"的诉求一致。
-  #   判据 = 环境变量显式传入，或 port_is_user_set 认定用户改过（标记 / ≠ 基线）。
+  # 显式设置、基线差异和缺失基线的已有值都写入 UVP_USER_SET_ 标记。
   # ⭐ 2026-10-20：候选键**不再只有 4 个主端口**，ZLM 的 12 个键一并纳入 ——
   #   否则客户改过的媒体端口在换包时会被新默认值顶掉，而他改主端口却能保住。
   local user_set="" port_key
@@ -2945,6 +2989,12 @@ sync_process_authority_dir() {
   current="$(read_conf_scalar processauthority state_dir)" || current=""
   [ -n "$current" ] || return 0
   [ "$current" != "$target" ] || return 0
+  # 已存在的自定义绝对目录属于现场配置；只修正失效的历史安装路径。
+  [ -d "$current" ] && return 0
+  case "$current" in
+    */data/process-authority) ;;
+    *) return 0 ;;
+  esac
   if "$SETUP_BIN" config-set --yml "$CONF" --section processauthority \
        --key state_dir --value "$target" >/dev/null 2>&1; then
     det "进程授权目录已改指当前安装根（原值 ${current}）"
@@ -2997,7 +3047,10 @@ reset_admin_password() {
   [ -n "$username" ] || username="admin"
   # ⛔ 与 ensure_database 用**同一个表达式**取库路径（包括这个相对路径）：两个函数
   #   对"库在哪"必须永远一致，否则会出现"建库建在 A、重置改的是 B"而两边都报成功。
-  local db_path="${UVP_DB_PATH:-./data/uvp.db}"
+  [ "$(read_conf_scalar gormv2 usedbtype)" = sqlite ] || fail "外接数据库请通过数据库管理员重置账号"
+  local db_path
+  db_path="$(read_conf_scalar sqlite database)"
+  [ -n "$db_path" ] || fail "SQLite 数据库路径未配置"
 
   printf '\n'
   [ -f "$db_path" ] || fail "找不到数据库 ${db_path} —— 这台机器还没执行过 start（库里还没有账号）"
@@ -3018,7 +3071,7 @@ reset_admin_password() {
   # 语义（置 must_change_password=1、写后回读校验、清 Redis 锁定键）全在
   # uvp-setup reset-admin 里 —— 与 Windows 版**同一份实现**，不允许两边各写一套。
   local rc=0
-  "$SETUP_BIN" reset-admin --root "$ROOT" --username "$username" || rc=$?
+  "$SETUP_BIN" reset-admin --root "$ROOT" --db "$db_path" --username "$username" || rc=$?
   [ "$rc" -eq 0 ] || fail "重置口令失败（uvp-setup 退出码 ${rc}）"
 }
 
@@ -3057,6 +3110,7 @@ case "${1:-start}" in
     #   页面报的是「录像缓存服务未装配」—— 与真因完全无关。
     # ⛔ 但先要有那份**持久副本**：下面三步（secret / 端口 / 对外地址）都改它。
     ensure_zlm_ini
+    "$SETUP_BIN" zlm-record-path --root "$ROOT" || fail "保留 ZLM 录像目录失败"
     sync_zlm_secret
     # ⛔ ZLM 端口也要同步：它的真源是 config.ini，不是本脚本里的变量。
     sync_zlm_ports_ini
