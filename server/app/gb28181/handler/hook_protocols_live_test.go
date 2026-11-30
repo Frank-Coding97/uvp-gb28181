@@ -79,6 +79,11 @@ func TestOpenAPIPlaybackProtocolMediaIsolated(t *testing.T) {
 	engine := gin.New()
 	engine.POST("/play", authenticator.Middleware(playauth.HookOnPlay, handler.HookRejectAdmission), h.OnPlay)
 	engine.POST("/flow", authenticator.Middleware(playauth.HookOnFlowReport, handler.HookRejectNotification), h.OnFlowReport)
+	// Model the public node's refusal of unauthenticated file downloads while
+	// keeping its loopback management API available to this fixture.
+	engine.POST("/files", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"code": 0, "err": "unauthorized file download", "second": 0})
+	})
 	hooks := httptest.NewServer(engine)
 	defer hooks.Close()
 	hookURL := func(path string, event playauth.HookEvent) string {
@@ -124,6 +129,7 @@ port=0
 enable=1
 on_play=%s
 on_flow_report=%s
+on_http_access=%s/files
 [protocol]
 enable_hls=1
 enable_mp4=0
@@ -140,7 +146,7 @@ fmp4_demand=0
 segDur=1
 segNum=3
 segKeep=0
-`, n.MediaServerUUID, n.APISecret, ports[0], ports[1], root, ports[2], ports[3], ports[4], ports[5], hookURL("/play", playauth.HookOnPlay), hookURL("/flow", playauth.HookOnFlowReport))
+`, n.MediaServerUUID, n.APISecret, ports[0], ports[1], root, ports[2], ports[3], ports[4], ports[5], hookURL("/play", playauth.HookOnPlay), hookURL("/flow", playauth.HookOnFlowReport), hooks.URL)
 	ini := filepath.Join(root, "matrix.ini")
 	require.NoError(t, os.WriteFile(ini, []byte(config), 0600))
 	protocolLiveLaunch(t, exec.Command(binary, "-c", ini, "-s", certificate, "-l", "3", "--threads", "2", "--log-dir", filepath.Join(root, "logs")))
@@ -181,6 +187,10 @@ segKeep=0
 	var completed []playauth.OpenAPIViewerBinding
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.family == "hls" {
+				require.NoError(t, signer.SetTTL(5*time.Second))
+				defer signer.SetTTL(playauth.DefaultTTL)
+			}
 			media := binding
 			media.OpenAPIClientID = 7
 			media.OpenAPIGrantID = uuid.NewString()
@@ -228,6 +238,29 @@ segKeep=0
 		}
 		return true
 	}, 75*time.Second, 100*time.Millisecond, "all admitted viewers must emit a matching production flow callback")
+	t.Run("closedHlsSource", func(t *testing.T) {
+		media := binding
+		media.OpenAPIClientID = 7
+		media.OpenAPIGrantID = uuid.NewString()
+		grant, err := authority.IssueDirect(media)
+		require.NoError(t, err)
+		target := fmt.Sprintf("http://127.0.0.1:%d/rtp/matrix/hls.m3u8", ports[0])
+		protocolLiveProbe(t, ffmpeg, certificate, tlsConfig, target, "hls", grant.Token, true)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		closed, err := api.CloseStreams(ctx, map[string]string{"schema": "rtmp", "vhost": "__defaultVhost__", "app": "rtp", "stream": "matrix", "force": "1"})
+		require.NoError(t, err)
+		require.Positive(t, closed)
+		client := &http.Client{Timeout: 3 * time.Second}
+		require.Eventually(t, func() bool {
+			response, requestErr := client.Get(target + "?" + url.Values{playauth.QueryParameter: {grant.Token}}.Encode())
+			if requestErr != nil {
+				return false
+			}
+			response.Body.Close()
+			return response.StatusCode == http.StatusUnauthorized
+		}, 4*time.Second, 50*time.Millisecond, "a stopped source must invalidate its cached HLS authorization")
+	})
 	t.Logf("verified %d independent protocol authorizations; RTC media is not covered by this fixture", len(completed))
 }
 
@@ -294,6 +327,10 @@ func protocolLiveProbe(t *testing.T, ffmpeg, certificate string, tlsConfig *tls.
 	transport := &http.Transport{TLSClientConfig: tlsConfig.Clone(), Proxy: nil, DisableKeepAlives: true}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Jar: jar, Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if family == "hls" {
+		// External players may omit cookies even after a successful playlist request.
+		client.Jar = nil
+	}
 	response, err := client.Get(target)
 	require.True(t, err == nil, "isolated HTTP player must answer")
 	if !allowed {
@@ -310,8 +347,10 @@ func protocolLiveProbe(t *testing.T, ffmpeg, certificate string, tlsConfig *tls.
 		protocolLiveMediaHeader(t, family, data)
 		return
 	}
-	// Preserve the cookie on playlist refresh and relative TS requests. A new
-	// TCP connection for each request must remain the same logical HLS viewer.
+	require.Contains(t, response.Header.Get("Cache-Control"), "no-store", "viewer-specific playlists must not enter shared caches")
+	playbackCookies := response.Cookies()
+	// No cookie and a fresh TCP connection for every request. The rewritten
+	// playlist must carry authorization and retain one viewer after token expiry.
 	for round := 0; round < 2; round++ {
 		if round > 0 {
 			response, err = client.Get(target)
@@ -335,6 +374,43 @@ func protocolLiveProbe(t *testing.T, ffmpeg, certificate string, tlsConfig *tls.
 		require.NoError(t, parseErr)
 		mediaURL := parsed.ResolveReference(relative)
 		require.Equal(t, parsed.Host, mediaURL.Host, "fixture must not follow external media addresses")
+		require.True(t, mediaURL.Query().Get(playauth.QueryParameter) == token, "playlist must carry the viewer's token")
+		if round == 0 {
+			for _, unauthorized := range []string{"", "invalid-token"} {
+				bad := *mediaURL
+				query := bad.Query()
+				query.Del(playauth.QueryParameter)
+				if unauthorized != "" {
+					query.Set(playauth.QueryParameter, unauthorized)
+				}
+				bad.RawQuery = query.Encode()
+				denied, deniedErr := client.Get(bad.String())
+				require.True(t, deniedErr == nil, "unauthorized segment must answer")
+				denied.Body.Close()
+				require.Equal(t, http.StatusUnauthorized, denied.StatusCode)
+			}
+			// An explicit wrong token must not inherit a valid browser cookie.
+			bad := *mediaURL
+			query := bad.Query()
+			query.Set(playauth.QueryParameter, "invalid-token")
+			bad.RawQuery = query.Encode()
+			request, requestErr := http.NewRequest(http.MethodGet, bad.String(), nil)
+			require.NoError(t, requestErr)
+			for _, cookie := range playbackCookies {
+				request.AddCookie(cookie)
+			}
+			denied, deniedErr := client.Do(request)
+			require.True(t, deniedErr == nil, "explicit invalid token must answer")
+			denied.Body.Close()
+			require.Equal(t, http.StatusUnauthorized, denied.StatusCode)
+			// Token lookup must remain scoped to the admitted stream directory.
+			bad = *mediaURL
+			bad.Path = "/rtp/another-stream/segment.ts"
+			denied, deniedErr = client.Get(bad.String())
+			require.True(t, deniedErr == nil, "cross-stream token request must answer")
+			denied.Body.Close()
+			require.Equal(t, http.StatusUnauthorized, denied.StatusCode)
+		}
 		media, mediaErr := client.Get(mediaURL.String())
 		require.True(t, mediaErr == nil, "HLS segment must answer")
 		require.Equal(t, http.StatusOK, media.StatusCode)
@@ -343,6 +419,12 @@ func protocolLiveProbe(t *testing.T, ffmpeg, certificate string, tlsConfig *tls.
 		media.Body.Close()
 		require.True(t, readErr == nil, "HLS must deliver an actual TS segment")
 		require.Equal(t, byte(0x47), data[0])
+		if round == 0 {
+			// The fixture issues a five-second entry token. Active playback must
+			// continue after expiry rather than re-admit/recount every TS request.
+			time.Sleep(6 * time.Second)
+			target += "&playlist_refresh=1"
+		}
 	}
 }
 

@@ -298,6 +298,13 @@ chmod +x uvp-gb28181-ctl.sh bin/uvp-setup bin/uvp-server updater/uvp-updater
 ./bin/uvp-setup certgen --dir vendor/nginx/conf --zlm-pem data/secrets/zlm-ssl.pem --force
 ```
 
+**OpenAPI HLS 清单返回 200，但外部播放器请求分片返回 401**
+
+媒体节点需要包含 ZLMediaKit-UVP `69795fdd` 的 HLS 授权传递修复（或将该修复移植到节点现用版本）。
+它在每次返回 m3u8 时给本流的分片、子清单及 URI 属性补上播放 token，外部播放器无需依赖 Cookie；
+只升级 Go 后端不能修复此问题。打包时确认 `bin/zlm/MediaServer` 已更新，并在 `zlm-buildinfo.txt` 记录源码和补丁版本。
+替换媒体程序后需要重新建立点播会话；验收应禁用 Cookie，检查实际解码、超过入场 token 有效期后的持续播放，以及停止后的观看配额回收。
+
 **启动时提示「端口已被占用」**
 
 按提示先 `stop`；仍被占用就是别的软件在用 —— 改 `config/config.env` 的端口段（见第五节）
