@@ -93,6 +93,7 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 	// for allowlisted sources; neither setting bypasses REGISTER Digest.
 	alreadyRejected := event.Action == ActionDrop
 	if policy.IsAllowlisted(event.SourceIP) {
+		event.Disposition = DispositionAllowlisted
 		if !alreadyRejected {
 			event.Action = ActionAllow
 		}
@@ -147,18 +148,34 @@ func (s *Scorer) Observe(event Event) (Event, *BanDecision, error) {
 	if registerScan {
 		event.Reason = ReasonRegisterEnumeration
 	}
-	if total < policy.BanScore || policy.Mode == ModeObserve || event.RiskScope != ScopeSource ||
-		s.autoBanDisabled || !verifiedEventSource(event) || s.protectedSource(event.SourceIP) {
+	switch {
+	case policy.Mode == ModeObserve:
+		event.Disposition = DispositionObserve
+	case event.RiskScope != ScopeSource:
+		event.Disposition = DispositionDeviceRisk
+	case s.autoBanDisabled:
+		event.Disposition = DispositionAutoBanUnavailable
+	case !verifiedEventSource(event):
+		event.Disposition = DispositionUnverifiedSource
+	case total < policy.BanScore:
+		event.Disposition = DispositionInsufficientEvidence
+	case s.protectedSource(event.SourceIP):
+		event.Disposition = DispositionSharedSource
+	}
+	if event.Disposition != "" {
 		return event, nil, nil
 	}
 	ttl, shouldBan := policy.BanForScore(total)
 	if !shouldBan {
+		event.Disposition = DispositionInsufficientEvidence
+		return event, nil, nil
+	}
+	if previous, exists := s.decisions[event.SourceIP]; exists && previous.ActiveAt(event.Occurred) {
+		event.Disposition = DispositionActiveBan
 		return event, nil, nil
 	}
 	event.Action = ActionBan
-	if previous, exists := s.decisions[event.SourceIP]; exists && previous.ActiveAt(event.Occurred) {
-		return event, nil, nil
-	}
+	event.Disposition = DispositionBanDecision
 	decision := BanDecision{
 		DecisionID: "ban-" + uuid.NewString(), SourceIP: event.SourceIP, DeviceID: event.DeviceID,
 		RiskScope: event.RiskScope, Reason: event.Reason, Score: total, TTL: ttl, Permanent: ttl == 0, CreatedAt: event.Occurred,
@@ -278,7 +295,7 @@ func reasonScore(reason Reason) int {
 		return 5
 	case ReasonPacketTooLarge, ReasonConnectionRate, ReasonUnknownMethod:
 		return 10
-	case ReasonNonceStale, ReasonManualBlacklist, ReasonActiveBan, ReasonRegisterIDInvalid, ReasonRegisterEnumeration:
+	case ReasonNonceStale, ReasonManualBlacklist, ReasonActiveBan, ReasonRegisterIDInvalid, ReasonRegisterEnumeration, ReasonRegisterRateLimited:
 		return 0
 	default:
 		return 1

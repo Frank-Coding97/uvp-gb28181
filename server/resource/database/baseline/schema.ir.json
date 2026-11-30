@@ -14892,6 +14892,15 @@
           "collation": null
         },
         {
+          "name": "disposition",
+          "type": "varchar(32)",
+          "nullable": true,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
           "name": "sample_event_id",
           "type": "varchar(64)",
           "nullable": false,

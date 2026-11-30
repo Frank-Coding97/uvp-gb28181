@@ -55,6 +55,7 @@ import {
   formatAutomaticBanTTL,
   formatRemaining,
   formatSecurityAction,
+  formatSecurityDisposition,
   formatSecurityReason,
   formatShortWindowInviteRule,
   isHighRiskSecurityReason
@@ -85,6 +86,7 @@ interface SecurityEvent {
   userAgent: string;
   rule: string;
   action: string;
+  disposition: string;
   count: number;
   time: string;
 }
@@ -488,6 +490,7 @@ function mapEvent(event: SecurityEventAggregate, index: number, offset = 0): Sec
     userAgent: event.userAgent || "未上报",
     rule: formatSecurityReason(event.reason),
     action: formatSecurityAction(event.action),
+    disposition: formatSecurityDisposition(event.disposition),
     count: event.count,
     time: new Date(event.lastSeenAt).toLocaleString()
   };
@@ -1115,7 +1118,7 @@ onBeforeUnmount(() => {
           :data="events"
           row-key="id"
           :pagination="eventPagination"
-          :scroll="{ x: 1050, y: '100%' }"
+          :scroll="{ x: 1110, y: '100%' }"
           @page-change="handleEventPageChange"
           @page-size-change="handleEventPageSizeChange"
         >
@@ -1136,7 +1139,12 @@ onBeforeUnmount(() => {
             <a-table-column title="方法" data-index="method" :width="100" />
             <a-table-column title="User-Agent" data-index="userAgent" :width="190" ellipsis tooltip />
             <a-table-column title="识别规则" data-index="rule" :width="200" />
-            <a-table-column title="处理结果" data-index="action" :width="140" />
+            <a-table-column title="处理结果" :width="200">
+              <template #cell="{ record }">
+                <span>{{ record.action }}</span>
+                <small class="cell-subline">{{ record.disposition }}</small>
+              </template>
+            </a-table-column>
             <a-table-column title="次数" data-index="count" :width="80" />
             <a-table-column title="最近发生" data-index="time" :width="110" />
           </template>

@@ -33,7 +33,7 @@ func EventSeverityFor(action Action, reason Reason) EventSeverity {
 
 // IsHighRiskReason 覆盖"设备 ID 枚举"以及鉴权类（digest/nonce）失败。
 func IsHighRiskReason(reason string) bool {
-	return reason == string(ReasonRegisterEnumeration) ||
+	return reason == string(ReasonRegisterEnumeration) || reason == string(ReasonRegisterRateLimited) ||
 		strings.Contains(reason, "nonce") ||
 		strings.Contains(reason, "digest")
 }

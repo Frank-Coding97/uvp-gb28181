@@ -1858,6 +1858,7 @@ CREATE TABLE `gb_sip_security_event` (
   `score_delta` bigint NOT NULL DEFAULT 0,
   `first_seen_at` datetime NOT NULL,
   `last_seen_at` datetime NOT NULL,
+  `disposition` varchar(32) NULL,
   `sample_event_id` varchar(64) NOT NULL DEFAULT '',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_gb_sip_security_event` (`bucket_at`,`source_ip`,`device_id`,`risk_scope`,`transport`,`method`,`reason`,`action`),

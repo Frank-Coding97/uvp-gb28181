@@ -247,7 +247,7 @@ describe("security preview system integration", () => {
   });
 
   it("keeps list scrolling inside each table workspace", () => {
-    expect(source).toContain(":scroll=\"{ x: 1050, y: '100%' }\"");
+    expect(source).toContain(":scroll=\"{ x: 1110, y: '100%' }\"");
     expect(source).toContain(":scroll=\"{ x: 1060, y: '100%' }\"");
     expect(source).toContain(":scroll=\"{ x: 900, y: '100%' }\"");
     expect(source).toMatch(/\.security-preview--workspace\s*{[^}]*overflow:\s*hidden;/s);

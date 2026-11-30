@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/emiago/sipgo/sip"
+	"github.com/icholy/digest"
 	gbtrace "uvplatform.com/uvp-gb28181/app/gb28181/trace"
 )
 
@@ -24,22 +25,32 @@ type Admission struct {
 	clock  Clock
 	trace  sip.TransportReadFilter
 
-	mu        sync.Mutex
-	banned    map[string]time.Time
-	banHits   map[banHitKey]banHit
-	windows   map[string]windowCounter
-	conns     map[string]map[string]struct{}
-	connProps map[string]sip.TransportReadProps
-	onEvent   func(Event)
-	rules     *AccessRuleMatcher
-	trusted   func(sourceIP, transport, deviceID string) bool
-	tcpConns  int
+	mu            sync.Mutex
+	banned        map[string]time.Time
+	banHits       map[banHitKey]banHit
+	windows       map[string]windowCounter
+	registerScans map[string]registerScanLimit
+	conns         map[string]map[string]struct{}
+	connProps     map[string]sip.TransportReadProps
+	onEvent       func(Event)
+	rules         *AccessRuleMatcher
+	trusted       func(sourceIP, transport, deviceID string) bool
+	tcpConns      int
+
+	verifyRegisterNonce func(nonce, source string) error
 
 	framerMu sync.Mutex
 	framer   *gbtrace.FrameAssembler
 
 	dropped atomic.Int64
 	sampled atomic.Int64
+}
+
+const registerScanChallengeInterval = time.Minute
+
+type registerScanLimit struct {
+	until       time.Time
+	nextAllowed time.Time
 }
 
 type windowCounter struct {
@@ -75,15 +86,16 @@ func NewAdmission(policy Policy, clock Clock, trace sip.TransportReadFilter, onE
 		policy = DefaultPolicy()
 	}
 	return &Admission{
-		policy:    policy,
-		clock:     clock,
-		trace:     trace,
-		banned:    make(map[string]time.Time),
-		windows:   make(map[string]windowCounter),
-		conns:     make(map[string]map[string]struct{}),
-		connProps: make(map[string]sip.TransportReadProps),
-		framer:    gbtrace.NewFrameAssembler(policy.MaxPacketBytes),
-		onEvent:   onEvent,
+		policy:        policy,
+		clock:         clock,
+		trace:         trace,
+		banned:        make(map[string]time.Time),
+		windows:       make(map[string]windowCounter),
+		registerScans: make(map[string]registerScanLimit),
+		conns:         make(map[string]map[string]struct{}),
+		connProps:     make(map[string]sip.TransportReadProps),
+		framer:        gbtrace.NewFrameAssembler(policy.MaxPacketBytes),
+		onEvent:       onEvent,
 	}
 }
 
@@ -150,6 +162,7 @@ func (a *Admission) Unban(sourceIP string) {
 
 	a.mu.Lock()
 	delete(a.banned, source)
+	delete(a.registerScans, source)
 	for key := range a.windows {
 		if strings.HasPrefix(key, source+"\x00") {
 			delete(a.windows, key)
@@ -363,6 +376,12 @@ func (a *Admission) admitMessage(info sip.TransportReadProps, policy Policy, now
 		}
 	}
 
+	if identity.method == "REGISTER" && normalizedTransport(info.Transport) == "UDP" && !allowlisted && policy.Mode != ModeObserve &&
+		a.hasRegisterScan(source, now) && a.limitInvalidRegister(source, now, data) {
+		// Aggregate by source instead of retaining every scanned identifier.
+		return a.dropMessage(info, ReasonRegisterRateLimited, source, messageIdentity{method: "REGISTER"}, "")
+	}
+
 	if identity.complete && !identity.response && shouldRateLimit(identity.method) && !allowlisted {
 		reason := ReasonUnknownMethod
 		key := rateWindowKey(source, info.Transport, reason)
@@ -375,6 +394,67 @@ func (a *Admission) admitMessage(info sip.TransportReadProps, policy Policy, now
 		}
 	}
 	return true, nil
+}
+
+// markRegisterScan limits subsequent invalid registrations without blocking valid
+// device IDs or creating an IP-level ban from unverified traffic.
+func (a *Admission) markRegisterScan(source string, now time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, state := range a.registerScans {
+		if !now.Before(state.until) {
+			delete(a.registerScans, key)
+		}
+	}
+	state, exists := a.registerScans[source]
+	if !exists {
+		if len(a.registerScans) >= a.policy.MaxEventKeys {
+			return
+		}
+		state.nextAllowed = now.Add(registerScanChallengeInterval)
+	}
+	if until := now.Add(registerScanWindow); until.After(state.until) {
+		state.until = until
+	}
+	a.registerScans[source] = state
+}
+
+func (a *Admission) hasRegisterScan(source string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return now.Before(a.registerScans[source].until)
+}
+
+func (a *Admission) limitInvalidRegister(source string, now time.Time, data []byte) bool {
+	var uri sip.Uri
+	var params sip.HeaderParams
+	// Use the same From parser as SIP registration, including quoted display names.
+	if _, err := sip.ParseAddressValue(headerValueAny(data, "from", "f"), &uri, &params); err != nil || uri.User == "" || ValidDeviceID(uri.User) {
+		return false
+	}
+	if a.verifyRegisterNonce != nil {
+		if credentials, err := digest.ParseCredentials(headerValue(data, "authorization")); err == nil &&
+			a.verifyRegisterNonce(credentials.Nonce, source) == nil {
+			return false
+		}
+	}
+	return a.registerScanLimited(source, now)
+}
+
+func (a *Admission) registerScanLimited(source string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	state, exists := a.registerScans[source]
+	if !exists || !now.Before(state.until) {
+		delete(a.registerScans, source)
+		return false
+	}
+	if now.Before(state.nextAllowed) {
+		return true
+	}
+	state.nextAllowed = now.Add(registerScanChallengeInterval)
+	a.registerScans[source] = state
+	return false
 }
 
 func (a *Admission) trackTCPConnection(info sip.TransportReadProps, source string, policy Policy) (bool, bool) {

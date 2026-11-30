@@ -16,6 +16,7 @@ export interface SecurityEventAggregate {
   userAgent?: string;
   reason: string;
   action: string;
+  disposition?: string;
   /** 服务端判定的风险等级；/snapshot 不下发，列表接口会带。 */
   severity?: SecurityEventSeverity;
   count: number;

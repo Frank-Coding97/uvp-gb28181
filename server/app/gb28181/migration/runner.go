@@ -228,6 +228,11 @@ var baselineColumnMigrations = map[string]baselineColumnRequirement{
 	"2026-11-21-talk-audio-codec-session-postgresql.sql": {table: "gb_talk_session", column: "audio_codec"},
 	"2026-11-21-talk-audio-codec-session-sqlserver.sql":  {table: "gb_talk_session", column: "audio_codec"},
 	"2026-11-21-talk-audio-codec-session-sqlite.sql":     {table: "gb_talk_session", column: "audio_codec"},
+	"2026-11-30-sip-security-disposition.sql":            {table: "gb_sip_security_event", column: "disposition"},
+	"2026-11-30-sip-security-disposition-postgresql.sql": {table: "gb_sip_security_event", column: "disposition"},
+	"2026-11-30-sip-security-disposition-sqlserver.sql":  {table: "gb_sip_security_event", column: "disposition"},
+	"2026-11-30-sip-security-disposition-sqlite.sql":     {table: "gb_sip_security_event", column: "disposition"},
+	"2026-11-30-sip-security-disposition-dm.sql":         {table: "gb_sip_security_event", column: "disposition"},
 }
 
 // baselineTableMigrations lists additive table migrations that must still run

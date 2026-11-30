@@ -62,6 +62,7 @@ func NewRuntime(policy Policy, clock Clock, agent FirewallAgentClient, nonceSecr
 	}
 	r := &Runtime{policy: policy, clock: clock, scorer: NewScorer(policy, clock, nil, nonceSecret), events: NewAggregateStore(policy.MaxEventKeys), bans: NewBanStore(), agent: agent, subs: make(map[chan RuntimeSnapshot]struct{})}
 	r.admit = NewAdmission(policy, clock, nil, func(event Event) { _ = r.Record(event) })
+	r.admit.verifyRegisterNonce = r.VerifyNonceSource
 	r.agentHealth = initialAgentStatus(agent)
 	r.admit.SetTrustedSource(func(source, transport, deviceID string) bool {
 		endpoint, ok := r.scorer.TrustedEndpoint(deviceID)
@@ -216,11 +217,19 @@ func (r *Runtime) TrustedEndpoint(deviceID string) (Endpoint, bool) {
 	return r.scorer.TrustedEndpoint(deviceID)
 }
 func (r *Runtime) Record(event Event) error {
+	if event.Reason == ReasonRegisterRateLimited {
+		event.Action = ActionDrop
+		event.Disposition = DispositionRateLimited
+		r.recordEvent(event)
+		r.publishCurrent()
+		return nil
+	}
 	if event.Reason == ReasonActiveBan {
 		if event.Occurred.IsZero() {
 			event.Occurred = r.clock.Now()
 		}
 		event.Action = ActionDrop
+		event.Disposition = DispositionActiveBan
 		r.bans.RecordBlocked(event.SourceIP, event.Occurred)
 		r.recordEvent(event)
 		r.publishCurrent()
@@ -229,6 +238,9 @@ func (r *Runtime) Record(event Event) error {
 	event, decision, err := r.scorer.Observe(event)
 	if err != nil {
 		return err
+	}
+	if event.Reason == ReasonRegisterEnumeration && event.Action == ActionDrop && normalizedTransport(event.Transport) == "UDP" {
+		r.admit.markRegisterScan(event.SourceIP, event.Occurred)
 	}
 	recorded := r.recordEvent(event)
 	if !recorded && decision == nil {
@@ -566,7 +578,7 @@ func (r *Runtime) recordBanHits(hits map[banHitKey]banHit) bool {
 		r.recordAggregate(EventAggregate{
 			BucketAt: hit.first.Truncate(time.Minute), SourceIP: key.source, Transport: key.transport,
 			Method: "UNKNOWN", RiskScope: ScopeSource, Reason: ReasonActiveBan,
-			Action: ActionDrop, Count: hit.count, FirstSeenAt: hit.first, LastSeenAt: hit.last,
+			Action: ActionDrop, Disposition: DispositionActiveBan, Count: hit.count, FirstSeenAt: hit.first, LastSeenAt: hit.last,
 		})
 	}
 	return len(hits) != 0

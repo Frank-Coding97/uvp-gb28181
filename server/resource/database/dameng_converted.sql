@@ -1959,6 +1959,7 @@ CREATE TABLE "gb_sip_security_event" (
   "score_delta" BIGINT NOT NULL DEFAULT 0,
   "first_seen_at" TIMESTAMP(6) NOT NULL,
   "last_seen_at" TIMESTAMP(6) NOT NULL,
+  "disposition" VARCHAR(96) NULL,
   "sample_event_id" VARCHAR(192) NOT NULL DEFAULT '',
   PRIMARY KEY ("id"),
   CONSTRAINT "gb_sip_security_event__uk_gb_sip_security_event" UNIQUE ("bucket_at", "source_ip", "device_id", "risk_scope", "transport", "method", "reason", "action")

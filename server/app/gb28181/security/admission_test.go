@@ -1,6 +1,7 @@
 package security
 
 import (
+	"fmt"
 	"net"
 	"testing"
 	"time"
@@ -207,4 +208,62 @@ func DefaultPolicyWithMode(mode Mode) Policy {
 	p := DefaultPolicy()
 	p.Mode = mode
 	return p
+}
+
+func TestAdmissionLimitsPreviouslyDetectedInvalidRegistrationOnly(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(100, 0)}
+	runtime := NewRuntime(DefaultPolicyWithMode(ModeProtect), clock, nil, nil)
+	props := readProps()
+	source := sourceIP(props.RemoteAddr)
+	packet := func(from, authorization string) []byte {
+		return []byte("REGISTER sip:example.test SIP/2.0\r\nFrom: " + from + "\r\n" + authorization + "\r\n")
+	}
+	invalid := packet("<sip:invalid@example.test>;tag=1", "")
+	out, err := runtime.Admission().Filter(props, invalid)
+	require.NoError(t, err)
+	require.Equal(t, invalid, out)
+	for i := 0; i < registerScanThreshold; i++ {
+		require.NoError(t, runtime.Record(Event{SourceIP: source, Transport: "UDP", Method: "REGISTER", DeviceID: fmt.Sprint(i % 3), TransactionID: fmt.Sprint(i), Reason: ReasonRegisterIDInvalid, Action: ActionDrop}))
+	}
+	for i := 0; i < 3; i++ {
+		out, err = runtime.Admission().Filter(props, invalid)
+		require.NoError(t, err)
+		require.Empty(t, out)
+	}
+	var limited, unverified int64
+	for _, event := range runtime.Events() {
+		if event.Reason == ReasonRegisterRateLimited && event.Disposition == DispositionRateLimited {
+			limited += event.Count
+		}
+		if event.Reason == ReasonRegisterEnumeration && event.Disposition == DispositionUnverifiedSource {
+			unverified += event.Count
+		}
+	}
+	require.Equal(t, int64(3), limited)
+	require.Equal(t, int64(1), unverified)
+	require.Empty(t, runtime.Bans())
+
+	valid := packet(`"sip:display-name@example.test" <sip:34020000001320000001@example.test>;tag=1`, "")
+	out, err = runtime.Admission().Filter(props, valid)
+	require.NoError(t, err)
+	require.Equal(t, valid, out)
+	nonce, err := runtime.IssueNonceForSource(source)
+	require.NoError(t, err)
+	verified := packet("<sip:invalid@example.test>;tag=1", fmt.Sprintf("Authorization: Digest nonce=\"%s\"\r\n", nonce))
+	out, err = runtime.Admission().Filter(props, verified)
+	require.NoError(t, err)
+	require.Equal(t, verified, out)
+
+	clock.now = clock.now.Add(registerScanChallengeInterval)
+	out, err = runtime.Admission().Filter(props, invalid)
+	require.NoError(t, err)
+	require.Equal(t, invalid, out, "one retry reaches the normal challenge path")
+	out, err = runtime.Admission().Filter(props, invalid)
+	require.NoError(t, err)
+	require.Empty(t, out)
+
+	clock.now = clock.now.Add(registerScanWindow - registerScanChallengeInterval)
+	out, err = runtime.Admission().Filter(props, invalid)
+	require.NoError(t, err)
+	require.Equal(t, invalid, out)
 }

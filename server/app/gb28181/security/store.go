@@ -48,6 +48,7 @@ type securityEventRow struct {
 	UserAgent     string    `gorm:"column:user_agent;size:255;not null"`
 	Reason        string    `gorm:"column:reason;size:32;not null;uniqueIndex:uk_gb_sip_security_event,priority:7"`
 	Action        string    `gorm:"column:action;size:16;not null;uniqueIndex:uk_gb_sip_security_event,priority:8"`
+	Disposition   string    `gorm:"column:disposition;size:32"`
 	Count         int64     `gorm:"column:count;not null"`
 	ScoreDelta    int64     `gorm:"column:score_delta;not null"`
 	FirstSeenAt   time.Time `gorm:"column:first_seen_at;not null"`
@@ -190,14 +191,17 @@ func (s *GormStore) IncrementEvents(ctx context.Context, items []EventAggregate)
 				firstSeen = row.FirstSeenAt
 			}
 			lastSeen := existing.LastSeenAt
+			disposition := existing.Disposition
 			if row.LastSeenAt.After(lastSeen) {
 				lastSeen = row.LastSeenAt
+				disposition = row.Disposition
 			}
 			if err := tx.Model(&securityEventRow{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{
 				"count":         gorm.Expr("count + ?", row.Count),
 				"score_delta":   gorm.Expr("score_delta + ?", row.ScoreDelta),
 				"first_seen_at": firstSeen,
 				"last_seen_at":  lastSeen,
+				"disposition":   disposition,
 			}).Error; err != nil {
 				return err
 			}
@@ -382,7 +386,7 @@ func eventRow(item EventAggregate) securityEventRow {
 	if scope == "" {
 		scope = riskScopeForEvent(Event{SourceIP: item.SourceIP, DeviceID: item.DeviceID})
 	}
-	return securityEventRow{BucketAt: item.BucketAt, SourceIP: item.SourceIP, DeviceID: item.DeviceID, RiskScope: string(scope), AddressFamily: addressFamily(item.SourceIP), Transport: strings.ToUpper(item.Transport), Method: strings.ToUpper(item.Method), UserAgent: item.UserAgent, Reason: string(item.Reason), Action: string(item.Action), Count: item.Count, ScoreDelta: item.ScoreDelta, FirstSeenAt: item.FirstSeenAt, LastSeenAt: item.LastSeenAt}
+	return securityEventRow{BucketAt: item.BucketAt, SourceIP: item.SourceIP, DeviceID: item.DeviceID, RiskScope: string(scope), AddressFamily: addressFamily(item.SourceIP), Transport: strings.ToUpper(item.Transport), Method: strings.ToUpper(item.Method), UserAgent: item.UserAgent, Reason: string(item.Reason), Action: string(item.Action), Disposition: string(item.Disposition), Count: item.Count, ScoreDelta: item.ScoreDelta, FirstSeenAt: item.FirstSeenAt, LastSeenAt: item.LastSeenAt}
 }
 
 func (r securityEventRow) aggregate() EventAggregate {
@@ -390,7 +394,7 @@ func (r securityEventRow) aggregate() EventAggregate {
 	if scope == "" {
 		scope = riskScopeForEvent(Event{SourceIP: r.SourceIP, DeviceID: r.DeviceID})
 	}
-	return EventAggregate{BucketAt: r.BucketAt, SourceIP: r.SourceIP, DeviceID: r.DeviceID, RiskScope: scope, Transport: r.Transport, Method: r.Method, UserAgent: r.UserAgent, Reason: Reason(r.Reason), Action: Action(r.Action), Count: r.Count, ScoreDelta: r.ScoreDelta, FirstSeenAt: r.FirstSeenAt, LastSeenAt: r.LastSeenAt}
+	return EventAggregate{BucketAt: r.BucketAt, SourceIP: r.SourceIP, DeviceID: r.DeviceID, RiskScope: scope, Transport: r.Transport, Method: r.Method, UserAgent: r.UserAgent, Reason: Reason(r.Reason), Action: Action(r.Action), Disposition: Disposition(r.Disposition), Count: r.Count, ScoreDelta: r.ScoreDelta, FirstSeenAt: r.FirstSeenAt, LastSeenAt: r.LastSeenAt}
 }
 
 func banRow(item FirewallBan) securityBanRow {

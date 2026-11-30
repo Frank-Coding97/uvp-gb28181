@@ -2108,6 +2108,7 @@ BEGIN
     [score_delta] BIGINT NOT NULL DEFAULT 0,
     [first_seen_at] DATETIME2(3) NOT NULL,
     [last_seen_at] DATETIME2(3) NOT NULL,
+    [disposition] NVARCHAR(32) NULL,
     [sample_event_id] NVARCHAR(64) NOT NULL DEFAULT N'',
     CONSTRAINT [uk_gb_sip_security_event] UNIQUE ([bucket_at], [source_ip], [device_id], [risk_scope], [transport], [method], [reason], [action])
   );

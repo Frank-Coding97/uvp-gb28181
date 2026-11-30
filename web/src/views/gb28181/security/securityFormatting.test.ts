@@ -3,6 +3,7 @@ import {
   formatAutomaticBanTTL,
   formatRemaining,
   formatSecurityAction,
+  formatSecurityDisposition,
   formatSecurityReason,
   formatShortWindowInviteRule,
   isHighRiskSecurityReason
@@ -10,6 +11,12 @@ import {
 import { buildAccessRuleTogglePayload } from "./securityRules";
 
 describe("security formatting", () => {
+  it("explains enforcement without assuming legacy decision details", () => {
+    expect(formatSecurityDisposition("unverified_source")).toBe("UDP 来源尚未验证");
+    expect(formatSecurityDisposition("rate_limited")).toBe("已在准入层限流");
+    expect(formatSecurityDisposition("insufficient_evidence")).toBe("封禁证据尚不足");
+    expect(formatSecurityDisposition()).toBe("历史处置信息不可用");
+  });
   it("formats Go duration nanoseconds as a remaining minute", () => {
     const now = Date.parse("2026-08-18T09:00:00Z");
     expect(formatRemaining("2026-08-18T09:00:00Z", 60_000_000_000, now)).toBe("剩余 1 分钟");

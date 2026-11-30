@@ -1479,6 +1479,7 @@ CREATE TABLE IF NOT EXISTS "gb_sip_security_event" (
   "score_delta" INTEGER NOT NULL CHECK ("score_delta" IS NULL OR typeof("score_delta") = 'integer') DEFAULT 0,
   "first_seen_at" DATETIME NOT NULL,
   "last_seen_at" DATETIME NOT NULL,
+  "disposition" TEXT CHECK ("disposition" IS NULL OR length("disposition") <= 32),
   "sample_event_id" TEXT NOT NULL CHECK ("sample_event_id" IS NULL OR length("sample_event_id") <= 64) DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS "gb_sip_security_policy" (

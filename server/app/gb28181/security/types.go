@@ -27,6 +27,22 @@ const (
 	ActionExpired Action = "expired"
 )
 
+// Disposition records the most recent enforcement decision for an aggregate.
+type Disposition string
+
+const (
+	DispositionInsufficientEvidence Disposition = "insufficient_evidence"
+	DispositionUnverifiedSource     Disposition = "unverified_source"
+	DispositionSharedSource         Disposition = "shared_source"
+	DispositionObserve              Disposition = "observe_mode"
+	DispositionAllowlisted          Disposition = "allowlisted"
+	DispositionDeviceRisk           Disposition = "device_risk"
+	DispositionAutoBanUnavailable   Disposition = "auto_ban_unavailable"
+	DispositionRateLimited          Disposition = "rate_limited"
+	DispositionBanDecision          Disposition = "ban_decision"
+	DispositionActiveBan            Disposition = "active_ban"
+)
+
 type RiskScope string
 
 const (
@@ -42,6 +58,7 @@ const (
 	ReasonInvitePersistent    Reason = "unauthorized_invite_accumulation"
 	ReasonRegisterIDInvalid   Reason = "register_id_invalid"
 	ReasonRegisterEnumeration Reason = "register_id_enumeration"
+	ReasonRegisterRateLimited Reason = "register_rate_limited"
 	ReasonServerMismatch      Reason = "server_id_mismatch"
 	ReasonDigestFailure       Reason = "digest_failure"
 	ReasonNonceInvalid        Reason = "nonce_invalid"
@@ -190,18 +207,19 @@ func ValidateSource(raw string) (net.IP, error) {
 type Event struct {
 	// SourceVerified is set only after this request returns an IP-bound nonce.
 	// Stream transport is independently verified by the accepted connection.
-	SourceVerified bool      `json:"-"`
-	TransactionID  string    `json:"-"`
-	SourceIP       string    `json:"sourceIp"`
-	Transport      string    `json:"transport"`
-	Method         string    `json:"method"`
-	DeviceID       string    `json:"deviceId"`
-	RiskScope      RiskScope `json:"riskScope"`
-	UserAgent      string    `json:"userAgent"`
-	Reason         Reason    `json:"reason"`
-	Action         Action    `json:"action"`
-	Score          int       `json:"score"`
-	Occurred       time.Time `json:"occurredAt"`
+	SourceVerified bool        `json:"-"`
+	TransactionID  string      `json:"-"`
+	SourceIP       string      `json:"sourceIp"`
+	Transport      string      `json:"transport"`
+	Method         string      `json:"method"`
+	DeviceID       string      `json:"deviceId"`
+	RiskScope      RiskScope   `json:"riskScope"`
+	UserAgent      string      `json:"userAgent"`
+	Reason         Reason      `json:"reason"`
+	Action         Action      `json:"action"`
+	Disposition    Disposition `json:"disposition,omitempty"`
+	Score          int         `json:"score"`
+	Occurred       time.Time   `json:"occurredAt"`
 }
 
 type BanDecision struct {

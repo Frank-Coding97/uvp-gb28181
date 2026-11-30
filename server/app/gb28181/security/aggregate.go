@@ -7,19 +7,20 @@ import (
 )
 
 type EventAggregate struct {
-	BucketAt    time.Time `json:"bucketAt"`
-	SourceIP    string    `json:"sourceIp"`
-	DeviceID    string    `json:"deviceId,omitempty"`
-	RiskScope   RiskScope `json:"riskScope"`
-	Transport   string    `json:"transport"`
-	Method      string    `json:"method"`
-	UserAgent   string    `json:"userAgent"`
-	Reason      Reason    `json:"reason"`
-	Action      Action    `json:"action"`
-	Count       int64     `json:"count"`
-	ScoreDelta  int64     `json:"scoreDelta"`
-	FirstSeenAt time.Time `json:"firstSeenAt"`
-	LastSeenAt  time.Time `json:"lastSeenAt"`
+	BucketAt    time.Time   `json:"bucketAt"`
+	SourceIP    string      `json:"sourceIp"`
+	DeviceID    string      `json:"deviceId,omitempty"`
+	RiskScope   RiskScope   `json:"riskScope"`
+	Transport   string      `json:"transport"`
+	Method      string      `json:"method"`
+	UserAgent   string      `json:"userAgent"`
+	Reason      Reason      `json:"reason"`
+	Action      Action      `json:"action"`
+	Disposition Disposition `json:"disposition,omitempty"`
+	Count       int64       `json:"count"`
+	ScoreDelta  int64       `json:"scoreDelta"`
+	FirstSeenAt time.Time   `json:"firstSeenAt"`
+	LastSeenAt  time.Time   `json:"lastSeenAt"`
 }
 
 type AggregateStore struct {
@@ -48,7 +49,7 @@ func aggregateEvent(event Event) (EventAggregate, bool) {
 	return EventAggregate{
 		BucketAt: now.Truncate(time.Minute), SourceIP: ip.String(), DeviceID: event.DeviceID,
 		RiskScope: riskScopeForEvent(event), Transport: event.Transport, Method: event.Method,
-		UserAgent: event.UserAgent, Reason: event.Reason, Action: event.Action,
+		UserAgent: event.UserAgent, Reason: event.Reason, Action: event.Action, Disposition: event.Disposition,
 		Count: 1, ScoreDelta: int64(event.Score), FirstSeenAt: now, LastSeenAt: now,
 	}, true
 }
@@ -97,6 +98,7 @@ func (item *EventAggregate) merge(incoming EventAggregate) {
 	}
 	if incoming.LastSeenAt.After(item.LastSeenAt) {
 		item.LastSeenAt = incoming.LastSeenAt
+		item.Disposition = incoming.Disposition
 	}
 }
 

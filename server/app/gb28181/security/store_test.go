@@ -130,3 +130,18 @@ func mustNetworks(t *testing.T, values ...string) []net.IPNet {
 	}
 	return items
 }
+
+func TestGormStorePersistsLatestDisposition(t *testing.T) {
+	store := NewGormStore(newSecurityStoreTestDB(t))
+	at := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	item := EventAggregate{BucketAt: at, SourceIP: "198.51.100.10", Transport: "UDP", Method: "REGISTER", Reason: ReasonRegisterEnumeration, Action: ActionDrop, Count: 1, FirstSeenAt: at, LastSeenAt: at, Disposition: DispositionInsufficientEvidence}
+	require.NoError(t, store.IncrementEvents(context.Background(), []EventAggregate{item}))
+	item.LastSeenAt = at.Add(time.Second)
+	item.Disposition = DispositionSharedSource
+	require.NoError(t, store.IncrementEvents(context.Background(), []EventAggregate{item}))
+	items, err := store.RecentEvents(context.Background(), 10)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, int64(2), items[0].Count)
+	require.Equal(t, DispositionSharedSource, items[0].Disposition)
+}
