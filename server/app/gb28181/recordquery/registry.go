@@ -94,7 +94,12 @@ func (r *Registry) Accept(senderDeviceCode string, response *manscdp.RecordInfoR
 	r.mu.RLock()
 	entry := r.entries[correlationKey{senderDeviceCode: senderDeviceCode, sn: response.SN}]
 	r.mu.RUnlock()
-	if entry == nil || response.DeviceID != entry.channelCode {
+	if entry == nil {
+		return false
+	}
+	// Some devices identify themselves in the response header and identify
+	// the requested channel in each recording item.
+	if response.DeviceID != entry.channelCode && response.DeviceID != senderDeviceCode {
 		return false
 	}
 	entry.add(response)
@@ -141,9 +146,14 @@ func (e *queryEntry) add(response *manscdp.RecordInfoResponse) {
 	if response.SumNum == 0 && len(response.Items) == 0 && len(response.ItemResults) == 0 && response.RecordListNum == 0 {
 		e.explicitEmpty = true
 	}
+	matchingItems := 0
 	for _, item := range response.Items {
 		if item.DeviceID != e.channelCode {
-			e.rejectedCount++
+			e.rejectItem(manscdp.RecordInfoItemDeviceMismatch)
+			continue
+		}
+		matchingItems++
+		if e.capacityReached {
 			continue
 		}
 		key := recordDigest(item)
@@ -152,7 +162,7 @@ func (e *queryEntry) add(response *manscdp.RecordInfoResponse) {
 		}
 		if len(e.records) >= e.maxRecords {
 			e.capacityReached = true
-			break
+			continue
 		}
 		e.records[key] = item
 	}
@@ -160,21 +170,27 @@ func (e *queryEntry) add(response *manscdp.RecordInfoResponse) {
 		if result.Valid {
 			continue
 		}
-		e.rejectedCount++
-		if result.Error != nil {
-			e.warningCount++
-			if code := strings.TrimSpace(string(result.Error.Code)); code != "" && len(e.warningCodes) < 8 {
-				e.warningCodes = append(e.warningCodes, code)
-			}
+		if result.Error == nil {
+			e.rejectedCount++
+			continue
 		}
+		e.rejectItem(result.Error.Code)
 	}
-	if len(e.records) >= e.maxRecords && (e.declaredTotal > len(e.records) || len(response.Items) > e.maxRecords) {
+	if len(e.records) >= e.maxRecords && (e.declaredTotal > len(e.records) || matchingItems > e.maxRecords) {
 		e.capacityReached = true
 	}
 	e.mu.Unlock()
 	select {
 	case e.updates <- struct{}{}:
 	default:
+	}
+}
+
+func (e *queryEntry) rejectItem(code manscdp.RecordInfoItemErrorCode) {
+	e.rejectedCount++
+	e.warningCount++
+	if code := strings.TrimSpace(string(code)); code != "" && len(e.warningCodes) < 8 {
+		e.warningCodes = append(e.warningCodes, code)
 	}
 }
 

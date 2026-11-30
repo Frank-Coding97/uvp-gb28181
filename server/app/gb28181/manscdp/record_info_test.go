@@ -235,7 +235,7 @@ func TestParseRecordInfoResponseIsolatesInvalidItems(t *testing.T) {
 		recordInfoItemXML("34020000001320000001", "valid", "园区", "2026-08-02T08:00:00", "2026-08-02T08:10:00", "time", "1"),
 		recordInfoItemXML("34020000001320000001", "bad start", "园区", "not-a-time", "2026-08-02T08:20:00", "alarm", "1"),
 		recordInfoItemXML("34020000001320000001", "reversed", "园区", "2026-08-02T08:30:00", "2026-08-02T08:20:00", "manual", "1"),
-		recordInfoItemXML("34020000001320099999", "wrong channel", "园区", "2026-08-02T08:40:00", "2026-08-02T08:50:00", "time", "1"),
+		recordInfoItemXML("34020000001320099999", "different channel", "园区", "2026-08-02T08:40:00", "2026-08-02T08:50:00", "time", "1"),
 		recordInfoItemXML("", "missing channel", "园区", "2026-08-02T09:00:00", "2026-08-02T09:10:00", "time", "1"),
 		recordInfoItemXML("34020000001320000001", "missing start", "园区", "", "2026-08-02T09:20:00", "time", "1"),
 		recordInfoItemXML("34020000001320000001", "missing end", "园区", "2026-08-02T09:30:00", "", "time", "1"),
@@ -244,17 +244,19 @@ func TestParseRecordInfoResponseIsolatesInvalidItems(t *testing.T) {
 
 	response, err := ParseRecordInfoResponse(body)
 	require.NoError(t, err)
-	require.Len(t, response.Items, 1)
+	require.Len(t, response.Items, 2)
 	require.Equal(t, "valid", response.Items[0].Name)
+	require.Equal(t, "34020000001320099999", response.Items[1].DeviceID)
 	require.Len(t, response.ItemResults, 7)
 	require.True(t, response.ItemResults[0].Valid)
-	for _, result := range response.ItemResults[1:] {
+	require.True(t, response.ItemResults[3].Valid)
+	for _, index := range []int{1, 2, 4, 5, 6} {
+		result := response.ItemResults[index]
 		require.False(t, result.Valid)
 		require.NotNil(t, result.Error)
 	}
 	require.Equal(t, RecordInfoItemInvalidTime, response.ItemResults[1].Error.Code)
 	require.Equal(t, RecordInfoItemInvalidRange, response.ItemResults[2].Error.Code)
-	require.Equal(t, RecordInfoItemDeviceMismatch, response.ItemResults[3].Error.Code)
 	require.Equal(t, RecordInfoItemMissingField, response.ItemResults[4].Error.Code)
 	require.Equal(t, RecordInfoItemMissingField, response.ItemResults[5].Error.Code)
 	require.Equal(t, RecordInfoItemMissingField, response.ItemResults[6].Error.Code)

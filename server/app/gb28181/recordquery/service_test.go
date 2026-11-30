@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -101,6 +102,52 @@ func TestServiceRegistersBeforeSendAndAggregatesOutOfOrder(t *testing.T) {
 		require.NotEmpty(t, item.RecordKey)
 	}
 	require.Equal(t, 0, service.Active())
+}
+
+func TestServiceAggregatesRecordInfoWithDeviceIDInResponseHeader(t *testing.T) {
+	const recordCount = 66
+	request := queryFixture()
+	request.DeviceCode = "34060000001110000051"
+	request.ChannelCode = "34020000001310000001"
+	request.StartTime = time.Date(2026, time.November, 30, 0, 0, 0, 0, request.StartTime.Location())
+	request.EndTime = request.StartTime.Add(11 * time.Hour)
+	request.ProtocolVersion = protocol.Version2016
+
+	var service *Service
+	sender := senderFunc(func(ctx context.Context, deviceCode, _, _ string, body []byte) (uac.TrackedMessageResult, error) {
+		sn, channelCode := sentQuery(t, body)
+		require.Equal(t, request.ChannelCode, channelCode)
+		for _, batch := range []struct{ offset, size int }{{64, 2}, {0, 16}, {16, 16}, {32, 16}, {48, 16}} {
+			var response bytes.Buffer
+			fmt.Fprintf(&response, `<Response><CmdType>RecordInfo</CmdType><SN>%d</SN><DeviceID>%s</DeviceID><SumNum>%d</SumNum><RecordList Num="%03d">`,
+				sn, deviceCode, recordCount, batch.size)
+			for index := batch.offset; index < batch.offset+batch.size; index++ {
+				start := request.StartTime.Add(time.Duration(index) * 9 * time.Minute)
+				fmt.Fprintf(&response, `<Item><DeviceID>%s</DeviceID><StartTime>%s</StartTime><EndTime>%s</EndTime></Item>`,
+					channelCode, start.Format("2006-01-02T15:04:05"), start.Add(9*time.Minute).Format("2006-01-02T15:04:05"))
+			}
+			response.WriteString(`</RecordList></Response>`)
+			require.NoError(t, service.OnRecordInfoMessage(ctx, deviceCode, response.Bytes()))
+		}
+		wrongChannel := fmt.Sprintf(`<Response><CmdType>RecordInfo</CmdType><SN>%d</SN><DeviceID>%s</DeviceID><SumNum>%d</SumNum>`+
+			`<RecordList Num="001"><Item><DeviceID>34020000001310000002</DeviceID><StartTime>2026-11-30T00:00:00</StartTime>`+
+			`<EndTime>2026-11-30T00:09:00</EndTime></Item></RecordList></Response>`, sn, deviceCode, recordCount)
+		require.NoError(t, service.OnRecordInfoMessage(ctx, deviceCode, []byte(wrongChannel)))
+		return uac.TrackedMessageResult{StatusCode: 200}, nil
+	})
+	service = newTestService(t, sender, func(options *Options) { options.MaxRecordsPerQuery = recordCount })
+
+	result, err := service.Query(context.Background(), request)
+	require.NoError(t, err)
+	require.Equal(t, QueryStatusComplete, result.Status)
+	require.Equal(t, recordCount, result.DeclaredTotal)
+	require.Equal(t, 1, result.RejectedCount)
+	require.Equal(t, []string{"device_mismatch"}, result.WarningCodes)
+	require.Len(t, result.Records, recordCount)
+	for _, item := range result.Records {
+		require.Equal(t, request.ChannelCode, item.DeviceID)
+		require.NotEmpty(t, item.RecordKey)
+	}
 }
 
 func TestServiceUsesNegotiatedRecordInfoProfile(t *testing.T) {

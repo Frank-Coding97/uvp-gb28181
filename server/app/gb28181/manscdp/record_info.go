@@ -278,8 +278,8 @@ type recordInfoItemWire struct {
 }
 
 // ParseRecordInfoResponse decodes one possibly segmented RecordInfo MESSAGE.
-// Aggregation is intentionally left to recordquery; this layer validates each
-// item independently and retains protocol warnings alongside valid records.
+// It validates each item's fields and leaves query-specific channel checks
+// to recordquery, where the requested channel is known.
 func ParseRecordInfoResponse(body []byte) (*RecordInfoResponse, error) {
 	var wire recordInfoResponseWire
 	if err := DecodeProfiledXML(protocol.ProfileFor(protocol.Version2022), body, &wire); err != nil {
@@ -337,7 +337,7 @@ func ParseRecordInfoResponse(body []byte) (*RecordInfoResponse, error) {
 	response.Items = make([]RecordInfoItem, 0, len(wire.List.Items))
 	for index, itemWire := range wire.List.Items {
 		item := normalizeRecordInfoItem(itemWire)
-		itemErr := validateRecordInfoItem(item, wire.DeviceID)
+		itemErr := validateRecordInfoItem(item)
 		result := RecordInfoItemResult{Index: index, Item: item, Valid: itemErr == nil, Error: itemErr}
 		response.ItemResults = append(response.ItemResults, result)
 		if itemErr == nil {
@@ -395,12 +395,9 @@ func normalizeRecordInfoExtraInfo(values []string) []string {
 	return result
 }
 
-func validateRecordInfoItem(item RecordInfoItem, expectedDeviceID string) *RecordInfoItemError {
+func validateRecordInfoItem(item RecordInfoItem) *RecordInfoItemError {
 	if item.DeviceID == "" {
 		return &RecordInfoItemError{Code: RecordInfoItemMissingField, Field: "DeviceID"}
-	}
-	if item.DeviceID != expectedDeviceID {
-		return &RecordInfoItemError{Code: RecordInfoItemDeviceMismatch, Field: "DeviceID", Value: item.DeviceID}
 	}
 	if item.StartTime == "" {
 		return &RecordInfoItemError{Code: RecordInfoItemMissingField, Field: "StartTime"}
