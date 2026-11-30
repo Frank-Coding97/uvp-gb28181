@@ -1,17 +1,10 @@
 import { describe, expect, it } from "vitest";
-import {
-  DEFAULT_TALK_AUDIO_CODEC,
-  normalizeTalkAudioCodec,
-  TALK_AUDIO_CODEC_OPTIONS,
-  TALK_AUDIO_CODECS,
-  talkAudioCodecLabel
-} from "./talkAudioCodec";
+import { DEFAULT_TALK_AUDIO_CODEC, normalizeTalkAudioCodec, TALK_AUDIO_CODECS, talkAudioCodecLabel } from "./talkAudioCodec";
 
 describe("对讲音频编码（pcma / pcmu）", () => {
   it("值域与默认值锁死：默认 G.711A", () => {
     expect(TALK_AUDIO_CODECS).toEqual(["pcma", "pcmu"]);
     expect(DEFAULT_TALK_AUDIO_CODEC).toBe("pcma");
-    expect(TALK_AUDIO_CODEC_OPTIONS.map(option => option.value)).toEqual(["pcma", "pcmu"]);
   });
 
   it("大小写与空白都被归一", () => {

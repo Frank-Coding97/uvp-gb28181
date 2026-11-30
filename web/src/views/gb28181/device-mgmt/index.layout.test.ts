@@ -7,6 +7,11 @@ import { hasMarkup, hasRuleBlock, ruleBlocks, squash } from "@/test/source-asser
 const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/device-mgmt/index.vue"), "utf8");
 
 describe("device management toolbar layout", () => {
+  it("omits the talk audio codec from device forms and save requests", () => {
+    expect(source).not.toContain('field="talkAudioCodec"');
+    expect(source).not.toMatch(/\btalkAudioCodec\s*:/);
+  });
+
   it("opens the shared playback console instead of mounting a route-local player", () => {
     expect(source).toContain('import { usePlaybackConsoleStore } from "@/store/modules/playback-console"');
     expect(source).toContain("playbackConsole.open(record);");
@@ -229,6 +234,14 @@ describe("device management toolbar layout", () => {
     expect(modal).not.toContain('field="firmware"');
     expect(source).toContain("listZLMNodes");
     expect(source).toContain("zlmNodesError");
+  });
+
+  it("lays out the device editor in two columns with a full-width password field", () => {
+    const modal = source.split("<!-- 编辑设备 Modal -->")[1]?.split("<!-- 编辑通道 Modal -->")[0] || "";
+
+    expect(modal).toContain('class="edit-device-form"');
+    expect(modal).toContain('class="edit-device-password"');
+    expect(hasRuleBlock(source, ".edit-device-form", "grid-template-columns: repeat(2, minmax(0, 1fr));")).toBe(true);
   });
 
   it("exposes separate device maintenance actions in the selected device context", () => {

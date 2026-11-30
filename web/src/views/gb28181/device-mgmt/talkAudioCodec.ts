@@ -1,10 +1,7 @@
 /**
  * 对讲/广播的音频编码：G.711A（PCMA）/ G.711U（PCMU）。
  *
- * 由用户在设备编辑里手动维护（默认 G.711A）。为什么不能自动识别：
- * 设备的 SDP 是能力列表而不是「只认这一个」，同一个 m 行里可能同时列着
- * 两种 G.711，而平台的上行源在推流前就要定编码（ZLM 只按 PT 打包、不转码），
- * 所以必须由人先告诉平台「这台设备实际能收哪种」。
+ * 浏览器发布语音时使用会话返回的编码，缺省值为 G.711A。
  *
  * 值域与后端 `models.NormalizeTalkAudioCodec` 逐字对齐（pcma / pcmu，小写）。
  */
@@ -14,11 +11,6 @@ export type TalkAudioCodec = (typeof TALK_AUDIO_CODECS)[number];
 
 /** 新建 / 自动建档 / 历史数据（空串）的默认编码。 */
 export const DEFAULT_TALK_AUDIO_CODEC: TalkAudioCodec = "pcma";
-
-export const TALK_AUDIO_CODEC_OPTIONS: ReadonlyArray<{ label: string; value: TalkAudioCodec }> = [
-  { label: "G.711A（PCMA，默认）", value: "pcma" },
-  { label: "G.711U（PCMU）", value: "pcmu" }
-];
 
 // 与后端 `models.NormalizeTalkAudioCodec` 保持同一套别名：接口只发 pcma/pcmu，
 // 但人手工填/老数据里可能出现 G711A 这类写法，前后端归一结果必须一致。
