@@ -818,6 +818,9 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-right: 1px solid var(--zlm-border);
 }
+.source-panel:has(> .playback-source-tree > .tree-pagination) {
+  row-gap: 0;
+}
 .text-action {
   gap: 5px;
   font: inherit;

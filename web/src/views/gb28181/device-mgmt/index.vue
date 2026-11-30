@@ -38,9 +38,7 @@ import {
   Bell,
   ChevronLeft,
   ChevronRight,
-  CircleQuestionMark,
-  HardDrive,
-  Network
+  CircleQuestionMark
 } from "@lucide/vue";
 import { startPlay, stopPlay, type PlayResult } from "@/api/gb28181";
 import { listZLMNodes, type ZLMNode } from "@/api/gb28181-zlm";
@@ -117,6 +115,7 @@ import {
   DEFAULT_DEVICE_TYPE,
   DEVICE_TYPE_FILTER_OPTIONS,
   DEVICE_TYPE_OPTIONS,
+  deviceTypeIcon,
   deviceTypeLabel,
   deviceTypeShortLabel,
   normalizeDeviceType,
@@ -730,11 +729,6 @@ const runtimeChannelsError = ref("");
 const channelMounts = ref<ChannelMount[]>([]);
 const timeline = ref<TimelineSlot[]>([]);
 const editDeviceVisible = ref(false);
-// 卡片图标只按「用户维护的设备类型」区分，不在这里猜型号。
-const DEVICE_TYPE_ICONS = { ipc: Camera, nvr: HardDrive, platform: Network } as const;
-function deviceTypeIcon(raw?: string | null) {
-  return DEVICE_TYPE_ICONS[normalizeDeviceType(raw)];
-}
 // 该设备当前是否已配独立密码（由接口的 hasPassword 回显，明文永不下发）。
 const editHasPassword = ref(false);
 // 勾选「清除」= 保存时显式传空串，让设备回落统一接入密码。

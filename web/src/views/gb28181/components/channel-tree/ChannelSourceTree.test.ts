@@ -59,8 +59,9 @@ function mountTree(extraProps: Record<string, unknown> = {}) {
       stubs: {
         "a-spin": { template: "<div><slot /></div>" },
         "a-pagination": {
+          props: ["disabled"],
           emits: ["change"],
-          template: "<button data-test='device-pagination' @click='$emit(\"change\", 2)'>下一页</button>"
+          template: "<button data-test='device-pagination' :disabled='disabled' @click='$emit(\"change\", 2)'>下一页</button>"
         },
         "a-select": {
           props: ["modelValue"],
@@ -104,7 +105,8 @@ describe("ChannelSourceTree", () => {
     api.listDevices.mockImplementation(async (params: { page?: number }) => {
       const id = params.page === 2 ? 2 : 1;
       const name = id === 1 ? "一号设备" : "二号设备";
-      return { code: 0, data: { list: [device(id, `device-${id}`, name)], total: 120, onlineTotal: 1, offlineTotal: 119 } };
+      const item = { ...device(id, `device-${id}`, name), ...(id === 2 ? { deviceType: "platform" } : {}) };
+      return { code: 0, data: { list: [item], total: 120, onlineTotal: 1, offlineTotal: 119 } };
     });
     api.listChannels.mockResolvedValue({ code: 0, data: { list: [channel] } });
     api.listDirectoryTree.mockResolvedValue({
@@ -159,9 +161,8 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.find(".tree-head .lucide-router").exists()).toBe(false);
     expect(wrapper.find(".tree-head .device-total").exists()).toBe(false);
     expect(wrapper.get(".tree-pagination .device-total").text()).toBe("共 120 台");
-    // 在线/离线数量已从底部撤掉（老板 2026-11-22：底部放它不合适，顶部又太挤）：
-    // 树里每行右侧本来就有状态点，筛选面板也能按在线/离线过滤，这排数字只占高度。
-    expect(wrapper.find(".tree-summary").exists()).toBe(false);
+    expect(wrapper.get(".tree-head .tree-summary .online").element.parentElement?.textContent?.trim()).toBe("在线 1");
+    expect(wrapper.get(".tree-head .tree-summary .offline").element.parentElement?.textContent?.trim()).toBe("离线 119");
     expect(wrapper.get("[data-test=device-filter-toggle]").attributes("aria-expanded")).toBe("false");
     // 搜索框常显（与设备列表页的「搜索目录」同构），筛选面板只负责设备状态
     expect(wrapper.find("[data-test=device-search]").exists()).toBe(true);
@@ -170,7 +171,7 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.get("[data-test=device-filter-toggle]").attributes("aria-expanded")).toBe("true");
     expect(wrapper.find("[data-test=device-status-online]").exists()).toBe(true);
     expect(wrapper.text()).toContain("一号设备");
-    expect(wrapper.get('[data-node-key="root:device:1"] .tree-node svg').classes()).toContain("lucide-cctv");
+    expect(wrapper.get('[data-node-key="root:device:1"] .tree-node svg').classes()).toContain("lucide-camera");
     expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').classes()).toContain("online");
     expect(wrapper.get('[data-node-key="root:device:1"] .node-status-dot').attributes("title")).toBe("在线");
     expect(wrapper.find('[data-node-key="root:device:1"] .node-status').exists()).toBe(false);
@@ -625,17 +626,34 @@ describe("ChannelSourceTree", () => {
     wrapper.unmount();
   });
 
-  it("keeps device results when legacy status totals fail", async () => {
-    api.listDevices
-      .mockResolvedValueOnce({ code: 0, data: { list: [device(1, "device-1", "一号设备")], total: 1 } })
-      .mockRejectedValueOnce(new Error("status unavailable"))
-      .mockRejectedValueOnce(new Error("status unavailable"));
+  it.each(["administrative", "department", "business", "favorites"])(
+    "loads and refreshes device status totals directly in the %s tab",
+    async view => {
+      const wrapper = mountTree({ view });
+      await flushPromises();
 
-    const wrapper = mountTree();
+      expect(wrapper.get(".tree-summary").text()).toMatch(/在线 1\s*离线 119/);
+      expect(api.listDevices).toHaveBeenLastCalledWith({ page: 1, pageSize: 1 }, { showErrorMessage: false });
+      expect(wrapper.find(".tree-pagination").exists()).toBe(false);
+
+      api.listDevices.mockResolvedValueOnce({ code: 0, data: { onlineTotal: 2, offlineTotal: 118 } });
+      await wrapper.get("button.tree-refresh").trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get(".tree-summary").text()).toMatch(/在线 2\s*离线 118/);
+      wrapper.unmount();
+    }
+  );
+
+  it("keeps directory results when status totals fail", async () => {
+    api.listDevices.mockRejectedValueOnce(new Error("status unavailable"));
+    const wrapper = mountTree({ view: "administrative" });
     await flushPromises();
 
-    expect(wrapper.text()).toContain("一号设备");
+    expect(wrapper.get(".tree-summary").text()).toMatch(/在线 —\s*离线 —/);
+    expect(wrapper.text()).toContain("山东省");
     expect(wrapper.find(".tree-error").exists()).toBe(false);
+    wrapper.unmount();
   });
 
   it("paginates the flat device tree with fifty devices per page", async () => {
@@ -648,9 +666,10 @@ describe("ChannelSourceTree", () => {
 
     expect(api.listDevices).toHaveBeenLastCalledWith({ page: 2, pageSize: 50 });
     expect(wrapper.text()).toContain("二号设备");
+    expect(wrapper.get('[data-node-key="root:device:2"] .tree-node svg').classes()).toContain("lucide-network");
   });
 
-  it("keeps the device total in the footer when pagination is unnecessary", async () => {
+  it("keeps pagination visible with a single page and with no results", async () => {
     api.listDevices.mockResolvedValueOnce({
       code: 0,
       data: { list: [device(1, "device-1", "一号设备")], total: 1, onlineTotal: 1, offlineTotal: 0 }
@@ -660,7 +679,15 @@ describe("ChannelSourceTree", () => {
     await flushPromises();
 
     expect(wrapper.get(".tree-pagination .device-total").text()).toBe("共 1 台");
-    expect(wrapper.find("[data-test=device-pagination]").exists()).toBe(false);
+    expect(wrapper.get("[data-test=device-pagination]").attributes("disabled")).toBeDefined();
+
+    api.listDevices.mockResolvedValueOnce({ code: 0, data: { list: [], total: 0, onlineTotal: 0, offlineTotal: 0 } });
+    await wrapper.get("button.tree-refresh").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get(".tree-pagination .device-total").text()).toBe("共 0 台");
+    expect(wrapper.get("[data-test=device-pagination]").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
   });
 
   it("searches devices on the server and resets pagination", async () => {
@@ -702,6 +729,7 @@ describe("ChannelSourceTree", () => {
 
     expect(api.listDevices).toHaveBeenLastCalledWith({ status: "offline", page: 1, pageSize: 50 });
     expect(wrapper.get(".tree-pagination .device-total").text()).toBe("共 60 台");
+    expect(wrapper.get(".tree-summary").text()).toContain("离线 60");
     expect(wrapper.get("[data-test=device-status-offline]").attributes("aria-pressed")).toBe("true");
     expect(wrapper.get("[data-test=device-filter-toggle]").classes()).toContain("active");
 
@@ -733,7 +761,7 @@ describe("ChannelSourceTree", () => {
                 depth: 1,
                 count: 1,
                 onlineCount: 1,
-                device: { id: 1, deviceId: "device-1", name: "一号设备", alias: "", online: true }
+                device: { id: 1, deviceId: "device-1", name: "一号设备", alias: "", online: true, deviceType: "nvr" }
               }
             ]
           }
@@ -748,6 +776,7 @@ describe("ChannelSourceTree", () => {
     await wrapper.get('[data-node-key="department:dept:1"] .twist-button').trigger("click");
     await flushPromises();
     expect(api.listDevices).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-node-key="department:device:1"] .tree-node svg').classes()).toContain("lucide-hard-drive");
     await wrapper.get('[data-node-key="department:device:1"] .twist-button').trigger("click");
     await flushPromises();
     await wrapper.get('[data-node-key="department:device:1:channel:11"] .tree-node').trigger("click");

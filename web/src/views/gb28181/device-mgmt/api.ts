@@ -36,6 +36,7 @@ export interface DirectoryDevice {
   deviceId: string;
   name: string;
   alias: string;
+  deviceType?: string;
   online: boolean;
 }
 
@@ -549,8 +550,8 @@ export const listCatalogChildren = (id: number) =>
 export const getCatalogNode = (id: number) =>
   http.request<BaseResult<CatalogNode>>("get", baseUrlApi(`gb28181/device-mgmt/catalog/tree/${id}`));
 
-export const listDevices = (params: DeviceQuery) =>
-  http.request<BaseResult<DevicePageResult>>("get", baseUrlApi("gb28181/device-mgmt/devices"), { params });
+export const listDevices = (params: DeviceQuery, options?: { showErrorMessage?: boolean }) =>
+  http.request<BaseResult<DevicePageResult>>("get", baseUrlApi("gb28181/device-mgmt/devices"), { params }, options);
 
 export const getDevice = (id: number) =>
   http.request<BaseResult<DeviceVO>>("get", baseUrlApi(`gb28181/device-mgmt/device/${id}`));

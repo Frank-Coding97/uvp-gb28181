@@ -1,7 +1,9 @@
+import { Camera, HardDrive, Network } from "@lucide/vue";
+
 /**
  * 设备类型：IPC（摄像机）/ NVR（硬盘录像机）/ 下级国标平台。
  *
- * 三个值由用户**手动维护**（默认 IPC），只驱动卡片图标与分类展示，
+ * 三个值由用户**手动维护**（默认 IPC），只驱动设备图标与分类展示，
  * 不参与任何接入/协议逻辑 —— 平台从注册报文里推不出真实形态，自动推断必然猜错。
  * 值域与后端 `models.NormalizeDeviceType` 逐字对齐（ipc / nvr / platform，小写）。
  */
@@ -55,6 +57,12 @@ function isDeviceType(value: string): value is DeviceType {
 export function normalizeDeviceType(raw?: string | null): DeviceType {
   const token = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   return isDeviceType(token) ? token : DEFAULT_DEVICE_TYPE;
+}
+
+const DEVICE_TYPE_ICONS = { ipc: Camera, nvr: HardDrive, platform: Network } as const;
+
+export function deviceTypeIcon(raw?: string | null) {
+  return DEVICE_TYPE_ICONS[normalizeDeviceType(raw)];
 }
 
 /** 下拉框 / tooltip 用的完整文案。 */

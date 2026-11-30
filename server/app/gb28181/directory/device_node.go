@@ -22,11 +22,12 @@ func deviceDirectoryNode(device gbmodels.GbDevice, key string, depth int) Direct
 		ReadOnly: true,
 		Depth:    depth,
 		Device: &DirectoryDeviceVO{
-			ID:       device.ID,
-			DeviceID: device.DeviceID,
-			Name:     device.Name,
-			Alias:    device.Alias,
-			Online:   device.Status == gbmodels.DeviceStatusOnline,
+			ID:         device.ID,
+			DeviceID:   device.DeviceID,
+			Name:       device.Name,
+			Alias:      device.Alias,
+			DeviceType: device.DeviceType,
+			Online:     device.Status == gbmodels.DeviceStatusOnline,
 		},
 	}
 }

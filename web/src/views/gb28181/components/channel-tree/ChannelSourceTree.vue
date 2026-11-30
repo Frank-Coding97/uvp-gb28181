@@ -23,6 +23,7 @@ import {
   type DeviceVO,
   type DirectoryNode
 } from "../../device-mgmt/api";
+import { deviceTypeIcon } from "../../device-mgmt/deviceType";
 import {
   appendChannelFavoriteGroup,
   createChannelFavoriteGroup,
@@ -138,6 +139,9 @@ const error = ref("");
 const devicePage = ref(1);
 const devicePageSize = 50;
 const deviceListTotal = ref(0);
+const deviceOnlineTotal = ref<number>();
+const deviceOfflineTotal = ref<number>();
+let deviceTotalsRequest = 0;
 const deviceKeyword = ref("");
 const appliedDeviceKeyword = ref("");
 const deviceStatusFilter = ref<"" | "online" | "offline">("");
@@ -433,10 +437,22 @@ function resourceFilter() {
   };
 }
 
-function deviceListParams(page = devicePage.value) {
+async function loadDeviceList(summaryOnly = false) {
   const q = appliedDeviceKeyword.value || undefined;
   const status = deviceStatusFilter.value || undefined;
-  return { ...(q ? { q } : {}), ...(status ? { status } : {}), page, pageSize: devicePageSize };
+  const params = {
+    ...(q ? { q } : {}),
+    ...(status ? { status } : {}),
+    page: summaryOnly ? 1 : devicePage.value,
+    pageSize: summaryOnly ? 1 : devicePageSize
+  };
+  const request = ++deviceTotalsRequest;
+  const response = summaryOnly ? await listDevices(params, { showErrorMessage: false }) : await listDevices(params);
+  if (request === deviceTotalsRequest && response?.code === 0) {
+    deviceOnlineTotal.value = response.data?.onlineTotal;
+    deviceOfflineTotal.value = response.data?.offlineTotal;
+  }
+  return response;
 }
 
 function preserveNodeState(nextNodes: SourceTreeNode[], previousNodes: SourceTreeNode[], keepChildren = false) {
@@ -466,19 +482,26 @@ function preserveNodeState(nextNodes: SourceTreeNode[], previousNodes: SourceTre
 }
 
 async function loadRoot(nextView: SourceView = view.value, force = false, silent = false) {
-  if (loaded.value[nextView] && !force) return;
   if (nextView === "favorites" && !canManageFavorites.value) return;
   if (nextView !== "favorites" && !canViewDevices.value) {
     error.value = "当前账号没有设备查看权限";
     return;
   }
+  if (
+    nextView !== "devices" &&
+    canViewDevices.value &&
+    (force || deviceOnlineTotal.value === undefined || deviceOfflineTotal.value === undefined)
+  ) {
+    void loadDeviceList(true).catch(() => undefined);
+  }
+  if (loaded.value[nextView] && !force) return;
   if (!silent) loading.value = true;
   error.value = "";
   try {
     if (nextView === "favorites") {
       await loadFavorites();
     } else if (nextView === "devices") {
-      const response = await listDevices(deviceListParams());
+      const response = await loadDeviceList();
       const devices = responseList<DeviceVO>(response);
       deviceListTotal.value = response.data?.total || 0;
       const maxPage = Math.max(1, Math.ceil(deviceListTotal.value / devicePageSize));
@@ -642,6 +665,9 @@ async function changeDeviceStatus(status: "" | "online" | "offline") {
 }
 
 function invalidateResourceViews() {
+  deviceTotalsRequest++;
+  deviceOnlineTotal.value = undefined;
+  deviceOfflineTotal.value = undefined;
   for (const key of ["devices", "administrative", "department", "business"] as const) {
     loaded.value[key] = false;
     trees.value[key] = [];
@@ -685,7 +711,7 @@ async function refresh(silent = false) {
 
 function nodeIcon(node: SourceTreeNode) {
   if (node.kind === "channel") return Camera;
-  if (node.kind === "device") return Cctv;
+  if (node.kind === "device") return deviceTypeIcon(node.device?.deviceType);
   if (node.kind === "favorite-group") return Star;
   return node.key.startsWith("administrative:") || node.key.startsWith("national:") ? MapPin : Folder;
 }
@@ -835,6 +861,14 @@ defineExpose({ openFavoriteDialogForChannels });
   <aside class="playback-source-tree" aria-label="设备树">
     <header class="tree-head">
       <div class="tree-title"><FolderTree :size="14" aria-hidden="true" /><span>设备目录</span></div>
+      <div v-if="canViewDevices" class="tree-summary" role="group" aria-label="设备状态统计">
+        <span>
+          <i class="filter-status-dot online" aria-hidden="true" />{{ deviceStatusLabel(true) }} {{ deviceOnlineTotal ?? "—" }}
+        </span>
+        <span>
+          <i class="filter-status-dot offline" aria-hidden="true" />{{ deviceStatusLabel(false) }} {{ deviceOfflineTotal ?? "—" }}
+        </span>
+      </div>
       <div class="tree-head-actions">
         <button
           v-if="view !== 'favorites'"
@@ -1052,19 +1086,15 @@ defineExpose({ openFavoriteDialogForChannels });
         </div>
       </div>
     </a-spin>
-    <div
-      v-if="view === 'devices' && deviceListTotal > 0"
-      class="tree-pagination uvp-pagination-bar"
-      :aria-label="`共 ${deviceListTotal} 台设备`"
-    >
+    <div v-if="view === 'devices' && canViewDevices" class="tree-pagination" :aria-label="`共 ${deviceListTotal} 台设备`">
       <span class="device-total">共 {{ deviceListTotal }} 台</span>
       <a-pagination
-        v-if="deviceListTotal > devicePageSize"
         simple
         size="mini"
         :current="devicePage"
         :page-size="devicePageSize"
-        :total="deviceListTotal"
+        :total="Math.max(1, deviceListTotal)"
+        :disabled="deviceListTotal <= devicePageSize"
         @change="changeDevicePage"
       />
     </div>
@@ -1171,6 +1201,7 @@ defineExpose({ openFavoriteDialogForChannels });
   align-items: center;
 }
 .tree-head {
+  gap: 8px;
   justify-content: space-between;
   height: 42px;
   min-height: 42px;
@@ -1178,7 +1209,6 @@ defineExpose({ openFavoriteDialogForChannels });
   border-bottom: 1px solid var(--uvp-panel-border);
 }
 
-/* 与「设备列表」页的 .directory-head 同构：标题 + 操作按钮，观感保持一致 */
 .tree-title {
   display: flex;
   flex: 0 0 auto;
@@ -1188,12 +1218,30 @@ defineExpose({ openFavoriteDialogForChannels });
   font-weight: 620;
   color: var(--uvp-text-primary);
 }
+.tree-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  color: var(--uvp-text-secondary);
+}
+.tree-summary > span {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  white-space: nowrap;
+}
 .device-total {
   font-size: 10px;
   font-weight: 500;
   color: var(--uvp-text-tertiary);
 }
 .tree-head-actions {
+  flex: 0 0 auto;
   gap: 2px;
 }
 .tree-icon-button {
@@ -1753,17 +1801,15 @@ defineExpose({ openFavoriteDialogForChannels });
   border: 1px solid var(--uvp-brand);
 }
 .tree-pagination {
+  box-sizing: border-box;
   display: flex;
-
-  /* 不能写死 flex-basis：窄栏里「共 N 台 + 分页器」会换行，
-     锁死 38px 会把第二行裁掉 */
   flex: 0 0 auto;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 2px 8px;
   align-items: center;
   justify-content: space-between;
-  min-height: 38px;
-  padding: 4px 12px;
+  min-height: 25px;
+  padding: 0 12px;
   border-top: 1px solid var(--uvp-panel-border);
 }
 .spin {

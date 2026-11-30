@@ -1,11 +1,12 @@
 package directory
 
 type DirectoryDeviceVO struct {
-	ID       uint   `json:"id"`
-	DeviceID string `json:"deviceId"`
-	Name     string `json:"name"`
-	Alias    string `json:"alias"`
-	Online   bool   `json:"online"`
+	ID         uint   `json:"id"`
+	DeviceID   string `json:"deviceId"`
+	Name       string `json:"name"`
+	Alias      string `json:"alias"`
+	DeviceType string `json:"deviceType,omitempty"`
+	Online     bool   `json:"online"`
 }
 
 type DirectoryNodeVO struct {

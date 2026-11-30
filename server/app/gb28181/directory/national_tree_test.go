@@ -12,7 +12,7 @@ import (
 func TestBuildNationalTreeReadableHierarchyAndUnknown(t *testing.T) {
 	db := newPlacementDB(t)
 	devices := []gbmodels.GbDevice{
-		{DeviceID: "37011200001180000001", Name: "D1", OwnerDeptID: 10, Status: gbmodels.DeviceStatusOnline},
+		{DeviceID: "37011200001180000001", Name: "D1", OwnerDeptID: 10, Status: gbmodels.DeviceStatusOnline, DeviceType: gbmodels.DeviceTypeNVR},
 		{DeviceID: "37011200001180000002", Name: "D2", OwnerDeptID: 10},
 		{DeviceID: "invalid", Name: "D3", OwnerDeptID: 10},
 		{DeviceID: "37011200001180000009", Name: "hidden", OwnerDeptID: 20},
@@ -30,6 +30,7 @@ func TestBuildNationalTreeReadableHierarchyAndUnknown(t *testing.T) {
 	require.Len(t, county.Children, 2)
 	require.Equal(t, "device", county.Children[0].Type)
 	require.Equal(t, "37011200001180000001", county.Children[0].Device.DeviceID)
+	require.Equal(t, gbmodels.DeviceTypeNVR, county.Children[0].Device.DeviceType)
 	require.Equal(t, "device", county.Children[1].Type)
 	require.Equal(t, "national:unknown", tree[1].Key)
 	require.Equal(t, 1, tree[1].Count)
