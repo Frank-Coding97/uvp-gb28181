@@ -227,10 +227,11 @@ func (s *DeviceOperationIntentStore) ListUnsettled(ctx context.Context, pk int64
 // HasUnsettledBefore reports whether any durable intent older than beforeEpoch
 // is still unsettled for the one non-deleted device with this code.
 //
-// Unlike a paged sweep this reads the head of the ordered unsettled set, so a
-// false result covers the whole set rather than one page of it: the set can
-// only shrink (a new intent is always current-epoch, and beforeEpoch is the
-// current access epoch), so an empty head read is exact rather than a guess.
+// Scan the entire older set: dispatched PTZ audit rows remain dispatched even
+// after the business operation and every sender have finished. They are not
+// cleanup blockers when their bound terminal evidence is complete. Other
+// kinds still require their existing cleanup path; no dispatch is cancelled
+// or retried here. Pagination must not hide a blocker behind completed PTZs.
 // Malformed devices, malformed epochs and unavailable storage fail closed
 // instead of reporting an empty set.
 func (s *DeviceOperationIntentStore) HasUnsettledBefore(ctx context.Context, deviceCode string, beforeEpoch int64) (bool, error) {
@@ -248,11 +249,29 @@ func (s *DeviceOperationIntentStore) HasUnsettledBefore(ctx context.Context, dev
 	if beforeEpoch > state.AccessEpoch || beforeEpoch <= state.CleanupCompletedEpoch {
 		return false, ErrDeviceIntentRevoked
 	}
-	rows, err := s.ListUnsettled(ctx, devices[0].ID, deviceCode, beforeEpoch, "", 1)
-	if err != nil {
-		return false, err
+	var afterID string
+	for {
+		rows, err := s.ListUnsettled(ctx, devices[0].ID, deviceCode, beforeEpoch, afterID, 50)
+		if err != nil {
+			return false, err
+		}
+		if len(rows) == 0 {
+			return false, nil
+		}
+		for _, row := range rows {
+			if row.Kind != "ptz" || row.State != IntentDispatched {
+				return true, nil
+			}
+			settled, err := s.ptzSendersSettled(ctx, row.DeviceOperationIntentIdentity)
+			if err != nil {
+				return false, err
+			}
+			if !settled {
+				return true, nil
+			}
+		}
+		afterID = rows[len(rows)-1].OperationID
 	}
-	return len(rows) != 0, nil
 }
 
 func authorizeIntentDevice(tx *gorm.DB, ctx context.Context, id DeviceOperationIntentIdentity) error {
