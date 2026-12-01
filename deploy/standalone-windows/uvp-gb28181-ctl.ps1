@@ -1431,6 +1431,7 @@ function Start-Backend {
     #   ⚠️ 为什么不写进 config.yml：出包时不知道客户的解压路径，写不了绝对路径；
     #     而 PrepareStateDir 对**显式值不做绝对化**，塞相对路径会埋雷。⇒ 只能运行时注入。
     $env:UVP_STANDALONE_ROOT = $Root
+    $env:UVP_UPDATER_GATE_PATH = Join-Path $Root 'updater-gate\gate.json'
     # 升级页把请求转发给助手（生产构建 local=false），socket 位置只能由这里告诉后端。
     $env:UVP_UPDATER_SOCKET = $UpdaterSocket
     $env:UVP_PROCESS_AUTHORITY_DIR = Join-Path $DataDir 'process-authority'

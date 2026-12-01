@@ -3,7 +3,9 @@
 package upgrade
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/windows"
@@ -27,6 +29,23 @@ func probeFilesystemCapacity(path string) (filesystemCapacity, error) {
 	volume := filepath.VolumeName(path)
 	if volume == "" {
 		return filesystemCapacity{}, fmt.Errorf("capacity probe path %q has no volume", path)
+	}
+	// Release directories may not exist before the first upgrade. Probe their
+	// nearest existing ancestor, as on Unix, without creating directories.
+	for {
+		_, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			parent := filepath.Dir(path)
+			if parent == path {
+				return filesystemCapacity{}, err
+			}
+			path = parent
+			continue
+		}
+		if err != nil {
+			return filesystemCapacity{}, err
+		}
+		break
 	}
 	root := volume + string(filepath.Separator)
 	volumePath, err := windows.UTF16PtrFromString(root)

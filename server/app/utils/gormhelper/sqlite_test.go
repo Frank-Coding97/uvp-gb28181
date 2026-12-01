@@ -375,6 +375,16 @@ func TestGetOneSqliteReadOnlyClientRequiresExistingRegularFile(t *testing.T) {
 	}
 }
 
+func TestSqliteReadOnlyDSNSupportsWindowsDrivePaths(t *testing.T) {
+	dsn := sqliteReadOnlyDSN(filepath.FromSlash("C:/Program Files/UVP #1/data/uvp.db"))
+	if !strings.HasPrefix(dsn, "file:///C:/Program%20Files/UVP%20%231/data/uvp.db?") {
+		t.Fatalf("Windows SQLite DSN = %q, want a file:///C:/ URI", dsn)
+	}
+	if !strings.Contains(dsn, "mode=ro") {
+		t.Fatalf("Windows SQLite DSN is missing read-only mode: %q", dsn)
+	}
+}
+
 func TestGetOneSqliteReadOnlyClientRejectsWrites(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "uvp.db")

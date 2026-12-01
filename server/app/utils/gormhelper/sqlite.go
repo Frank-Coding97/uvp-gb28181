@@ -118,7 +118,12 @@ func resolveExistingSQLitePath(configured string) (string, error) {
 }
 
 func sqliteReadOnlyDSN(path string) string {
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	uriPath := filepath.ToSlash(path)
+	// A drive-letter path needs a leading slash so the drive is part of the URI path.
+	if !strings.HasPrefix(uriPath, "/") {
+		uriPath = "/" + uriPath
+	}
+	uri := url.URL{Scheme: "file", Path: uriPath}
 	query := url.Values{}
 	query.Set("mode", "ro")
 	query.Add("_pragma", "busy_timeout(5000)")

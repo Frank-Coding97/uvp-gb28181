@@ -138,6 +138,11 @@ func NewRegisteredVerifier(registration Registration, state string) (func(contex
 		if err := destination.Close(); err != nil {
 			return TaskRecord{}, err
 		}
+		// Recovery can verify the existing final file again. Windows requires
+		// its read handle to be closed before replacing that path.
+		if err := source.Close(); err != nil {
+			return TaskRecord{}, err
+		}
 		final := filepath.Join(verified, task.TaskID+"-"+artifact.SHA256+"-"+artifact.Filename)
 		if err := os.Rename(destination.Name(), final); err != nil {
 			return TaskRecord{}, err

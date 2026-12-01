@@ -1,10 +1,12 @@
 package upgrade
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
 )
@@ -30,7 +32,10 @@ func (b *commandErrorTail) Write(p []byte) (int, error) {
 func runCommandWithDiagnostic(cmd *exec.Cmd) error {
 	var stderr commandErrorTail
 	cmd.Stdout, cmd.Stderr = io.Discard, &stderr
-	if err := cmd.Run(); err != nil {
+	// Service launchers can leave pipe handles in their detached children.
+	// Bound pipe draining after the launcher itself has exited.
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		detail := strings.TrimSpace(logging.SanitizeErrorDetail(string(stderr.data)))
 		if detail != "" {
 			return fmt.Errorf("%w: %s", err, detail)

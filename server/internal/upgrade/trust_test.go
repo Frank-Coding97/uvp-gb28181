@@ -116,6 +116,9 @@ func TestRegisteredTaskVerifierRechecksSignatureAndArtifactBeforeStop(t *testing
 			if checked.Version != manifest.Version || checked.BuildID != manifest.BuildID || checked.StagingPath == path {
 				t.Fatalf("trusted fields not derived from signature: %#v", checked)
 			}
+			if _, err := verify(context.Background(), checked); err != nil {
+				t.Fatalf("reverify persisted artifact after helper restart: %v", err)
+			}
 			if scenario == "valid-uncompressed-tar" {
 				if err := extractPackage(checked.StagingPath, t.TempDir()); err != nil {
 					t.Fatalf("verified tar cannot be extracted: %v", err)
