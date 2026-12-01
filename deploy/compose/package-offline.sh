@@ -107,7 +107,35 @@ mkdir -p "$PKG/resource/baseline"
 cp "$REPO_ROOT/server/resource/database/sqlitebaseline/baseline.sql" "$PKG/resource/baseline/baseline.sql"
 
 # 镜像身份：升级时要用它比对 config id（离线 load 后没有 RepoDigest 可比对）
-[ -f "$IMAGES_DIR/image-identity.json" ] && cp "$IMAGES_DIR/image-identity.json" "$PKG/image-identity.json"
+# ⛔⛔ 这个文件由 build-images.sh 写到 **--out**（默认 release-output/docker-context），
+#   不一定在 --images 里。原来只认 --images，找不到就**静默跳过** ——
+#   包能打出来、能装能跑，只有真做一次容器升级时才会因为"拿不到 config id"被拒。
+#   1.1.32 就这么漏了一版。现在两处都找，找不到直接 fail，别再退化成"可选"。
+IDENTITY=""
+for candidate in \
+  "$IMAGES_DIR/image-identity.json" \
+  "${UVP_IMAGE_OUT:-$REPO_ROOT/release-output/docker-context}/$ARCH/image-identity.json"; do
+  if [ -f "$candidate" ]; then IDENTITY="$candidate"; break; fi
+done
+[ -n "$IDENTITY" ] || fail "找不到镜像身份摘要 image-identity.json
+  找过：$IMAGES_DIR/ 与 ${UVP_IMAGE_OUT:-$REPO_ROOT/release-output/docker-context}/$ARCH/
+  先跑：deploy/compose/build-images.sh --version $VERSION --arch $ARCH --save $IMAGES_DIR"
+# ⛔ 还要核对里面记的架构/版本，否则会把另一个架构的身份贴进本包
+#   （两个架构共用同一个 --out 目录，后跑的那次会覆盖前一次，静默串味）。
+# ⛔ 用 python3 而不是 node：本脚本本来就依赖 python3（下面建库、生成配置都在用），
+#   而构建机上 node 常常不在默认 PATH 里（1.1.32 在 dev-220 上就踩到 command not found）。
+python3 - "$IDENTITY" "$ARCH" "$VERSION" <<'IDENTITY_PY' || fail "镜像身份摘要与本次打包含义不一致：$IDENTITY"
+import json, sys
+path, arch, version = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, encoding="utf-8") as fh:
+    data = json.load(fh)
+if data.get("arch") != arch:
+    sys.exit(f"镜像身份架构不符：文件里是 {data.get('arch')}，本包是 {arch}")
+if data.get("version") != version:
+    sys.exit(f"镜像身份版本不符：文件里是 {data.get('version')}，本包是 {version}")
+IDENTITY_PY
+
+cp "$IDENTITY" "$PKG/image-identity.json"
 
 log "  复制镜像归档 $(du -h "$IMAGE_ARCHIVE" | cut -f1)"
 cp "$IMAGE_ARCHIVE" "$PKG/images/"
