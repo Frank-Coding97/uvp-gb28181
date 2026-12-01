@@ -359,6 +359,7 @@ fi
 # ZLM（平台靠它推流/取流/录像，缺了整套功能跑不起来）
 [ -x "$ZLM_DIR/MediaServer" ] || fail "缺少 ZLM：$ZLM_DIR/MediaServer（先跑 deploy/standalone/fetch-zlm.sh）"
 [ -f "$ZLM_DIR/config.ini" ]   || fail "缺少 ZLM 配置：$ZLM_DIR/config.ini"
+"$NODE_BIN" "$REPO_ROOT/scripts/verify-zlm-vendor.mjs" "linux-$PKG_ARCH" "$ZLM_DIR" || fail "ZLM 不是已验收构建，请更新出包依赖"
 # ffmpeg（ZLM 通道抓拍的执行器）——2026-10-20 客户现场实锤后强制内置：
 # 包里不带它、config.ini 指着 /usr/bin/ffmpeg 时，目标机没装 ⇒ 抓拍静默不可用。
 [ -x "$DEPLOY_DIR/bin/ffmpeg" ] || fail "缺少内置 ffmpeg：$DEPLOY_DIR/bin/ffmpeg（先跑 deploy/standalone/build-ffmpeg.sh）"
@@ -518,6 +519,7 @@ cp "$ZLM_DIR/config.ini" "$PKG/vendor/zlm/config.ini"
 [ -f "$ZLM_DIR/default.pem" ] && cp "$ZLM_DIR/default.pem" "$PKG/vendor/zlm/default.pem"
 [ -f "$ZLM_DIR/zlm-buildinfo.txt" ] && cp "$ZLM_DIR/zlm-buildinfo.txt" "$PKG/vendor/zlm/"
 chmod 0755 "$PKG/vendor/zlm/MediaServer"
+"$NODE_BIN" "$REPO_ROOT/scripts/verify-zlm-vendor.mjs" "linux-$PKG_ARCH" "$PKG/vendor/zlm" || fail "包内 ZLM 与已验收构建不一致"
 
 # ⛔ 不打包 swagger 的 sourcemap（www 下 5 份 .map 共 5.9MB，纯调试元数据）。
 #   2026-10-22 起 amd64 包被它们顶到 101.6MiB，越过 Gitee 单附件 100MiB（104857600 字节）上限
@@ -1042,7 +1044,7 @@ if [ "$TAR_BIN" = "tar" ]; then
   "$TAR_BIN" --format=ustar ${TAR_XATTR_FLAG} ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_ROOT}"
 else
   log "  打包器: ${TAR_BIN}（GNU tar，--format=gnu，${TAR_OWNER_FLAGS:-无属主改写}）"
-  "$TAR_BIN" --format=gnu ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_STEM}"
+  "$TAR_BIN" --format=gnu ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_ROOT}"
 fi
 test -s "$ARCHIVE" || fail "产物为空"
 

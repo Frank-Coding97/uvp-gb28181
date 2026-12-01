@@ -242,11 +242,25 @@ $env:GOARCH      = 'amd64'
 $env:PYTHONUTF8       = '1'   # Python 3.7+ 的 UTF-8 模式
 $env:PYTHONIOENCODING = 'utf-8'
 
-if (-not $Version) {
-    if (-not (Test-Path -LiteralPath $VersionJson)) { Fail "找不到 $VersionJson" }
-    $Version = [string]((Get-Content -LiteralPath $VersionJson -Raw -Encoding UTF8 | ConvertFrom-Json).version)
+if (-not (Test-Path -LiteralPath $VersionJson)) { Fail "找不到 $VersionJson" }
+$PackageVersion = Get-Content -LiteralPath $VersionJson -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $Version) { $Version = [string]$PackageVersion.version }
+if ([string]::IsNullOrWhiteSpace($Version) -or $Version -cne $PackageVersion.version) {
+    Fail '包版本必须与 server\version.json 一致'
 }
-if ([string]::IsNullOrWhiteSpace($Version)) { Fail '读不到版本号（server\version.json 里的 version 字段）' }
+
+# Windows 与 Linux 使用同样的发布构建标识。源码归档和有改动的工作区须显式指定。
+$BuildID = ([string]$env:UVP_BUILD_ID).Trim()
+if (-not $BuildID) {
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { Fail '找不到 git，请显式设置 UVP_BUILD_ID' }
+    $changes = & $git.Source -C $RepoRoot status --porcelain --untracked-files=normal
+    if ($LASTEXITCODE -ne 0 -or $changes) { Fail '需要干净的 Git 工作区，或显式设置 UVP_BUILD_ID' }
+    $BuildID = & $git.Source -C $RepoRoot rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { Fail '无法读取 Git 提交，请显式设置 UVP_BUILD_ID' }
+}
+if ($BuildID -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') { Fail 'UVP_BUILD_ID 格式无效' }
+$BackendBuildFlag = "-X uvplatform.com/uvp-gb28181/app/global/app.BuildID=$BuildID"
 
 $PkgStem  = "uvp-gb28181-windows-amd64-$Version"
 # ⛔⛔ 包内安装根目录：固定名，**不带版本号**（老板 2026-12-01 定，与 Linux 版一致）。
@@ -295,6 +309,11 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command $PythonExe -ErrorAction SilentlyContinue)) {
     Fail "找不到 Python（$PythonExe）—— 生成 config.yml 需要它（make-config.py）"
 }
+function Assert-ZlmVendor([string]$Path) {
+    Invoke-Native -FilePath 'node' -What 'ZLM 已验收构建校验' `
+        -Arguments @((Join-Path $RepoRoot 'scripts\verify-zlm-vendor.mjs'), 'windows-amd64', $Path)
+}
+Assert-ZlmVendor -Path $VendorZlm
 Ok "仓库结构 / 第三方二进制 / 工具链齐备（vendor: $VendorDir）"
 
 # ------------------------------------------------------------------ 编译 ----
@@ -315,7 +334,7 @@ if ($SkipBuild) {
     Push-Location $ServerDir
     try {
         Invoke-Native -FilePath $goExe -What '后端编译（uvp-server）' `
-            -Arguments @('build', '-ldflags', '-s -w', '-o', $ServerExeOut, '.')
+            -Arguments @('build', '-ldflags', "-s -w $BackendBuildFlag", '-o', $ServerExeOut, '.')
         Invoke-Native -FilePath $goExe -What '辅助工具编译（uvp-setup）' `
             -Arguments @('build', '-ldflags', '-s -w', '-o', $SetupExeOut, '.\cmd\uvp-setup')
         Invoke-Native -FilePath $goExe -What '升级助手编译（uvp-updater）' `
@@ -352,7 +371,7 @@ if ($SkipBuild) {
     #   而 vite build 的 mode 就是 production）；`.local` 已被 web\.gitignore 的 *.local 忽略
     #   ⇒ 不会污染工作区。构建结束（无论成败）一定要删掉它。
     $envLocal = Join-Path $WebDir '.env.production.local'
-    Write-Utf8NoBom -Path $envLocal -Text "VITE_DEFAULT_SIP_PORT=$SipPort`r`n"
+    Write-Utf8NoBom -Path $envLocal -Text "VITE_DEFAULT_SIP_PORT=$SipPort`r`nVITE_BUILD_ID=$BuildID`r`n"
     try {
         Push-Location $WebDir
         try {
@@ -423,7 +442,10 @@ function Assert-FrontendSipPort {
         Fail ("前端产物里读不到注入的 SIP 默认端口 $SipPort —— VITE_DEFAULT_SIP_PORT 未生效" +
               "（web\dist 里找不到该端口的字面量）。")
     }
-    Ok "前端产物 SIP 默认端口 $SipPort 读回校验通过（-SkipFrontend 同样校验）"
+    if (-not $distText.Contains('"' + $BuildID + '"')) {
+        Fail "前端产物缺少构建标识 $BuildID，请重新构建前端"
+    }
+    Ok "前端产物 SIP 默认端口 $SipPort 与构建标识 $BuildID 读回校验通过"
 }
 Assert-FrontendSipPort
 
@@ -495,6 +517,11 @@ foreach ($d in @('bin', 'config', 'data\redis', 'logs', 'run', 'updater',
 }
 
 # ---- bin\：只放我们自己编的程序 ----
+# Go 构建信息保留链接参数，复用二进制时也能核对实际注入的标识。
+$backendBuildInfo = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($ServerExeOut))
+if (-not $backendBuildInfo.Contains($BackendBuildFlag + '"')) {
+    Fail "后端二进制缺少构建标识 $BuildID，请重新编译"
+}
 Copy-Item -LiteralPath $ServerExeOut -Destination (Join-Path $Pkg 'bin\uvp-server.exe') -Force
 Copy-Item -LiteralPath $SetupExeOut  -Destination (Join-Path $Pkg 'bin\uvp-setup.exe')  -Force
 Det 'bin\uvp-server.exe · bin\uvp-setup.exe'
@@ -517,6 +544,8 @@ Det 'vendor\redis\（redis-server / redis-cli / cygwin 运行库）'
 
 # ---- vendor\zlm：二开 ZLM。Windows 版是**静态链接**，没有 Linux 那份 lib\ ----
 Copy-Item -Path (Join-Path $VendorZlm 'MediaServer.exe') -Destination (Join-Path $Pkg 'vendor\zlm\') -Force
+Copy-Item -LiteralPath (Join-Path $VendorZlm 'zlm-buildinfo.txt') -Destination (Join-Path $Pkg 'vendor\zlm\') -Force
+Assert-ZlmVendor -Path (Join-Path $Pkg 'vendor\zlm')
 Copy-Item -LiteralPath (Join-Path $VendorZlm 'config.ini') -Destination (Join-Path $Pkg 'vendor\zlm\config.ini') -Force
 # ffmpeg.exe 随包内置（2026-10-20 起，与 Linux 线同一天拍板）：portsync 已把
 # config.ini 的 [ffmpeg] bin 改成 ./ffmpeg.exe（相对 ZLM 的 exeDir=vendor\zlm），
@@ -629,7 +658,8 @@ if (Test-Path -LiteralPath $avatarSeed) {
 
 # ---- resource\baseline：SQLite 建库脚本（与 Linux 版同源同目录结构）----
 Copy-Tree -Source $SqliteDir -Destination (Join-Path $Pkg 'resource\baseline')
-Copy-Item -LiteralPath $VersionJson -Destination (Join-Path $Pkg 'version.json') -Force
+$PackageVersion | Add-Member -NotePropertyName build_id -NotePropertyValue $BuildID -Force
+Write-Utf8NoBom -Path (Join-Path $Pkg 'version.json') -Text ($PackageVersion | ConvertTo-Json)
 Det 'resource\baseline\（baseline.sql 等）· version.json'
 
 # ---- resource\cert：内置自签证书（安装时直接拷贝，不再现场生成）----

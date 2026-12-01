@@ -324,6 +324,12 @@ chmod +x uvp-gb28181-ctl.sh bin/uvp-setup bin/uvp-server updater/uvp-updater
 只升级 Go 后端不能修复此问题。打包时确认 `bin/zlm/MediaServer` 已更新，并在 `zlm-buildinfo.txt` 记录源码和补丁版本。
 替换媒体程序后需要重新建立点播会话；验收应禁用 Cookie，检查实际解码、超过入场 token 有效期后的持续播放，以及停止后的观看配额回收。
 
+Linux / Windows 独立包和容器镜像构建脚本会根据 `deploy/zlm-artifacts.lock.json` 核对媒体程序及运行库的 SHA-256，并要求
+`zlm-buildinfo.txt` 记录 HLS 修复版本；源 vendor 和组装后的目录都会校验，旧媒体程序不能继续出包。
+单独检查可执行 `node scripts/verify-zlm-vendor.mjs linux-amd64 deploy/standalone/bin/zlm`。
+ARM64 构建机用 `linux-arm64`，Windows 用 `windows-amd64` 和实际的 vendor/zlm 目录。
+更新媒体依赖时，先完成对应平台的真实取流验收，再更新锁文件中的哈希；仅修改构建记录不能通过校验。
+
 **启动时提示「端口已被占用」**
 
 按提示先 `stop`；仍被占用就是别的软件在用 —— 改 `config/config.env` 的端口段（见第五节）

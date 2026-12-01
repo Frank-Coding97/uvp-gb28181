@@ -43,6 +43,16 @@ test("standalone package embeds and records one explicit build identity", async 
   assert.doesNotMatch(build, /cp "\$SERVER_DIR\/version\.json" "\$PKG\/version\.json"/);
 });
 
+test("Windows standalone packages carry the build identity required by upgrade preflight", async () => {
+  const build = await source("deploy/standalone-windows/build-standalone.ps1");
+
+  assert.match(build, /\$env:UVP_BUILD_ID/);
+  assert.match(build, new RegExp(`-X ${APP_BUILD_ID}=\\$\\{?BuildID\\}?`));
+  assert.match(build, /VITE_BUILD_ID=\$BuildID/);
+  assert.match(build, /\$PackageVersion \| Add-Member -NotePropertyName build_id -NotePropertyValue \$BuildID/);
+  assert.match(build, /Write-Utf8NoBom -Path \(Join-Path \$Pkg 'version\.json'\) -Text \(\$PackageVersion \| ConvertTo-Json\)/);
+});
+
 test("standalone package protects updater registration and installation secrets regardless of umask", async () => {
   const build = await source("deploy/standalone/build-standalone.sh");
 
