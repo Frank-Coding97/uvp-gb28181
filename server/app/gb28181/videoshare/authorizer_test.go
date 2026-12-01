@@ -45,6 +45,17 @@ func TestDatabaseAuthorizerChecksCurrentPermissionsAndVisibility(t *testing.T) {
 	require.ErrorContains(t, err, "permission database unavailable")
 }
 
+func TestDatabaseAuthorizersExcludeCatalogWithdrawnChannels(t *testing.T) {
+	db, channel := authorizerFixture(t, 10)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", channel.ID).Update("catalog_present", false).Error)
+	check := func(context.Context, uint, string, string) (bool, error) { return true, nil }
+	_, err := NewDatabaseAuthorizer(check)(context.Background(), db, 7, channel.ID)
+	require.ErrorIs(t, err, ErrExpired)
+	batch, err := NewDatabaseBatchAuthorizer(check)(context.Background(), db, 7, []uint{channel.ID})
+	require.NoError(t, err)
+	require.Empty(t, batch)
+}
+
 func TestDatabaseAuthorizerRejectsInvisibleAndTransferredDevices(t *testing.T) {
 	db, channel := authorizerFixture(t, 20)
 	authorizer := NewDatabaseAuthorizer(func(context.Context, uint, string, string) (bool, error) { return true, nil })

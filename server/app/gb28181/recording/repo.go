@@ -24,7 +24,7 @@ func NewGormRepo(db *gorm.DB) *GormRepo {
 
 func (r *GormRepo) GetChannel(ctx context.Context, channelID uint) (*models.GbChannel, error) {
 	var channel models.GbChannel
-	result := r.db.WithContext(ctx).First(&channel, channelID)
+	result := r.db.WithContext(ctx).Unscoped().First(&channel, channelID)
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return nil, ErrChannelNotFound
 	}
@@ -36,7 +36,7 @@ func (r *GormRepo) GetChannel(ctx context.Context, channelID uint) (*models.GbCh
 
 func (r *GormRepo) FindChannelByStream(ctx context.Context, streamID string) (*models.GbChannel, error) {
 	var channel models.GbChannel
-	result := r.db.WithContext(ctx).Where("stream_id = ?", streamID).First(&channel)
+	result := r.db.WithContext(ctx).Unscoped().Where("stream_id = ?", streamID).First(&channel)
 	if errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

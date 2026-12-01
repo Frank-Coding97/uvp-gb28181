@@ -106,7 +106,7 @@ func checkRuntimeSchema(ctx context.Context, db *gorm.DB) error {
 	for _, probe := range []struct{ table, columns string }{
 		{"sys_department", "id,name,status,deleted_at"},
 		{"gb_device", "id,device_id,owner_dept_id,deleted_at,name,alias,manufacturer,model,status"},
-		{"gb_channel", "id,device_id,channel_id,owner_dept_id,deleted_at,name,alias,manufacturer,model,status,ptz_type"},
+		{"gb_channel", "id,device_id,channel_id,owner_dept_id,deleted_at,catalog_present,name,alias,manufacturer,model,status,ptz_type"},
 	} {
 		var rows []map[string]any
 		if err := db.WithContext(ctx).Table(probe.table).Select(probe.columns).Where("1 = 0").Find(&rows).Error; err != nil {

@@ -88,7 +88,7 @@ func (r *GormRepo) LoadTarget(ctx context.Context, channelID uint, deviceCode st
 		RootNodeID         int64
 		RootName           string
 	}
-	query := r.db.WithContext(ctx).Table("gb_channel").
+	query := r.db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Select(`gb_channel.*, root.id AS root_pk, root.device_id AS root_code,
 			root.owner_dept_id AS root_owner_dept_id, root.access_epoch AS root_epoch,
 			root.cleanup_completed_epoch AS root_completed, root.ip AS root_ip,

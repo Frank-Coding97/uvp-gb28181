@@ -53,16 +53,15 @@ type StartResult struct {
 type operation struct {
 	snapshot Snapshot
 	sn       int
-	// prune 表示这次刷新是**用户手动触发**的，应答收齐后允许按快照差集
-	// 剪掉对端已不再提供的通道（见 catalog.Pipeline.PruneChannels）。
-	prune bool
-	timer *time.Timer
+	timer    *time.Timer
 }
 
 type Tracker struct {
 	mu             sync.Mutex
 	operations     map[string]*operation
 	activeByDevice map[string]string
+	queries        map[string]*catalogQuery
+	deviceLocks    [128]sync.Mutex
 	timeout        time.Duration
 	retention      time.Duration
 }
@@ -71,6 +70,7 @@ func NewTracker(timeout, retention time.Duration) *Tracker {
 	return &Tracker{
 		operations:     make(map[string]*operation),
 		activeByDevice: make(map[string]string),
+		queries:        make(map[string]*catalogQuery),
 		timeout:        timeout,
 		retention:      retention,
 	}
@@ -113,33 +113,6 @@ func (t *Tracker) Bind(operationID string, sn int) {
 	}
 }
 
-// RequestPrune 标记该设备当前活跃的刷新任务：应答收齐后需要剪枝。
-//
-// 只有「手动刷新目录」会调它（controllers.RefreshDeviceCatalog）。注册成功后
-// 自动触发的 Catalog 查询不标记 ⇒ 自动路径的行为完全不变。
-// ⛔ 必须在 Trigger 之前调用：Trigger 可能同步失败并 Finish，事后标记就没有意义了。
-func (t *Tracker) RequestPrune(deviceID string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if current := t.activeOperationLocked(deviceID); current != nil {
-		current.prune = true
-	}
-}
-
-// NeedPrune 报告本次应答（按 deviceID + sn 匹配）是否要求剪枝。
-//
-// 与 Finish 同款匹配：操作已不存在、或 sn 对不上（应答属于另一次查询）时一律
-// 返回 false —— 剪枝是删除动作，宁可漏一次也不要错剪一批。
-func (t *Tracker) NeedPrune(deviceID string, sn int) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	current := t.activeOperationLocked(deviceID)
-	if current == nil || (current.sn != 0 && current.sn != sn) {
-		return false
-	}
-	return current.prune
-}
-
 func (t *Tracker) Fail(operationID string, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -147,6 +120,7 @@ func (t *Tracker) Fail(operationID string, err error) {
 	if current == nil || isTerminal(current.snapshot.Status) {
 		return
 	}
+	t.closeOperationQueryLocked(current)
 	now := time.Now()
 	current.snapshot.Status = StatusFailed
 	current.snapshot.ErrorMessage = errString(err)
@@ -162,6 +136,12 @@ func (t *Tracker) Fail(operationID string, err error) {
 func (t *Tracker) Observe(deviceID string, sn, received, total int, complete bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if complete {
+		if query := t.queries[deviceID]; query != nil && query.pending && query.sn == sn {
+			// Reception is complete. Database work has its own bounded context.
+			query.expiresAt = time.Time{}
+		}
+	}
 	current := t.activeOperationLocked(deviceID)
 	if current == nil || (current.sn != 0 && current.sn != sn) {
 		return
@@ -177,6 +157,9 @@ func (t *Tracker) Observe(deviceID string, sn, received, total int, complete boo
 	current.snapshot.UpdatedAt = time.Now()
 	if complete {
 		current.snapshot.Status = StatusPersisting
+		if current.timer != nil {
+			current.timer.Stop()
+		}
 	} else {
 		current.snapshot.Status = StatusReceiving
 	}
@@ -189,6 +172,7 @@ func (t *Tracker) Finish(deviceID string, sn int, err error) {
 	if current == nil || (current.sn != 0 && current.sn != sn) {
 		return
 	}
+	t.closeOperationQueryLocked(current)
 	now := time.Now()
 	current.snapshot.UpdatedAt = now
 	current.snapshot.CompletedAt = &now
@@ -227,9 +211,10 @@ func (t *Tracker) timeoutOperation(operationID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	current := t.operations[operationID]
-	if current == nil || current.snapshot.Status == StatusCompleted || current.snapshot.Status == StatusFailed || current.snapshot.Status == StatusTimeout {
+	if current == nil || current.snapshot.Status == StatusPersisting || isTerminal(current.snapshot.Status) {
 		return
 	}
+	t.closeOperationQueryLocked(current)
 	now := time.Now()
 	current.snapshot.Status = StatusTimeout
 	current.snapshot.UpdatedAt = now

@@ -331,6 +331,7 @@ CREATE TABLE IF NOT EXISTS "gb_channel" (
   "latitude" NUMERIC NULL DEFAULT 0.000000,
   "position_source" TEXT NOT NULL CHECK ("position_source" IS NULL OR length("position_source") <= 16) DEFAULT '',
   "position_updated_at" DATETIME NULL,
+  "catalog_present" INTEGER NOT NULL CHECK ("catalog_present" IS NULL OR typeof("catalog_present") = 'integer') CHECK ("catalog_present" IS NULL OR "catalog_present" IN (0, 1)) DEFAULT 1,
   "status" INTEGER NULL CHECK ("status" IS NULL OR typeof("status") = 'integer') CHECK ("status" IS NULL OR "status" IN (0, 1)) DEFAULT 0,
   "stream_id" TEXT NOT NULL CHECK ("stream_id" IS NULL OR length("stream_id") <= 64) DEFAULT '',
   "current_ssrc" TEXT NOT NULL CHECK ("current_ssrc" IS NULL OR length("current_ssrc") <= 10) DEFAULT '',
@@ -378,6 +379,7 @@ CREATE TABLE IF NOT EXISTS "gb_channel" (
   -- "latitude": 纬度
   -- "position_source": é€šé“åæ ‡æ¥æº catalog/mobile/manual,ç©º=æ— åæ ‡
   -- "position_updated_at": é€šé“åæ ‡æœ€è¿‘æ›´æ–°æ—¶é—´
+  -- "catalog_present": 设备当前目录是否包含此通道
   -- "status": 通道在线 0离线 1在线
   -- "stream_id": 当前播放流ID(ZLM app/stream),空=未点播
   -- "current_ssrc": 当前实时媒体会话SSRC

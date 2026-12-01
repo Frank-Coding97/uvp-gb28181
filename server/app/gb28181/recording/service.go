@@ -114,7 +114,7 @@ func (s *Service) ObserveStream(ctx context.Context, streamID string, registered
 // 再来一次，没有这个短路就会对同一路流重复 StartRecord。会话状态为 failed 时
 // 不短路，让上一次真正失败的能重试。
 func (s *Service) beginStreamRecording(ctx context.Context, channel *models.GbChannel, streamID string) error {
-	if !channel.CloudRecordingEnabled {
+	if !channel.CloudRecordingEnabled || !bool(channel.CatalogPresent) {
 		return nil
 	}
 	session, err := s.repo.FindLatestSessionByChannel(ctx, channel.ID)
@@ -143,6 +143,9 @@ func (s *Service) Enable(ctx context.Context, channelID uint) (*models.GbChannel
 	current, err := s.repo.GetChannel(ctx, channelID)
 	if err != nil {
 		return nil, err
+	}
+	if !bool(current.CatalogPresent) {
+		return nil, ErrChannelNotFound
 	}
 	if current.CloudRecordingEnabled && current.CloudRecordingState == models.CloudRecordingStateRecording {
 		return current, nil
@@ -191,6 +194,13 @@ func (s *Service) Disable(ctx context.Context, channelID uint) (*models.GbChanne
 	if err != nil {
 		return nil, err
 	}
+	if !bool(current.CatalogPresent) {
+		session, findErr := s.repo.FindLatestSessionByChannel(ctx, channelID)
+		if findErr != nil || session == nil {
+			return current, findErr
+		}
+		return s.finishRecordingLocked(ctx, current, session.Stream)
+	}
 	if !current.CloudRecordingEnabled && current.CloudRecordingState == models.CloudRecordingStateDisabled {
 		return current, nil
 	}
@@ -230,6 +240,14 @@ func (s *Service) ReconcileChannel(ctx context.Context, channelID uint) error {
 
 	channel, err := s.repo.GetChannel(ctx, channelID)
 	if err != nil {
+		return err
+	}
+	if !bool(channel.CatalogPresent) {
+		session, findErr := s.repo.FindLatestSessionByChannel(ctx, channelID)
+		if findErr != nil || session == nil {
+			return findErr
+		}
+		_, err = s.finishRecordingLocked(ctx, channel, session.Stream)
 		return err
 	}
 	if channel.CloudRecordingEnabled {
@@ -283,6 +301,9 @@ func (s *Service) stopSessionLocked(ctx context.Context, channel *models.GbChann
 }
 
 func (s *Service) startRecordingLocked(ctx context.Context, channel *models.GbChannel, streamID string) (*models.GbChannel, error) {
+	if !bool(channel.CatalogPresent) {
+		return channel, nil
+	}
 	if _, err := s.repo.MarkState(ctx, channel.ID, true, models.CloudRecordingStateStarting, ""); err != nil {
 		return nil, err
 	}

@@ -73,6 +73,26 @@ func TestEngineDisabledDoesNotPullStreams(t *testing.T) {
 	require.Empty(t, operator.started)
 }
 
+func TestEngineCatalogWithdrawalStopsExistingPlanAndKeepsConfiguration(t *testing.T) {
+	db := newRepositoryTestDB(t)
+	require.NoError(t, db.AutoMigrate(&models.GbChannel{}))
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	channel := models.GbChannel{DeviceID: "device", ChannelID: "channel", Status: models.ChannelStatusOnline, RecordingMode: models.RecordingModeContinuous}
+	require.NoError(t, db.Create(&channel).Error)
+	require.NoError(t, db.Model(&channel).Update("catalog_present", false).Error)
+	require.NoError(t, db.Create(&models.GbRecordingPlanChannelState{ChannelID: channel.ID,
+		DesiredState: models.RecordingDesiredRecording, ActualState: models.RecordingStateRecording, ReconcileAt: now.Add(-time.Second),
+	}).Error)
+	operator := &fakeChannelOperator{}
+	engine := NewEngine(db, operator, EngineOptions{InstanceID: "catalog-withdrawal", Now: func() time.Time { return now }})
+	require.NoError(t, engine.Dispatch(context.Background()))
+	require.Equal(t, []uint{channel.ID}, operator.stopped)
+	require.Empty(t, operator.started)
+	var stored models.GbChannel
+	require.NoError(t, db.Unscoped().First(&stored, channel.ID).Error)
+	require.Equal(t, models.RecordingModeContinuous, stored.RecordingMode)
+}
+
 func TestEngineRetriesFailedStopUntilItSucceeds(t *testing.T) {
 	db := newRepositoryTestDB(t)
 	require.NoError(t, db.AutoMigrate(&models.GbChannel{}))

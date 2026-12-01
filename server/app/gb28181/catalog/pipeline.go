@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
@@ -355,21 +356,9 @@ func ingestByType(ctx context.Context, tx *gorm.DB, sender Sender, it CatalogIte
 	return nil
 }
 
-// PruneChannels 把本次**完整**目录应答中未出现的通道软删。
-//
-// 为什么需要它：`Ingest` 只做 upsert，对端"把某条通道撤掉/换编号"时旧记录会
-// 永久留在库里 —— 界面上它还占一格，点它必然失败（实测 WVP：把共享通道的
-// 自定义编号从 A 改成 B 后只对 B 发 UPDATE，库里 A、B 各一条，点 A 就是
-// `[上级INVITE] 通道不存在，返回404`）。靠对端补一条 `Event=DEL` 不可指望，
-// 只有"完整快照差集"能自愈。
-//
-// ⛔ 只在**手动刷新目录**这条显式路径上调用（见 handler.HandleCatalogResponse 的
-//    prune 分支）：自动 Catalog 查询应答不剪，避免任何"对端这次少报了几条"的
-//    异常被当成删除执行。
-// ⛔ keepCodes 为空时**直接不剪**：空快照无法区分"对端把通道全撤了"与
-//    "对端这次没报通道层"，宁漏不误。
-// ⛔ 删除复用 softDelete：与 `Event=DEL` 走同一套清理（挂载点、报警绑定、
-//    anomaly 记录、孤儿通道），不要另写一份 Delete。
+// PruneChannels 保留既有的显式目录删除接口，清理节点及关联挂载。
+// 完整查询对账使用 ReconcileChannels，仅撤销目录有效性并保留通道历史。
+// 本接口沿用非空 keepCodes 守卫和 Event=DEL 的删除处理。
 func (p *Pipeline) PruneChannels(ctx context.Context, sender Sender, keepCodes []string) (int, error) {
 	if sender.SourceDeviceID == "" {
 		return 0, fmt.Errorf("%w: sourceDeviceId is empty", ErrOwnerDeptRequired)
@@ -416,6 +405,8 @@ func (p *Pipeline) PruneChannels(ctx context.Context, sender Sender, keepCodes [
 // action:add / update / del / on / off / vlost / defect
 // del:软删(deleted_at),不真删
 func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string, it CatalogItem) error {
+	unlock := catalogprogress.Default.LockDevice(sender.SourceDeviceID)
+	defer unlock()
 	if sender.OwnerDeptID == 0 {
 		sender.OwnerDeptID = p.resolveOwnerDeptID(ctx, sender)
 	}
@@ -423,25 +414,42 @@ func (p *Pipeline) IngestDelta(ctx context.Context, sender Sender, action string
 		return fmt.Errorf("%w: sourceDeviceId=%s", ErrOwnerDeptRequired, sender.SourceDeviceID)
 	}
 
-	switch strings.ToUpper(strings.TrimSpace(action)) {
+	action = strings.ToUpper(strings.TrimSpace(action))
+	var err error
+	switch action {
 	case "ADD":
-		return p.Ingest(ctx, sender, []CatalogItem{it})
+		err = p.Ingest(ctx, sender, []CatalogItem{it})
 	case "UPDATE":
 		// 当前 ingestOne 自带 upsert 行为;UPDATE = ingest
-		return p.ingest(ctx, sender, []CatalogItem{it}, true)
+		err = p.ingest(ctx, sender, []CatalogItem{it}, true)
 	case "DEL", "DELETE":
-		return p.softDelete(ctx, sender, it.DeviceID)
+		err = p.softDelete(ctx, sender, it.DeviceID)
 	case "ON":
-		return p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOnline, "")
+		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOnline, "")
 	case "OFF":
-		return p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, "")
+		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, "")
 	case "VLOST":
-		return p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventVideoLost)
+		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventVideoLost)
 	case "DEFECT":
-		return p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventDefect)
+		err = p.updateChannelStatus(ctx, sender, it.DeviceID, gbmodels.ChannelStatusOffline, gbmodels.ChannelStatusEventDefect)
 	default:
 		return errors.New("catalog: unknown delta action: " + action)
 	}
+	if err == nil {
+		// Notifications received after the query began take precedence for their
+		// own codes; unrelated items can still converge through the full snapshot.
+		switch action {
+		case "ON", "OFF", "VLOST", "DEFECT":
+			event := ""
+			if action == "VLOST" || action == "DEFECT" {
+				event = action
+			}
+			catalogprogress.Default.RecordStatusNotification(sender.SourceDeviceID, it.DeviceID, catalogprogress.ChannelStatusNotification{Online: action == "ON", Event: event})
+		default:
+			catalogprogress.Default.RecordNotification(sender.SourceDeviceID, it.DeviceID, action != "DEL" && action != "DELETE")
+		}
+	}
+	return err
 }
 
 func (p *Pipeline) updateChannelStatus(ctx context.Context, sender Sender, code string, status int8, event string) error {
@@ -450,6 +458,7 @@ func (p *Pipeline) updateChannelStatus(ctx context.Context, sender Sender, code 
 	}
 	return p.db.WithContext(ctx).Model(&gbmodels.GbChannel{}).
 		Where("owner_dept_id = ? AND device_id = ? AND channel_id = ?", sender.OwnerDeptID, sender.SourceDeviceID, code).
+		Where("catalog_present = ?", true).
 		Updates(map[string]any{"status": status, "status_event": event}).Error
 }
 

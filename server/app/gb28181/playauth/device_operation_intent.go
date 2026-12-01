@@ -293,7 +293,7 @@ func authorizeIntentDevice(tx *gorm.DB, ctx context.Context, id DeviceOperationI
 	}
 	if id.TargetScope == "channel" {
 		var count int64
-		err := tx.Table("gb_channel").Where("id = ? AND device_id = ? AND channel_id = ? AND deleted_at IS NULL", id.TargetPK, id.DeviceCode, id.TargetCode).Count(&count).Error
+		err := tx.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Where("id = ? AND device_id = ? AND channel_id = ? AND deleted_at IS NULL", id.TargetPK, id.DeviceCode, id.TargetCode).Count(&count).Error
 		if err != nil || count != 1 {
 			return ErrDeviceIntentUnavailable
 		}

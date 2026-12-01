@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
+	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	gbconfig "uvplatform.com/uvp-gb28181/app/gb28181/config"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
@@ -131,7 +132,18 @@ func (p *CatalogProcessor) Process(ctx context.Context, device *gbmodels.GbDevic
 			return err
 		}
 	}
-	return p.pipeline.Ingest(ctx, sender, full)
+	if len(full) == 0 {
+		return nil
+	}
+	unlock := catalogprogress.Default.LockDevice(sender.SourceDeviceID)
+	defer unlock()
+	err = p.pipeline.Ingest(ctx, sender, full)
+	// Ingest commits short batches. Even on an error, earlier batches may have
+	// persisted newer resources which an outstanding query must not overwrite.
+	for _, item := range full {
+		catalogprogress.Default.RecordNotification(sender.SourceDeviceID, item.DeviceID, true)
+	}
+	return err
 }
 
 func isNegativeChannelStatusEvent(event string) bool {

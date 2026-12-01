@@ -25,7 +25,7 @@ func newIntentFixture(t *testing.T) (*deviceCleanupFixture, *DeviceOperationInte
 		state TEXT NOT NULL, row_version BIGINT NOT NULL, created_at DATETIME NOT NULL,
 		updated_at DATETIME NOT NULL, dispatch_started_at DATETIME NULL, cancelled_at DATETIME NULL
 	)`).Error)
-	require.NoError(t, f.db.Exec(`CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)`).Error)
+	require.NoError(t, f.db.Exec(`CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)`).Error)
 	require.NoError(t, f.db.Exec(`INSERT INTO gb_channel(id,device_id,channel_id) VALUES (11,?,?), (12,?,?)`, cleanupDeviceA, cleanupDeviceC, cleanupDeviceB, cleanupDeviceC).Error)
 	return f, newIntentFixtureStore(f.db)
 }

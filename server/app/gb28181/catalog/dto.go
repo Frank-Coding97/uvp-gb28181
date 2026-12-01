@@ -21,6 +21,7 @@ type CatalogItem struct {
 	Longitude       float64 // 经度
 	Latitude        float64 // 纬度
 	StatusOn        bool    // 是否在线
+	StatusEvent     string  // 在途查询期间收到的最新状态通知 VLOST/DEFECT
 	Address         string  // 物理地址
 	Secrecy         int8    // 涉密
 	RegisterWay     int8    // 注册方式

@@ -92,3 +92,16 @@ func TestDirectoryTreeDeviceLeavesCarryChannelCounts(t *testing.T) {
 	walk(tree)
 	require.True(t, found, "目录树里应当能找平台设备节点")
 }
+
+func TestDirectoryDeviceChannelCountsExcludeWithdrawnChannels(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbChannel{}))
+	channels := []gbmodels.GbChannel{{DeviceID: "device", ChannelID: "current", Status: 1}, {DeviceID: "device", ChannelID: "withdrawn", Status: 1}}
+	require.NoError(t, db.Create(&channels).Error)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", channels[1].ID).Update("catalog_present", false).Error)
+	tree := []gbdirectory.DirectoryNodeVO{deviceLeaf("device")}
+	require.NoError(t, fillDirectoryDeviceChannelCounts(context.Background(), db, tree))
+	require.Equal(t, 1, tree[0].Count)
+	require.Equal(t, 1, tree[0].OnlineCount)
+}

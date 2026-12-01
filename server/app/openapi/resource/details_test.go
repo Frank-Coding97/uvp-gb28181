@@ -141,6 +141,25 @@ func TestDeviceChannelCountsUseVisibleUniqueUndeletedChannels(t *testing.T) {
 	require.EqualValues(t, 1, resourceJSON(t, children.Items[1])["channelCount"])
 }
 
+func TestCatalogWithdrawnChannelsAreAbsentFromOpenAPIResourcesAndCounts(t *testing.T) {
+	db := newResourceTestDB(t)
+	svc := New(db)
+	ctx := context.Background()
+	before, err := svc.GetDevice(ctx, resourceOwnerDept, resourceDevice)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("device_id = ? AND channel_id = ?", resourceDevice, resourceChannel).Update("catalog_present", false).Error)
+	_, err = svc.GetChannel(ctx, resourceOwnerDept, resourceDevice, resourceChannel)
+	require.ErrorIs(t, err, ErrResourceNotFound)
+	channels, err := svc.ListChannels(ctx, resourceOwnerDept, resourceDevice, ChannelListOptions{})
+	require.NoError(t, err)
+	for _, channel := range channels.Items {
+		require.NotEqual(t, resourceChannel, channel.ChannelID)
+	}
+	after, err := svc.GetDevice(ctx, resourceOwnerDept, resourceDevice)
+	require.NoError(t, err)
+	require.Equal(t, before.ChannelCount-1, after.ChannelCount)
+}
+
 func TestDeviceListChannelCountsDoNotMultiplyDatabaseQueries(t *testing.T) {
 	db := newResourceTestDB(t)
 	svc := New(db)

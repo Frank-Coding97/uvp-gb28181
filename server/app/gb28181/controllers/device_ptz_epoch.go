@@ -28,7 +28,7 @@ func capturePTZAuthorization(c *gin.Context, db *gorm.DB, hint ptz.Target) (ptz.
 		DeviceStatus, ChannelStatus     int8
 	}
 	lookup := db.WithContext(c.Request.Context()).Clauses(dbresolver.Write)
-	err := lookup.Table("gb_channel").Select(`ptz_root.id AS device_pk, ptz_root.device_id AS device_code,
+	err := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select(`ptz_root.id AS device_pk, ptz_root.device_id AS device_code,
  gb_channel.id AS channel_pk, gb_channel.channel_id AS channel_code, ptz_root.owner_dept_id AS owner,
  gb_channel.owner_dept_id AS channel_owner, ptz_root.access_epoch AS epoch, ptz_root.cleanup_completed_epoch AS completed,
  ptz_root.ip AS ip, ptz_root.port AS port, ptz_root.transport AS transport, ptz_root.effective_version AS effective_version,

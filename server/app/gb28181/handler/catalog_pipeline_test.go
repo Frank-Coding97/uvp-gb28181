@@ -15,6 +15,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/global/app"
+	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
 func catalogResponseBody(sn, sumNum int, deviceID string, itemIDs ...string) []byte {
@@ -23,6 +24,12 @@ func catalogResponseBody(sn, sumNum int, deviceID string, itemIDs ...string) []b
 		items += fmt.Sprintf(`<Item><DeviceID>%s</DeviceID><Name>%s</Name><CivilCode>370112</CivilCode><Status>ON</Status></Item>`, itemID, itemID)
 	}
 	return []byte(fmt.Sprintf(`<Response><CmdType>Catalog</CmdType><SN>%d</SN><DeviceID>%s</DeviceID><SumNum>%d</SumNum><DeviceList Num="%d">%s</DeviceList></Response>`, sn, deviceID, sumNum, len(itemIDs), items))
+}
+
+func seedCatalogAuthority(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&authoritytx.Gate{}, &gbmodels.GbChannelVideoShare{}))
+	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
 }
 
 func init() {
@@ -40,6 +47,7 @@ func init() {
 func TestHandleCatalogResponse_PipelineIntegration(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbCatalogNode{},
 		&gbmodels.GbChannelMount{},
@@ -115,6 +123,7 @@ func TestHandleCatalogResponse_NoPipelineSafe(t *testing.T) {
 func TestHandleCatalogResponse_AggregatesByDeviceAndSNBeforeIngest(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{},
 		&gbmodels.GbChannel{}, &gbmodels.GbDevice{},
@@ -176,6 +185,7 @@ func (r *countingCapabilityRefresher) Refresh(_ context.Context, deviceID string
 func TestHandleCatalogResponse_RefreshesCapabilitiesForEachCompletedBatch(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}, &gbmodels.GbChannel{}, &gbmodels.GbDevice{}))
 	deviceID := "34020000002000000009"
 	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: deviceID, OwnerDeptID: 1}).Error)
@@ -199,6 +209,7 @@ func TestHandleCatalogResponse_RefreshesCapabilitiesForEachCompletedBatch(t *tes
 func TestHandleCatalogResponse_CompatibleCodesAndRootIdentity(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
 	const device = "37010301021320000021"
 	require.NoError(t, db.Create(&gbmodels.GbDevice{DeviceID: device, OwnerDeptID: 10}).Error)

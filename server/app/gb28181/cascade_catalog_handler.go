@@ -150,7 +150,7 @@ func buildCascadeCatalogSnapshotWithDB(ctx context.Context, db *gorm.DB, store *
 	}
 	if len(channelIDs) > 0 {
 		var channels []channelRow
-		if err = db.WithContext(ctx).Table("gb_channel").Select("id,status,status_event,manufacturer,model,owner,civil_code,ptz_type").Where("id IN ? AND deleted_at IS NULL", channelIDs).Find(&channels).Error; err != nil {
+		if err = db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select("id,status,status_event,manufacturer,model,owner,civil_code,ptz_type").Where("id IN ? AND deleted_at IS NULL", channelIDs).Find(&channels).Error; err != nil {
 			return catalog.Snapshot{}, err
 		}
 		for _, r := range channels {
@@ -163,6 +163,15 @@ func buildCascadeCatalogSnapshotWithDB(ctx context.Context, db *gorm.DB, store *
 			}
 			facts.ChannelMetadata[r.ID] = catalog.ChannelMetadata{Manufacturer: r.Manufacturer, Model: r.Model, Owner: r.Owner, CivilCode: r.CivilCode, PTZType: r.PTZType}
 		}
+		// Keep the published mapping reserved, but do not publish resources the
+		// source device has withdrawn. Reappearance reuses the same mapping.
+		current := projection.Channels[:0]
+		for _, channel := range projection.Channels {
+			if _, exists := facts.ChannelOnline[channel.SourceChannelID]; exists {
+				current = append(current, channel)
+			}
+		}
+		projection.Channels = current
 	}
 	snapshot, err := catalog.Build(*projection, facts)
 	if err != nil {

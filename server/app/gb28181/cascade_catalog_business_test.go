@@ -57,6 +57,24 @@ func TestCascadeCatalogSnapshotPropagatesChannelStatusEvents(t *testing.T) {
 	require.Equal(t, []catalog.CatalogChange{{Item: catalog.CatalogItem{ID: "34020000001320000012"}, Event: "OFF"}}, catalog.DiffCatalog(defect.Items, offline.Items))
 }
 
+func TestCascadeCatalogSnapshotOmitsWithdrawnChannelAndRestoresPublishedIdentity(t *testing.T) {
+	db, platform, store := cascadeDeviceStatusFixture(t, "2022")
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", 20).Update("catalog_present", false).Error)
+	snapshot, err := buildCascadeCatalogSnapshot(t.Context(), store, &platform)
+	require.NoError(t, err)
+	for _, item := range snapshot.Items {
+		require.NotEqual(t, "34020000001320000012", item.ID)
+	}
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", 20).Update("catalog_present", true).Error)
+	snapshot, err = buildCascadeCatalogSnapshot(t.Context(), store, &platform)
+	require.NoError(t, err)
+	found := false
+	for _, item := range snapshot.Items {
+		found = found || item.ID == "34020000001320000012"
+	}
+	require.True(t, found)
+}
+
 func TestCascadeCatalogHandlerAndPusherUseBusinessSnapshot(t *testing.T) {
 	db := cascadeInviteTestDB(t)
 	require.NoError(t, db.AutoMigrate(

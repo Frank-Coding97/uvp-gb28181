@@ -115,6 +115,19 @@ func TestDeviceMgmt_DeleteDeviceRetiresCascadeShareProjections(t *testing.T) {
 	require.NotContains(t, row, "retiredProjections")
 }
 
+func TestDeviceMgmt_DeleteDeviceAlsoRemovesCatalogWithdrawnChannels(t *testing.T) {
+	r, db := newDeviceMgmtRouter(t)
+	deviceID, channelID, _ := seedDevicesAndChannels(t, db)
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Where("id = ?", channelID).Update("catalog_present", false).Error)
+	w := httptest.NewRecorder()
+	req, _ := http.NewRequest("DELETE", "/api/gb28181/device-mgmt/device/"+uintStr(deviceID), nil)
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+	var remaining int64
+	require.NoError(t, db.Unscoped().Model(&gbmodels.GbChannel{}).Where("id = ?", channelID).Count(&remaining).Error)
+	require.Zero(t, remaining)
+}
+
 // 单独删一路通道时,只回收这一路的共享投影,设备投影保留。
 func TestDeviceMgmt_DeleteChannelRetiresItsCascadeShareProjection(t *testing.T) {
 	observed := captureCascadeDeleteLogs(t)

@@ -55,9 +55,9 @@ func TestPlaybackRTPRecoveryActualTLSWorker(t *testing.T) {
 		"ALTER TABLE gb_device_operation_intent ADD COLUMN sip_steps_json TEXT NULL",
 		"ALTER TABLE gb_device_operation_intent ADD COLUMN rtp_steps_json TEXT NULL",
 		"CREATE TABLE gb_device(id BIGINT PRIMARY KEY, device_id TEXT, access_epoch BIGINT, cleanup_completed_epoch BIGINT, deleted_at DATETIME, legacy_revoked_before DATETIME)",
-		"CREATE TABLE gb_channel(id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)",
+		"CREATE TABLE gb_channel(id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)",
 		"INSERT INTO gb_device VALUES(1,'34020000001320000001',1,1,NULL,NULL)",
-		"INSERT INTO gb_channel VALUES(11,'34020000001320000001','34020000001320000002',NULL)",
+		"INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES(11,'34020000001320000001','34020000001320000002',NULL)",
 	} {
 		require.NoError(t, db.Exec(sql).Error)
 	}

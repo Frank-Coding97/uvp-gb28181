@@ -5,21 +5,58 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
+	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/utils/authoritytx"
 )
 
 func newCatalogProcessorDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbChannel{}, &gbmodels.GbCatalogNode{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}, &authoritytx.Gate{}, &gbmodels.GbChannelVideoShare{}))
+	require.NoError(t, db.Create(&authoritytx.Gate{ID: 1}).Error)
 	return db
+}
+
+func TestCatalogNotificationPreservesNewerChangesDuringQuery(t *testing.T) {
+	previous := catalogprogress.Default
+	catalogprogress.Default = catalogprogress.NewTracker(time.Minute, time.Minute)
+	t.Cleanup(func() { catalogprogress.Default = previous })
+	for _, event := range []string{"", "ADD", "OFF"} {
+		t.Run("event="+event, func(t *testing.T) {
+			db := newCatalogProcessorDB(t)
+			device := &gbmodels.GbDevice{DeviceID: "37011200001170000001", OwnerDeptID: 1}
+			require.NoError(t, db.Create(device).Error)
+			pipeline := catalog.New(db)
+			sender := catalog.Sender{SourceDeviceID: device.DeviceID, OwnerDeptID: 1}
+			require.NoError(t, pipeline.Ingest(t.Context(), sender, []catalog.CatalogItem{
+				{DeviceID: "37011200001320000001", StatusOn: true},
+				{DeviceID: "37011200001320000002", StatusOn: true},
+			}))
+			catalogprogress.Default.BeginQuery(device.DeviceID, 101, "")
+			body := []byte(`<Notify><CmdType>Catalog</CmdType><SN>9</SN><DeviceID>` + device.DeviceID + `</DeviceID><DeviceList Num="1"><Item><DeviceID>37011200001320000001</DeviceID><Status>ON</Status><Event>` + event + `</Event></Item></DeviceList></Notify>`)
+			require.NoError(t, NewCatalogProcessor(pipeline).Process(t.Context(), device, Notification{Body: body}))
+			tracked, accepted := catalogprogress.Default.AcceptQuery(device.DeviceID, 101)
+			require.True(t, tracked)
+			require.True(t, accepted, "单条通知不能阻止其余目录完成对账")
+			if event == "OFF" {
+				require.Equal(t, map[string]catalogprogress.ChannelStatusNotification{"37011200001320000001": {}}, catalogprogress.Default.StatusNotifications(device.DeviceID, 101))
+			} else {
+				require.Equal(t, map[string]bool{"37011200001320000001": true}, catalogprogress.Default.Notifications(device.DeviceID, 101))
+			}
+			var count int64
+			require.NoError(t, db.Model(&gbmodels.GbChannel{}).Count(&count).Error)
+			require.EqualValues(t, 2, count, "单条通知不能撤销其余通道")
+		})
+	}
 }
 
 func TestCatalogProcessor_IngestsInitialAndDeltaNotify(t *testing.T) {
@@ -253,4 +290,28 @@ func TestCatalogProcessor_CompatibleCodesAndRootIdentity(t *testing.T) {
 	require.NoError(t, p.Process(context.Background(), device, Notification{Body: update}))
 	require.NoError(t, db.Find(&channels).Error)
 	require.Len(t, channels, 1)
+}
+
+func TestCatalogNotificationProtectsEarlierBatchesWhenLaterBatchFails(t *testing.T) {
+	previous := catalogprogress.Default
+	catalogprogress.Default = catalogprogress.NewTracker(time.Minute, time.Minute)
+	t.Cleanup(func() { catalogprogress.Default = previous })
+	db := newCatalogProcessorDB(t)
+	device := &gbmodels.GbDevice{DeviceID: "37011200001170000001", OwnerDeptID: 1}
+	require.NoError(t, db.Create(device).Error)
+	require.NoError(t, db.Exec(`CREATE TRIGGER fail_last_channel BEFORE INSERT ON gb_channel WHEN NEW.channel_id = '37011200001320000005' BEGIN SELECT RAISE(ABORT, 'injected final batch failure'); END`).Error)
+	catalogprogress.Default.BeginQuery(device.DeviceID, 101, "")
+	body := `<Notify><CmdType>Catalog</CmdType><SN>9</SN><DeviceID>` + device.DeviceID + `</DeviceID><SumNum>5</SumNum><DeviceList Num="5">`
+	for i := 1; i <= 5; i++ {
+		body += `<Item><DeviceID>3701120000132000000` + strconv.Itoa(i) + `</DeviceID><Status>ON</Status></Item>`
+	}
+	body += `</DeviceList></Notify>`
+	err := NewCatalogProcessor(catalog.New(db)).Process(t.Context(), device, Notification{Body: []byte(body)})
+	require.ErrorContains(t, err, "injected final batch failure")
+	var count int64
+	require.NoError(t, db.Model(&gbmodels.GbChannel{}).Count(&count).Error)
+	require.EqualValues(t, 4, count, "前批已经提交，需要防止旧快照覆盖")
+	changes := catalogprogress.Default.Notifications(device.DeviceID, 101)
+	require.True(t, changes["37011200001320000001"])
+	require.True(t, changes["37011200001320000004"])
 }

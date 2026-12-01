@@ -40,10 +40,10 @@ func playbackIntentSchemaFixture(t *testing.T, db *gorm.DB) playauth.DeviceOpera
 	require.NoError(t, db.AutoMigrate(&playauth.DeviceOperationIntent{}))
 	require.NoError(t, db.Exec("ALTER TABLE gb_device_operation_intent ADD COLUMN sip_steps_json TEXT NULL").Error)
 	require.NoError(t, db.Exec("CREATE TABLE gb_device (id BIGINT PRIMARY KEY, device_id TEXT, access_epoch BIGINT, cleanup_completed_epoch BIGINT, deleted_at DATETIME)").Error)
-	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)").Error)
+	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)").Error)
 	in := validPlaybackInvite()
 	require.NoError(t, db.Exec("INSERT INTO gb_device VALUES (1,?,1,1,NULL)", in.DeviceID).Error)
-	require.NoError(t, db.Exec("INSERT INTO gb_channel VALUES (11,?,?,NULL)", in.DeviceID, in.ChannelID).Error)
+	require.NoError(t, db.Exec("INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES (11,?,?,NULL)", in.DeviceID, in.ChannelID).Error)
 	id := playauth.DeviceOperationIntentIdentity{OperationID: strings.Repeat("a", 32), DevicePK: 1, DeviceCode: in.DeviceID, DeviceEpoch: 1, TargetScope: "channel", TargetPK: 11, TargetCode: in.ChannelID, Kind: "playback"}
 	return id
 }

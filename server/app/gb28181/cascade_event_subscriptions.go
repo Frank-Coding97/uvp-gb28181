@@ -718,7 +718,7 @@ func (m *cascadeEventSubscriptions) resolveSource(ctx context.Context, p model.G
 			continue
 		}
 		var row struct{ ID uint64 }
-		result := app.DB().WithContext(ctx).Table("gb_channel AS c").Select("c.id").
+		result := app.DB().WithContext(ctx).Table("gb_channel AS c").Where("c.catalog_present = ?", true).Select("c.id").
 			Joins("JOIN gb_device AS d ON d.device_id = c.device_id AND d.owner_dept_id = c.owner_dept_id").
 			Where("c.id = ? AND d.id = ? AND c.channel_id = ? AND d.device_id = ? AND c.deleted_at IS NULL AND d.deleted_at IS NULL", channel.SourceChannelID, device.SourceDeviceID, sourceCode, deviceCode).
 			Limit(1).Find(&row)

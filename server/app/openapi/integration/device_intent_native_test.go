@@ -55,12 +55,14 @@ func TestOpenAPIDeviceOperationIntentNative(t *testing.T) {
 	var driver gorm.Dialector
 	suffix := ""
 	dateType := "TIMESTAMP"
+	presenceType := "SMALLINT NOT NULL DEFAULT 1"
 	switch dialect {
 	case "mysql":
 		driver = mysql.New(mysql.Config{Conn: connection.db})
 	case "postgresql":
 		driver = postgres.New(postgres.Config{Conn: connection.db, PreferSimpleProtocol: true})
 		suffix = "-postgresql"
+		presenceType = "BOOLEAN NOT NULL DEFAULT true"
 	case "sqlserver":
 		driver = sqlserver.New(sqlserver.Config{Conn: connection.db})
 		suffix, dateType = "-sqlserver", "DATETIME2(6)"
@@ -68,9 +70,9 @@ func TestOpenAPIDeviceOperationIntentNative(t *testing.T) {
 	db, err := gorm.Open(driver, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(`CREATE TABLE gb_device (id BIGINT PRIMARY KEY, device_id VARCHAR(20) NOT NULL, access_epoch BIGINT NOT NULL, cleanup_completed_epoch BIGINT NOT NULL, deleted_at `+dateType+` NULL)`).Error)
-	require.NoError(t, db.Exec(`CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id VARCHAR(20) NOT NULL, channel_id VARCHAR(20) NOT NULL, deleted_at `+dateType+` NULL)`).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE gb_channel (id BIGINT PRIMARY KEY, device_id VARCHAR(20) NOT NULL, channel_id VARCHAR(20) NOT NULL, deleted_at `+dateType+` NULL, catalog_present `+presenceType+`)`).Error)
 	require.NoError(t, db.Exec(`INSERT INTO gb_device VALUES (1,'34020000001320000001',1,1,NULL), (2,'34020000001320000002',1,1,NULL)`).Error)
-	require.NoError(t, db.Exec(`INSERT INTO gb_channel VALUES (11,'34020000001320000001','34020000001320000003',NULL), (12,'34020000001320000002','34020000001320000003',NULL)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES (11,'34020000001320000001','34020000001320000003',NULL), (12,'34020000001320000002','34020000001320000003',NULL)`).Error)
 	stem := "migrations/2026-09-07-device-operation-intent" + suffix
 	up, err := migrationsfs.FS.ReadFile(stem + ".sql")
 	require.NoError(t, err)

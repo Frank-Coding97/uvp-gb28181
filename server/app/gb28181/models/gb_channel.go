@@ -90,6 +90,9 @@ type GbChannel struct {
 	CloudRecordingState         string     `gorm:"column:cloud_recording_state;size:20;default:disabled;comment:云端录像运行状态" json:"cloudRecordingState"`
 	CloudRecordingError         string     `gorm:"column:cloud_recording_error;size:500;default:'';comment:云端录像最近错误" json:"cloudRecordingError"`
 	CloudRecordingUpdatedAt     *time.Time `gorm:"column:cloud_recording_updated_at;comment:云端录像状态更新时间" json:"cloudRecordingUpdatedAt"`
+
+	CatalogPresent CatalogPresence `gorm:"column:catalog_present;not null;default:true;comment:设备当前目录是否包含此通道" json:"catalogPresent"`
+
 	// Capabilities A1 新增:通道能力 JSON {audio, h265, night_vision, alarm_io, recording}
 	// 用 *string + 默认 NULL — MySQL JSON 列不接受空字符串("The document is empty"),
 	// nil 写入 NULL,前端拿到 null 即按"无能力上报"渲染
@@ -218,7 +221,7 @@ func ClearChannelCurrentIfCurrent(c context.Context, streamID, ssrc string) (boo
 // FindChannelByStreamID 按当前播放流 ID 查询通道。
 func FindChannelByStreamID(c context.Context, streamID string) (*GbChannel, error) {
 	var ch GbChannel
-	result := app.DB().WithContext(c).
+	result := app.DB().WithContext(c).Unscoped().
 		Where("stream_id = ?", streamID).
 		Limit(1).Find(&ch)
 	if result.Error != nil {
@@ -234,7 +237,7 @@ func FindChannelByStreamID(c context.Context, streamID string) (*GbChannel, erro
 // 用于 play/reconciler 对账扫描:只查关键字段避免拖慢,不 SELECT * 拉快照 URL 等大字段.
 func ListPlayingChannels(c context.Context) (GbChannelList, error) {
 	var list GbChannelList
-	err := app.DB().WithContext(c).
+	err := app.DB().WithContext(c).Unscoped().
 		Select("id, device_id, channel_id, stream_id, current_ssrc").
 		Where("stream_id != ''").
 		Find(&list).Error

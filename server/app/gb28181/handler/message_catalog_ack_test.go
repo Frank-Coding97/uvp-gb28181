@@ -19,6 +19,7 @@ import (
 func TestCatalogMessageAcknowledgedBeforeIngest(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	seedCatalogAuthority(t, db)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbCatalogNode{},
 		&gbmodels.GbChannel{}, &gbmodels.GbChannelMount{}, &gbmodels.GbAnomalyRecord{}))
 	deviceID := "37011200001170000001"

@@ -30,7 +30,7 @@ func (dc *DeviceMgmtController) loadPlaybackTarget(c *gin.Context, channelID uin
 		RootNodeID               int64
 	}
 	lookup := db.WithContext(c.Request.Context())
-	result := lookup.Table("gb_channel").Select(`gb_channel.*, playback_root.id AS root_pk,
+	result := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select(`gb_channel.*, playback_root.id AS root_pk,
 		playback_root.device_id AS root_code, playback_root.owner_dept_id AS root_owner_dept_id,
 		playback_root.access_epoch AS root_epoch, playback_root.cleanup_completed_epoch AS root_completed,
 		playback_root.ip AS root_ip, playback_root.port AS root_port, playback_root.transport AS root_transport,

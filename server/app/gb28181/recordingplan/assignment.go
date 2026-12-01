@@ -189,7 +189,7 @@ func (s *AssignmentService) deviceOccupancy(ctx context.Context, rows []models.G
 		Bound    int64
 	}
 	var aggs []agg
-	if err := s.db.WithContext(ctx).Table("gb_channel AS c").
+	if err := s.db.WithContext(ctx).Table("gb_channel AS c").Where("c.catalog_present = ?", true).
 		Select("c.device_id AS device_id, COUNT(*) AS total, COUNT(b.channel_id) AS bound").
 		Joins("LEFT JOIN gb_recording_plan_binding b ON b.channel_id = c.id").
 		Where("c.device_id IN ?", codes).

@@ -51,8 +51,8 @@ func TestPlaybackIntentServiceStopJoinsPartiallyCreatedResource(t *testing.T) {
 		return
 	}
 	db, barrier, req := playbackEpochFixture(t)
-	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)").Error)
-	require.NoError(t, db.Exec("INSERT INTO gb_channel VALUES(2,?,?,NULL)", req.DeviceID, req.SIPChannelID).Error)
+	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)").Error)
+	require.NoError(t, db.Exec("INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES(2,?,?,NULL)", req.DeviceID, req.SIPChannelID).Error)
 	require.NoError(t, db.Exec("ALTER TABLE gb_device_operation_intent ADD COLUMN rtp_steps_json TEXT NULL").Error)
 	h := &heldPlaybackStage{}
 	child := &parentServiceRTP{parentTestRTP: parentTestRTP{local: true}, entered: make(chan struct{}), release: make(chan struct{})}
@@ -95,8 +95,8 @@ func TestPlaybackIntentServiceLifecycleCancellationIsStoppedAndCountedOnce(t *te
 		return
 	}
 	db, barrier, req := playbackEpochFixture(t)
-	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)").Error)
-	require.NoError(t, db.Exec("INSERT INTO gb_channel VALUES(2,?,?,NULL)", req.DeviceID, req.SIPChannelID).Error)
+	require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)").Error)
+	require.NoError(t, db.Exec("INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES(2,?,?,NULL)", req.DeviceID, req.SIPChannelID).Error)
 	require.NoError(t, db.Exec("ALTER TABLE gb_device_operation_intent ADD COLUMN rtp_steps_json TEXT NULL").Error)
 	h := &heldPlaybackStage{}
 	child := &parentServiceRTP{parentTestRTP: parentTestRTP{local: true}, entered: make(chan struct{}), release: make(chan struct{})}

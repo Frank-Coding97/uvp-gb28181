@@ -77,7 +77,7 @@ func loadRecordingSnapshots(tx *gorm.DB, file *models.GbRecordingFile) error {
 func lookupChannel(tx *gorm.DB, file *models.GbRecordingFile) (models.GbChannel, bool) {
 	if file.ChannelID != 0 {
 		var channel models.GbChannel
-		result := tx.First(&channel, file.ChannelID)
+		result := tx.Unscoped().First(&channel, file.ChannelID)
 		if result.Error == nil && result.RowsAffected > 0 {
 			return channel, true
 		}
@@ -88,7 +88,7 @@ func lookupChannel(tx *gorm.DB, file *models.GbRecordingFile) (models.GbChannel,
 		return models.GbChannel{}, false
 	}
 	var channel models.GbChannel
-	result := tx.Where("channel_id = ?", file.ChannelCode).Limit(1).Find(&channel)
+	result := tx.Unscoped().Where("channel_id = ?", file.ChannelCode).Limit(1).Find(&channel)
 	if result.Error != nil || result.RowsAffected == 0 {
 		return models.GbChannel{}, false
 	}

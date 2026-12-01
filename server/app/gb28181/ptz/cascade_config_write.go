@@ -99,7 +99,7 @@ func (s *Service) validateCascadeConfigWriteAuthorization(ctx context.Context, o
 		Joins("JOIN gb_cascade_channel_projection AS channel ON channel.platform_id=platform.id").
 		Joins("JOIN gb_cascade_device_projection AS device ON device.id=channel.device_projection_id AND device.platform_id=platform.id").
 		Joins("JOIN gb_device AS source_device ON source_device.id=device.source_device_id").
-		Joins("JOIN gb_channel AS source_channel ON source_channel.id=channel.source_channel_id AND source_channel.device_id=source_device.device_id AND source_channel.owner_dept_id=source_device.owner_dept_id").
+		Joins("JOIN gb_channel AS source_channel ON source_channel.id=channel.source_channel_id AND source_channel.device_id=source_device.device_id AND source_channel.owner_dept_id=source_device.owner_dept_id AND source_channel.catalog_present = ?", true).
 		Where("platform.id=? AND platform.enabled=? AND platform.config_enabled=? AND platform.deleted_at IS NULL AND platform.config_revision=? AND platform.projection_revision=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision).
 		Where("channel.active=? AND device.active=? AND channel.published_channel_id=? AND device.source_device_id=? AND channel.source_channel_id=?", true, true, a.PublishedID, operation.DeviceID, operation.ChannelID).
 		Where("source_device.deleted_at IS NULL AND source_channel.deleted_at IS NULL AND source_device.device_id=? AND source_channel.channel_id=?", operation.DeviceCode, operation.ChannelCode).

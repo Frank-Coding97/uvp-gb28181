@@ -25,11 +25,12 @@ type liveReadDevice struct {
 func (liveReadDevice) TableName() string { return "gb_device" }
 
 type liveReadChannel struct {
-	ID          uint `gorm:"primaryKey"`
-	DeviceID    string
-	ChannelID   string
-	OwnerDeptID uint
-	DeletedAt   *time.Time
+	CatalogPresent bool `gorm:"not null;default:true"`
+	ID             uint `gorm:"primaryKey"`
+	DeviceID       string
+	ChannelID      string
+	OwnerDeptID    uint
+	DeletedAt      *time.Time
 }
 
 func (liveReadChannel) TableName() string { return "gb_channel" }

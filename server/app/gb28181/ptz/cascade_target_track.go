@@ -78,7 +78,7 @@ func (s *Service) validateCascadeTargetTrackAuthorization(ctx context.Context, o
 		Joins("JOIN gb_cascade_channel_projection AS c ON c.platform_id=p.id").
 		Joins("JOIN gb_cascade_device_projection AS d ON d.id=c.device_projection_id AND d.platform_id=p.id").
 		Joins("JOIN gb_device AS sd ON sd.id=d.source_device_id").
-		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id").
+		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id AND sc.catalog_present = ?", true).
 		Where("p.id=? AND p.enabled=? AND p.ptz_enabled=? AND p.deleted_at IS NULL AND p.config_revision=? AND p.projection_revision=? AND p.effective_version=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision, protocol.Version2022).
 		Where("c.deleted_at IS NULL AND d.deleted_at IS NULL AND sd.owner_dept_id=? AND sc.owner_dept_id=?", a.PrimaryOwnerDeptID, a.PrimaryOwnerDeptID).
 		Where("c.active=? AND c.ptz_allowed=? AND d.active=? AND c.published_channel_id=? AND d.source_device_id=? AND c.source_channel_id=?", true, true, true, a.PublishedID, operation.DeviceID, operation.ChannelID).
@@ -104,7 +104,7 @@ func (s *Service) validateCascadeTargetTrackAuthorization(ctx context.Context, o
 		Joins("JOIN gb_cascade_channel_projection AS c ON c.platform_id=p.id").
 		Joins("JOIN gb_cascade_device_projection AS d ON d.id=c.device_projection_id AND d.platform_id=p.id").
 		Joins("JOIN gb_device AS sd ON sd.id=d.source_device_id").
-		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id").
+		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id AND sc.catalog_present = ?", true).
 		Where("p.id=? AND p.enabled=? AND p.ptz_enabled=? AND p.deleted_at IS NULL AND p.config_revision=? AND p.projection_revision=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision).
 		Where("c.deleted_at IS NULL AND d.deleted_at IS NULL").
 		Where("c.active=? AND d.active=? AND c.published_channel_id=? AND d.source_device_id=? AND c.source_channel_id=?", true, true, a.PanoramaPublishedID, a.PanoramaDeviceID, a.PanoramaChannelID).

@@ -129,7 +129,7 @@ func (d *Dispatcher) liveReadQuery(ctx context.Context, request auth.PlayRequest
 		Joins("JOIN sys_openapi_client_scope AS scope ON scope.client_id = g.client_id AND scope.scope = g.scope AND scope.enabled = ? AND scope.scope_epoch = g.scope_epoch", true).
 		Joins("JOIN gb_device AS d ON d.device_id = g.device_id AND d.deleted_at IS NULL AND d.access_epoch = g.device_epoch AND d.cleanup_completed_epoch = d.access_epoch").
 		Joins("JOIN sys_department AS dept ON dept.id = d.owner_dept_id AND dept.status = ? AND dept.deleted_at IS NULL", 1).
-		Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.channel_id = g.channel_id AND c.owner_dept_id = d.owner_dept_id AND c.deleted_at IS NULL").
+		Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.channel_id = g.channel_id AND c.owner_dept_id = d.owner_dept_id AND c.deleted_at IS NULL AND c.catalog_present = ?", true).
 		Joins("LEFT JOIN gb_openapi_viewer AS v ON v.grant_id = g.grant_id AND v.node_uuid = g.node_uuid AND v.boot_nonce = g.boot_nonce AND v.schema = g.schema AND v.vhost = g.vhost AND v.app = g.app AND v.stream = g.stream AND v.media_generation = g.media_generation").
 		Where("g.client_id = ? AND g.scope = ? AND g.state IN ? AND g.expires_at > ?", request.ClientID, auth.PlayLiveScope, []models.GrantState{models.GrantStatePending, models.GrantStateIssued, models.GrantStateBound}, now).
 		Where("client.owner_dept_id = ? AND client.data_scope = ? AND d.owner_dept_id IN ? AND d.owner_dept_id <> 0", request.OwnerDeptID, request.DataScope, departments).

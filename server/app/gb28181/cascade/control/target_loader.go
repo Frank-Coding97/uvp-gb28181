@@ -74,7 +74,7 @@ func (l *GormTargetLoader) LoadAuthorized(ctx context.Context, sourceDeviceID, s
 	var epoch struct{ AccessEpoch, CleanupCompletedEpoch *int64 }
 	err = l.db.WithContext(ctx).Clauses(dbresolver.Write).Table("gb_device").
 		Select("gb_device.access_epoch, gb_device.cleanup_completed_epoch").
-		Joins("JOIN gb_channel ON gb_channel.device_id = gb_device.device_id AND gb_channel.owner_dept_id = gb_device.owner_dept_id").
+		Joins("JOIN gb_channel ON gb_channel.device_id = gb_device.device_id AND gb_channel.owner_dept_id = gb_device.owner_dept_id AND gb_channel.catalog_present = ?", true).
 		Where("gb_device.id = ? AND gb_device.device_id = ? AND gb_channel.id = ? AND gb_channel.channel_id = ? AND gb_device.deleted_at IS NULL AND gb_channel.deleted_at IS NULL",
 			target.DeviceID, target.DeviceCode, target.ChannelID, target.ChannelCode).Take(&epoch).Error
 	if err != nil {

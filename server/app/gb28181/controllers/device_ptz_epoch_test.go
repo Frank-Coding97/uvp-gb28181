@@ -20,9 +20,9 @@ func TestPTZAuthorizationSnapshotRejectsMixedRoot(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = raw.Close() })
 			require.NoError(t, db.Exec(`CREATE TABLE gb_device(id INTEGER, device_id TEXT, owner_dept_id INTEGER, access_epoch INTEGER, cleanup_completed_epoch INTEGER, ip TEXT, port INTEGER, transport TEXT, status INTEGER, effective_version TEXT, deleted_at DATETIME)`).Error)
-			require.NoError(t, db.Exec(`CREATE TABLE gb_channel(id INTEGER, device_id TEXT, channel_id TEXT, owner_dept_id INTEGER, status INTEGER, deleted_at DATETIME)`).Error)
+			require.NoError(t, db.Exec(`CREATE TABLE gb_channel(id INTEGER, device_id TEXT, channel_id TEXT, owner_dept_id INTEGER, status INTEGER, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)`).Error)
 			require.NoError(t, db.Exec(`INSERT INTO gb_device VALUES(1,'device',10,1,1,'192.0.2.1',5060,'UDP',1,'2022',NULL)`).Error)
-			require.NoError(t, db.Exec(`INSERT INTO gb_channel VALUES(2,'device','channel',10,1,NULL)`).Error)
+			require.NoError(t, db.Exec(`INSERT INTO gb_channel(id,device_id,channel_id,owner_dept_id,status,deleted_at) VALUES(2,'device','channel',10,1,NULL)`).Error)
 			if mutation != "" {
 				require.NoError(t, db.Exec(mutation).Error)
 			}

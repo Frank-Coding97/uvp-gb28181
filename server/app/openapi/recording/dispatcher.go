@@ -266,7 +266,7 @@ func (r gormTargetResolver) Resolve(ctx context.Context, scope resource.Departme
 // identifier pair has been validated by the resource boundary.
 func channelIDPK(ctx context.Context, db *gorm.DB, channel resource.Channel, deviceID string, departmentIDs []uint) uint {
 	var row struct{ ID uint }
-	result := db.WithContext(ctx).Table("gb_channel").Select("id").Where("device_id = ? AND channel_id = ? AND owner_dept_id IN ? AND deleted_at IS NULL", deviceID, channel.ChannelID, departmentIDs).Limit(2).Find(&row)
+	result := db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).Select("id").Where("device_id = ? AND channel_id = ? AND owner_dept_id IN ? AND deleted_at IS NULL", deviceID, channel.ChannelID, departmentIDs).Limit(2).Find(&row)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return 0
 	}

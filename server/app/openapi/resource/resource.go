@@ -595,7 +595,7 @@ func (s *Service) channelQuery(ctx context.Context, departmentIDs []uint, device
 	if len(departmentIDs) == 0 {
 		return nil, ErrResourceNotFound
 	}
-	query := s.db.WithContext(ctx).Table("gb_channel AS c").
+	query := s.db.WithContext(ctx).Table("gb_channel AS c").Where("c.catalog_present = ?", true).
 		Joins("JOIN gb_device AS d ON d.device_id = c.device_id AND d.deleted_at IS NULL").
 		Joins("JOIN sys_department AS dept ON dept.id = d.owner_dept_id AND dept.status = ? AND dept.deleted_at IS NULL", 1).
 		Where("d.device_id = ? AND d.owner_dept_id IN ? AND d.owner_dept_id <> 0", deviceID, departmentIDs).
@@ -806,7 +806,7 @@ func knownResourceTime(value *time.Time) *time.Time {
 func (s *Service) withDeviceCounts(ctx context.Context, query *gorm.DB, departmentIDs []uint) *gorm.DB {
 	// The aggregate uses the same ownership, deletion and duplicate-identity
 	// rules as channelQuery. Joining it keeps list cost independent of page size.
-	counts := s.db.WithContext(ctx).Table("gb_channel AS counted").
+	counts := s.db.WithContext(ctx).Table("gb_channel AS counted").Where("counted.catalog_present = ?", true).
 		Select("counted.device_id, counted.owner_dept_id, COUNT(*) AS channel_count, SUM(CASE WHEN counted.status = 1 THEN 1 ELSE 0 END) AS online_channel_count").
 		Where("counted.owner_dept_id IN ? AND counted.deleted_at IS NULL", departmentIDs).
 		Where("NOT EXISTS (SELECT 1 FROM gb_channel AS c2 WHERE c2.device_id = counted.device_id AND c2.channel_id = counted.channel_id AND c2.deleted_at IS NULL AND c2.id <> counted.id)").

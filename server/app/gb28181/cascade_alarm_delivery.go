@@ -50,7 +50,7 @@ func (m *cascadeEventSubscriptions) alarmBinding(ctx context.Context, p model.Gb
 		Where("d.device_id = ? AND d.deleted_at IS NULL", deviceCode)
 	if resourceCode != deviceCode {
 		q = q.Select("d.id AS device_row_id, d.owner_dept_id, d.access_epoch, d.cleanup_completed_epoch, c.id AS channel_row_id, c.owner_dept_id AS channel_owner").
-			Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.owner_dept_id = d.owner_dept_id").
+			Joins("JOIN gb_channel AS c ON c.device_id = d.device_id AND c.owner_dept_id = d.owner_dept_id AND c.catalog_present = ?", true).
 			Where("c.channel_id = ? AND c.deleted_at IS NULL", resourceCode)
 	}
 	result := q.Limit(1).Find(&source)

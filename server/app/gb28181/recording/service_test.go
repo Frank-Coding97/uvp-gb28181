@@ -96,6 +96,34 @@ func TestBeginPlaybackStartsEnabledRecording(t *testing.T) {
 	require.Equal(t, models.RecordingSessionStateRecording, session.State)
 }
 
+func TestCatalogWithdrawalStopsRecordingAndPreservesDesiredSetting(t *testing.T) {
+	repo, channel := seedRecordingChannel(t, true)
+	channel.StreamID = "withdrawn-stream"
+	require.NoError(t, repo.db.Model(channel).Update("stream_id", channel.StreamID).Error)
+	client := &fakeRecorderClient{}
+	service := newRecordingService(repo, client, fakeLocation{nodeID: 2, ok: true}, fakeRegistry{item: &node.Node{ID: 2}})
+	_, err := service.Enable(context.Background(), channel.ID)
+	require.NoError(t, err)
+	require.NoError(t, service.BeginPlayback(context.Background(), channel.StreamID))
+	require.NoError(t, repo.db.Model(channel).Updates(map[string]any{"catalog_present": false, "status": models.ChannelStatusOffline}).Error)
+	require.NoError(t, service.ReconcileChannel(context.Background(), channel.ID))
+	require.EqualValues(t, 1, client.stopCalls.Load())
+	var historical models.GbChannel
+	require.NoError(t, repo.db.Unscoped().First(&historical, channel.ID).Error)
+	require.True(t, historical.CloudRecordingEnabled, "目录撤销不能覆盖用户期望配置")
+	session, err := repo.FindLatestSessionByChannel(context.Background(), channel.ID)
+	require.NoError(t, err)
+	require.Equal(t, models.RecordingSessionStateStopped, session.State)
+	// 迟到的流上线事件不能为撤销通道重新启动录像。
+	require.NoError(t, service.ObserveStream(context.Background(), channel.StreamID, true))
+	require.EqualValues(t, 1, client.startCalls.Load())
+	// The plan orchestrator also uses Disable while stopping a withdrawn target.
+	_, err = service.Disable(context.Background(), channel.ID)
+	require.NoError(t, err)
+	require.NoError(t, repo.db.Unscoped().First(&historical, channel.ID).Error)
+	require.True(t, historical.CloudRecordingEnabled)
+}
+
 func TestEnableReusesExistingZLMRecorder(t *testing.T) {
 	repo, channel := seedRecordingChannel(t, true)
 	channel.StreamID = "stream-1"

@@ -147,7 +147,7 @@ func upsertChannel(
 	resolvedCivilCode := resolveCivilCode(item.CivilCode, cls.CivilCode, parentCivilCode)
 
 	var ch gbmodels.GbChannel
-	res := db.WithContext(ctx).Where("device_id = ? AND channel_id = ?", sourceDeviceID, item.DeviceID).Limit(1).Find(&ch)
+	res := db.WithContext(ctx).Unscoped().Where("device_id = ? AND channel_id = ? AND deleted_at IS NULL", sourceDeviceID, item.DeviceID).Limit(1).Find(&ch)
 	if res.Error != nil {
 		return nil, nil, res.Error
 	}
@@ -195,6 +195,7 @@ func upsertChannel(
 			PositionSource:        positionSource,
 			PositionUpdatedAt:     positionAt,
 			Status:                status,
+			StatusEvent:           item.StatusEvent,
 			OnDemandLive:          playbackDefaults.OnDemandLive,
 			AudioEnabled:          defaultAudioEnabled,
 			CloudRecordingEnabled: playbackDefaults.CloudRecordingEnabled,
@@ -238,13 +239,14 @@ func upsertChannel(
 		}
 	} else {
 		updates := map[string]any{
-			"name":         fallbackName(item.Name, ch.Name),
-			"manufacturer": item.Manufacturer,
-			"model":        item.Model,
-			"owner":        item.Owner,
-			"civil_code":   resolvedCivilCode,
-			"status":       status,
-			"status_event": "",
+			"catalog_present": true,
+			"name":            fallbackName(item.Name, ch.Name),
+			"manufacturer":    item.Manufacturer,
+			"model":           item.Model,
+			"owner":           item.Owner,
+			"civil_code":      resolvedCivilCode,
+			"status":          status,
+			"status_event":    item.StatusEvent,
 		}
 		// 状态类 UPDATE 可能只带 DeviceID/Status，不能清空已知的物理父关系。
 		if strings.TrimSpace(item.ParentID) != "" {

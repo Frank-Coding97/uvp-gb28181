@@ -34,7 +34,7 @@ func (r *GormRepo) ListReconcileCandidates(ctx context.Context) ([]ReconcileCand
 		return nil, err
 	}
 	var channels []models.GbChannel
-	if err := r.db.WithContext(ctx).Where("stream_id IS NOT NULL AND stream_id <> ''").Order("id").Find(&channels).Error; err != nil {
+	if err := r.db.WithContext(ctx).Unscoped().Where("stream_id IS NOT NULL AND stream_id <> ''").Order("id").Find(&channels).Error; err != nil {
 		return nil, err
 	}
 	result := make([]ReconcileCandidate, 0, len(sessions)+len(channels))

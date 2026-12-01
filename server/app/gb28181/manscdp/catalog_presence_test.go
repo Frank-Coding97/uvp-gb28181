@@ -18,3 +18,15 @@ func TestCatalogParentalPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogResponseDistinguishesExplicitEmptyFromMissingTotal(t *testing.T) {
+	for _, total := range []string{"", "<SumNum>0</SumNum>", "<SumNum>2</SumNum>"} {
+		resp, err := ParseCatalogResponse([]byte(`<Response><CmdType>Catalog</CmdType><SN>1</SN><DeviceID>device</DeviceID>` + total + `<DeviceList Num="0"/></Response>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.SumNumPresent != (total != "") {
+			t.Fatalf("SumNum presence for %q = %v", total, resp.SumNumPresent)
+		}
+	}
+}

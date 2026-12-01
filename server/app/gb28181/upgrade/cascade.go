@@ -81,7 +81,7 @@ func authorizeCascade(db *gorm.DB, deviceID uint, deviceCode string, a *CascadeB
 		Joins("JOIN gb_cascade_channel_projection AS c ON c.platform_id=p.id").
 		Joins("JOIN gb_cascade_device_projection AS d ON d.id=c.device_projection_id AND d.platform_id=p.id").
 		Joins("JOIN gb_device AS sd ON sd.id=d.source_device_id").
-		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id").
+		Joins("JOIN gb_channel AS sc ON sc.id=c.source_channel_id AND sc.device_id=sd.device_id AND sc.owner_dept_id=sd.owner_dept_id AND sc.catalog_present = ?", true).
 		Where("p.id=? AND p.enabled=? AND p.upgrade_enabled=? AND p.deleted_at IS NULL AND p.config_revision=? AND p.projection_revision=?", a.PlatformID, true, true, a.ConfigRevision, a.ProjectionRevision).
 		Where("c.active=? AND d.active=? AND c.published_channel_id=? AND c.source_channel_id=? AND d.source_device_id=?", true, true, a.PublishedID, a.SourceChannelID, deviceID).
 		Where("sd.device_id=? AND sc.channel_id=? AND sd.owner_dept_id=? AND sd.deleted_at IS NULL AND sc.deleted_at IS NULL AND sd.access_epoch=? AND sd.cleanup_completed_epoch=?", deviceCode, a.SourceChannelCode, a.SourceOwnerDeptID, a.SourceDeviceEpoch, a.SourceDeviceEpoch).

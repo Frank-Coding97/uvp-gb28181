@@ -441,6 +441,7 @@ CREATE TABLE "gb_channel" (
   "latitude" DECIMAL(10,6) DEFAULT 0.000000,
   "position_source" VARCHAR(48) NOT NULL DEFAULT '',
   "position_updated_at" TIMESTAMP(3),
+  "catalog_present" TINYINT NOT NULL DEFAULT 1,
   "status" TINYINT DEFAULT 0,
   "stream_id" VARCHAR(192) NOT NULL DEFAULT '',
   "current_ssrc" VARCHAR(30) NOT NULL DEFAULT '',

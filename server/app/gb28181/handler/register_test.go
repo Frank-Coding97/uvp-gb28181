@@ -388,12 +388,26 @@ func sendKeepalive(t *testing.T, deviceID string) int {
 	recipient := sip.Uri{}
 	require.NoError(t, sip.ParseUri("sip:34020000002000000001@127.0.0.1:"+strconv.Itoa(testSIPPort), &recipient))
 	req := sip.NewRequest(sip.MESSAGE, recipient)
+	req.AppendHeader(&sip.FromHeader{
+		Address: sip.Uri{User: deviceID, Host: "3402000000"},
+		Params:  sip.HeaderParams{{K: "tag", V: "keepalive-" + deviceID}},
+	})
 	body := `<?xml version="1.0" encoding="UTF-8"?>
 <Notify><CmdType>Keepalive</CmdType><SN>1</SN><DeviceID>` + deviceID + `</DeviceID><Status>OK</Status></Notify>`
 	req.SetBody([]byte(body))
 	req.AppendHeader(sip.NewHeader("Content-Type", "Application/MANSCDP+xml"))
 	req.SetTransport("UDP")
 
+	// Legacy MySQL DATETIME rounds registration to a whole second, sometimes
+	// ahead of the local clock. Send only after that stored registration fact.
+	registered, err := gbmodels.FindByDeviceID(context.Background(), deviceID)
+	require.NoError(t, err)
+	if registered != nil && registered.RegisterTime != nil {
+		if delay := time.Until(*registered.RegisterTime); delay > 0 {
+			require.LessOrEqual(t, delay, 1100*time.Millisecond, "测试注册时间超前，无法模拟有效心跳时序")
+			time.Sleep(delay)
+		}
+	}
 	tx, err := client.TransactionRequest(context.Background(), req)
 	if err != nil {
 		t.Fatalf("发心跳事务: %v", err)

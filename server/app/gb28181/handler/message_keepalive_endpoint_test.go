@@ -131,3 +131,50 @@ func (c keepaliveEndpointConfig) Get(key string) interface{} {
 func (c keepaliveEndpointConfig) GetBool(key string) bool {
 	return key == gbconfig.OnlineOnHeartbeatConfigKey && c.enabled
 }
+
+type blockingRecoveryCatalog struct{ entered, release chan struct{} }
+
+func (b *blockingRecoveryCatalog) Trigger(context.Context, string, string, string) {
+	close(b.entered)
+	<-b.release
+}
+
+func TestKeepaliveRecoveryAcknowledgedBeforeCatalogRegistration(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbDevice{}, &gbmodels.GbDeviceStatusEvent{}))
+	oldDB, oldConfig := app.GormDbSqlite, app.ConfigYml
+	app.GormDbSqlite = db
+	app.ConfigYml = keepaliveEndpointConfig{deviceInfoTestConfig: deviceInfoTestConfig{dbType: "sqlite"}, enabled: true}
+	t.Cleanup(func() { app.GormDbSqlite, app.ConfigYml = oldDB, oldConfig })
+	now := time.Now()
+	registered, heartbeat, expires := now.Add(-time.Minute), now.Add(-20*time.Second), now.Add(time.Hour)
+	d := gbmodels.GbDevice{DeviceID: "34020000002000000052", IP: "112.25.55.9", Port: 51174,
+		Transport: "UDP", RegisterTime: &registered, RegisterExpireAt: &expires, KeepaliveTime: &heartbeat, KeepaliveInterval: 20}
+	require.NoError(t, db.Create(&d).Error)
+	req := recordInfoRequest([]byte(`<Notify><CmdType>Keepalive</CmdType><SN>1</SN><DeviceID>` + d.DeviceID + `</DeviceID><Status>OK</Status></Notify>`))
+	req.RemoveHeader("From")
+	req.AppendHeader(&sip.FromHeader{Address: sip.Uri{User: d.DeviceID, Host: "3402000000"}})
+	req.SetSource("112.25.55.9:12230")
+	req.SetTransport("UDP")
+	blocker := &blockingRecoveryCatalog{entered: make(chan struct{}), release: make(chan struct{})}
+	h := NewMessageHandler(gbconfig.Config{})
+	h.SetCatalogTrigger(blocker)
+	tx := siptest.NewServerTxRecorder(req)
+	done := make(chan struct{})
+	go func() {
+		h.Handle(req, tx)
+		close(done)
+	}()
+	defer func() { close(blocker.release); <-done }()
+	select {
+	case <-blocker.entered:
+	case <-time.After(time.Second):
+		t.Fatal("restored heartbeat did not trigger Catalog")
+	}
+	require.Len(t, tx.Result(), 1, "a blocked Catalog commit must not delay heartbeat ACK")
+	require.EqualValues(t, http.StatusOK, tx.Result()[0].StatusCode)
+}

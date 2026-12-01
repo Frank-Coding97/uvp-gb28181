@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -10,7 +11,6 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalog"
 	"uvplatform.com/uvp-gb28181/app/gb28181/catalogprogress"
 	"uvplatform.com/uvp-gb28181/app/gb28181/manscdp"
-	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
 
@@ -31,44 +31,43 @@ type catalogAggregateKey struct {
 }
 
 type catalogBucket struct {
-	sumNum int
-	items  map[string]manscdp.CatalogItem
-	order  []string
-	timer  *time.Timer
+	sumNum        int
+	explicitTotal int
+	authoritative bool
+	items         map[string]manscdp.CatalogItem
+	order         []string
+	timer         *time.Timer
 }
 
 var catalogAgg = &catalogAggregator{cache: make(map[catalogAggregateKey]*catalogBucket)}
 
-func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.CatalogItem, received, total int, done bool) {
+func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.CatalogItem, received, total int, done, authoritative bool) {
 	if resp == nil {
-		return nil, 0, 0, false
+		return nil, 0, 0, false, false
 	}
 	key := catalogAggregateKey{deviceID: resp.DeviceID, sn: resp.SN}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	// 标准空结果是一个完整终态，不能留下永不完成的 SumNum=0 bucket。
-	if resp.SumNum == 0 && len(resp.DeviceList.Items) == 0 {
-		if old := a.cache[key]; old != nil {
-			old.timer.Stop()
-			delete(a.cache, key)
-		}
-		return nil, 0, 0, true
-	}
-
 	b := a.cache[key]
 	if b == nil {
 		b = &catalogBucket{
-			sumNum: resp.SumNum,
-			items:  make(map[string]manscdp.CatalogItem),
+			sumNum:        resp.SumNum,
+			explicitTotal: resp.SumNum,
+			authoritative: true,
+			items:         make(map[string]manscdp.CatalogItem),
 		}
 		a.cache[key] = b
+	}
+	if !resp.SumNumPresent || resp.SumNum < 0 || resp.SumNum != b.explicitTotal || resp.DeviceList.Num != len(resp.DeviceList.Items) {
+		b.authoritative = false
 	}
 	if resp.SumNum > b.sumNum {
 		b.sumNum = resp.SumNum
 	}
 	for _, item := range resp.DeviceList.Items {
 		if item.DeviceID == "" {
+			b.authoritative = false
 			continue
 		}
 		if _, exists := b.items[item.DeviceID]; !exists {
@@ -82,7 +81,7 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 		b.sumNum = len(b.items)
 	}
 	received, total = len(b.items), b.sumNum
-	done = total > 0 && received >= total
+	done = received >= total && total >= 0
 	if done {
 		items = make([]manscdp.CatalogItem, 0, len(b.order))
 		for _, id := range b.order {
@@ -92,7 +91,7 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 			b.timer.Stop()
 		}
 		delete(a.cache, key)
-		return items, received, total, true
+		return items, received, total, true, b.authoritative && received == b.explicitTotal
 	}
 
 	if b.timer != nil {
@@ -105,7 +104,7 @@ func (a *catalogAggregator) add(resp *manscdp.CatalogResponse) (items []manscdp.
 		}
 		a.mu.Unlock()
 	})
-	return nil, received, total, false
+	return nil, received, total, false, false
 }
 
 func (a *catalogAggregator) reset() {
@@ -161,8 +160,8 @@ func triggerCapabilityRefresh(ctx context.Context, deviceID string, sn int) {
 	}
 	// catalogAgg removes a bucket as soon as a complete response is assembled.
 	// The same SN is commonly reused by a device for a later refresh, so SN is
-	// only a response aggregation key and must not suppress a new completed
-	// Catalog batch.
+	// only a response aggregation key for unsolicited compatibility responses.
+	// Tracked query replays are rejected before ingestion.
 	refresher.Refresh(ctx, deviceID, sn)
 }
 
@@ -211,7 +210,7 @@ func getCatalogPipeline() *catalog.Pipeline {
 //   - 新路径:catalog.Pipeline.Ingest(写 gb_channel + gb_catalog_node + gb_channel_mount
 //   - classify/anomaly 兜底)
 //
-// pipeline 不可用时(db nil)回退到旧路径,保证生产兼容
+// Pipeline 不可用时记录失败，不把未落库的目录标记为同步成功。
 // deviceID / callID / cseq 是**显式参数**而不是 `traceFields ...zap.Field`。
 //
 // 原先的写法是 `logger := ...With(traceFields...)` + 调用点传 `zap.String(...)`：
@@ -233,47 +232,80 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 		return
 	}
 
-	aggregated, received, sumNum, done := catalogAgg.add(resp)
-	catalogprogress.Default.Observe(resp.DeviceID, resp.SN, received, sumNum, done)
+	tracker := catalogprogress.Default
+	unlock := tracker.LockDevice(resp.DeviceID)
+	defer unlock()
+	tracked, accepted := tracker.AcceptQuery(resp.DeviceID, resp.SN)
+	if !accepted {
+		logger.Info("Catalog 过期或重复应答已忽略",
+			zap.String("event", "gb28181.catalog.response_ignored"),
+			zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
+			zap.Int("sn", resp.SN))
+		return
+	}
+
+	aggregated, received, sumNum, done, authoritative := catalogAgg.add(resp)
+	if tracked {
+		tracker.Observe(resp.DeviceID, resp.SN, received, sumNum, done)
+		if _, valid := tracker.AcceptQuery(resp.DeviceID, resp.SN); !valid {
+			return
+		}
+	}
 	if done {
 		pipeline := getCatalogPipeline()
-		// ⛔ 必须在 Finish 之前取：Finish 会把该设备从 activeByDevice 摘掉，
-		//    之后 NeedPrune 恒为 false。
-		pruneRequested := catalogprogress.Default.NeedPrune(resp.DeviceID, resp.SN)
-		if pipeline != nil {
-			items := make([]catalog.CatalogItem, 0, len(aggregated))
-			for _, it := range aggregated {
-				if it.DeviceID == "" {
-					continue
-				}
-				items = append(items, manscdpToCatalogItem(it))
-			}
-			if e := pipeline.Ingest(ctx, catalog.Sender{SourceDeviceID: resp.DeviceID}, items); e != nil {
-				catalogprogress.Default.Finish(resp.DeviceID, resp.SN, e)
-				logger.Warn("Catalog Pipeline.Ingest 失败(部分通道未入库)",
-					zap.String("event", "gb28181.catalog.ingest_failed"),
-					zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
-					logging.Error(e))
-			} else {
-				pruneStaleChannels(ctx, logger, pipeline, resp.DeviceID, items, pruneRequested)
-				catalogprogress.Default.Finish(resp.DeviceID, resp.SN, nil)
-				triggerCapabilityRefresh(ctx, resp.DeviceID, resp.SN)
-			}
-		} else {
-			catalogprogress.Default.Finish(resp.DeviceID, resp.SN, nil)
-			// ⛔⛔ 这条**必须是 Warn 而不是 Debug**：它是「设备报了目录、但一条通道都没入库」
-			// 的唯一线索，而 Debug 在默认日志级别下不输出 ⇒ 现场完全静默。
-			// 实测2026-10-09：设备在线、Catalog 应答 complete=true，
-			// 而 gb_channel 一直 0 行，日志里什么都查不到，就是这一条。
-			logger.Warn("CatalogPipeline 不可用，目录应答已收到但**通道未入库**（设备在线但通道列表为空）",
+		if pipeline == nil {
+			tracker.FailQuery(resp.DeviceID, resp.SN, errors.New("Catalog Pipeline 不可用，通道未入库"))
+			logger.Warn("CatalogPipeline 不可用，目录应答已收到但通道未入库",
 				zap.String("event", "gb28181.catalog.pipeline_unavailable"),
 				zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
 				zap.String("reason_code", "catalog_pipeline_nil"),
-				zap.Int("item_count", len(resp.DeviceList.Items)),
-				zap.String("likely_cause", "app.DB() 返回 nil（gormv2.usedbtype 与实际连接不匹配，或数据库未初始化）"))
-		}
-		if pipeline == nil {
-			triggerCapabilityRefresh(ctx, resp.DeviceID, resp.SN)
+				zap.Int("item_count", len(aggregated)))
+		} else {
+			notifications := tracker.Notifications(resp.DeviceID, resp.SN)
+			statuses := tracker.StatusNotifications(resp.DeviceID, resp.SN)
+			items := make([]catalog.CatalogItem, 0, len(aggregated))
+			keep := make([]string, 0, len(aggregated))
+			for _, it := range aggregated {
+				if _, changed := notifications[it.DeviceID]; changed {
+					// A newer NOTIFY already persisted this resource's state or removal.
+					continue
+				}
+				item := manscdpToCatalogItem(it)
+				if status, changed := statuses[it.DeviceID]; changed {
+					item.StatusOn, item.StatusEvent = status.Online, status.Event
+				}
+				items = append(items, item)
+				keep = append(keep, it.DeviceID)
+			}
+			for code, present := range notifications {
+				if present {
+					keep = append(keep, code)
+				}
+			}
+			persistErr := pipeline.Ingest(ctx, catalog.Sender{SourceDeviceID: resp.DeviceID}, items)
+			if persistErr == nil && tracked && authoritative {
+				// Only the current pending query authorizes snapshot reconciliation.
+				if _, valid := tracker.AcceptQuery(resp.DeviceID, resp.SN); valid {
+					var withdrawn int
+					withdrawn, persistErr = pipeline.ReconcileChannels(ctx, catalog.Sender{SourceDeviceID: resp.DeviceID}, keep)
+					if persistErr == nil && withdrawn > 0 {
+						logger.Info("Catalog 完整目录对账完成",
+							zap.String("event", "gb28181.catalog.reconciled"),
+							zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
+							zap.Int("withdrawn_count", withdrawn))
+					}
+				}
+			}
+			if persistErr != nil {
+				tracker.FailQuery(resp.DeviceID, resp.SN, persistErr)
+				logger.Warn("Catalog 入库或对账失败",
+					zap.String("event", "gb28181.catalog.ingest_failed"),
+					zap.String("device_id", resp.DeviceID), zap.String("call_id", callID), zap.String("cseq", cseq),
+					logging.Error(persistErr))
+			} else {
+				tracker.CompleteQuery(resp.DeviceID, resp.SN)
+				triggerCapabilityRefresh(ctx, resp.DeviceID, resp.SN)
+			}
 		}
 	}
 
@@ -283,47 +315,6 @@ func HandleCatalogResponse(ctx context.Context, body []byte, deviceID, callID, c
 		zap.Int("sn", resp.SN),
 		zap.Int("item_count", len(resp.DeviceList.Items)),
 		zap.Int("received_count", received), zap.Int("total_count", sumNum), zap.Bool("complete", done))
-}
-
-// pruneStaleChannels 手动刷新目录收齐后，按"完整快照差集"剪掉对端已不再提供的通道。
-//
-// 触发条件**三重**，缺一不剪（删除动作，宁漏不误）：
-//  1. 本次刷新由用户手动发起（catalogprogress.RequestPrune 标记过）；
-//  2. 本批条目里**确实有通道**——对端只报设备层时不剪，否则会把整层通道误删；
-//  3. keep 列表非空（PruneChannels 内部再兜一次）。
-//
-// 失败只记 Warn：剪枝失败最坏结果就是"僵尸通道还在"，与修复前一致，
-// 不该因此把整个刷新任务判成 failed。
-func pruneStaleChannels(ctx context.Context, logger *zap.Logger, pipeline *catalog.Pipeline, deviceID string, items []catalog.CatalogItem, requested bool) {
-	if !requested {
-		return
-	}
-	keep := make([]string, 0, len(items))
-	channelCount := 0
-	for _, it := range items {
-		keep = append(keep, it.DeviceID)
-		if catalog.Classify(it.DeviceID).NodeType == gbmodels.NodeTypeChannel {
-			channelCount++
-		}
-	}
-	if channelCount == 0 {
-		logger.Info("Catalog 剪枝跳过：本批没有通道条目",
-			zap.String("event", "gb28181.catalog.prune_skipped"),
-			zap.String("device_id", deviceID), zap.String("reason_code", "no_channel_items"))
-		return
-	}
-	pruned, err := pipeline.PruneChannels(ctx, catalog.Sender{SourceDeviceID: deviceID}, keep)
-	if err != nil {
-		logger.Warn("Catalog 剪枝失败(僵尸通道可能残留)",
-			zap.String("event", "gb28181.catalog.prune_failed"),
-			zap.String("device_id", deviceID), logging.Error(err))
-		return
-	}
-	if pruned > 0 {
-		logger.Info("Catalog 剪枝完成：已移除对端不再提供的通道",
-			zap.String("event", "gb28181.catalog.pruned"),
-			zap.String("device_id", deviceID), zap.Int("pruned_count", pruned))
-	}
 }
 
 // manscdpToCatalogItem 把 manscdp DTO 转 catalog DTO(无依赖,易测)

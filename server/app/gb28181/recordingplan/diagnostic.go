@@ -152,7 +152,7 @@ func (s *DiagnosticService) PagePlanChannels(ctx context.Context, ownerDeptID ui
 	input.Page, input.PageSize = normalizePage(input.Page, input.PageSize)
 	baseQuery := func() *gorm.DB {
 		base := s.db.WithContext(ctx).Table("gb_recording_plan_binding b").
-			Joins("JOIN gb_channel c ON c.id = b.channel_id AND c.deleted_at IS NULL").
+			Joins("JOIN gb_channel c ON c.id = b.channel_id AND c.deleted_at IS NULL AND c.catalog_present = ?", true).
 			Joins("LEFT JOIN gb_recording_plan_channel_state s ON s.channel_id = c.id").
 			Joins("LEFT JOIN gb_device d ON d.device_id = c.device_id AND d.deleted_at IS NULL").
 			Where("b.plan_id = ? AND b.owner_dept_id = ? AND c.owner_dept_id = ?", planID, ownerDeptID, ownerDeptID)

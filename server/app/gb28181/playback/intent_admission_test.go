@@ -19,8 +19,8 @@ func TestPlaybackIntentServiceParentCommitUnknownNeverStartsResources(t *testing
 					return
 				}
 				db, barrier, request := playbackEpochFixture(t)
-				require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME)").Error)
-				require.NoError(t, db.Exec("INSERT INTO gb_channel VALUES(2,?,?,NULL)", request.DeviceID, request.SIPChannelID).Error)
+				require.NoError(t, db.Exec("CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)").Error)
+				require.NoError(t, db.Exec("INSERT INTO gb_channel(id,device_id,channel_id,deleted_at) VALUES(2,?,?,NULL)", request.DeviceID, request.SIPChannelID).Error)
 				_ = newAuthorizedIntentTestStore(t, db)
 				faultDB := authoritytest.CommitFaultDB(t, db, failAt, committed)
 				h := &heldPlaybackStage{}

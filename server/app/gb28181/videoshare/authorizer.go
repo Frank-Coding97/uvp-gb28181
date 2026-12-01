@@ -131,7 +131,7 @@ func NewDatabaseBatchAuthorizer(check PermissionChecker) BatchAuthorizer {
 			return result, nil
 		}
 		var rows []batchAuthorizedChannel
-		if err := tx.WithContext(ctx).Table("gb_channel").
+		if err := tx.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 			Select("gb_channel.id AS id, gb_channel.device_id AS device_id, gb_channel.channel_id AS channel_id, "+
 				"gb_channel.owner_dept_id AS owner_dept_id, gb_device.id AS device_pk, "+
 				"gb_device.access_epoch AS device_epoch, gb_device.owner_dept_id AS device_owner_dept_id").

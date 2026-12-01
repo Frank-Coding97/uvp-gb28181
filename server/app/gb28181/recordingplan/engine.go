@@ -237,11 +237,14 @@ func (e *Engine) DeviceStatusChanged(ctx context.Context, deviceID string, onlin
 
 func (e *Engine) reconcile(ctx context.Context, state *models.GbRecordingPlanChannelState, now time.Time) error {
 	var channel models.GbChannel
-	result := e.db.WithContext(ctx).First(&channel, state.ChannelID)
+	result := e.db.WithContext(ctx).Unscoped().First(&channel, state.ChannelID)
 	if result.Error != nil {
 		return result.Error
 	}
 	input := ReconcileInput{Mode: channel.RecordingMode, DeviceOnline: channel.Status == models.ChannelStatusOnline, ActualState: state.ActualState, Attempt: state.AttemptCount, Now: now}
+	if !bool(channel.CatalogPresent) {
+		input.Mode = models.RecordingModeOff
+	}
 	mediaLost := false
 	if state.ActualState == models.RecordingStateRecording && state.StreamID != "" && e.current != nil {
 		current, exists := e.current.CurrentLiveRef(state.StreamID)

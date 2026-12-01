@@ -188,15 +188,34 @@ func ParseAttrInt(raw string) int {
 
 // CatalogResponse Catalog 应答(设备→平台,可能多条分包)
 type CatalogResponse struct {
-	XMLName    xml.Name `xml:"Response"`
-	CmdType    string   `xml:"CmdType"`
-	SN         int      `xml:"SN"`
-	DeviceID   string   `xml:"DeviceID"`
-	SumNum     int      `xml:"SumNum"` // 通道总数(用于分包聚合判断)
-	DeviceList struct {
+	XMLName       xml.Name `xml:"Response"`
+	CmdType       string   `xml:"CmdType"`
+	SN            int      `xml:"SN"`
+	DeviceID      string   `xml:"DeviceID"`
+	SumNum        int      `xml:"SumNum"` // 通道总数(用于分包聚合判断)
+	SumNumPresent bool     `xml:"-"`
+	DeviceList    struct {
 		Num   int           `xml:"Num,attr"`
 		Items []CatalogItem `xml:"Item"`
 	} `xml:"DeviceList"`
+}
+
+// UnmarshalXML keeps omitted totals distinct from an explicit empty snapshot.
+func (r *CatalogResponse) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	type Plain CatalogResponse
+	*r = CatalogResponse{}
+	raw := struct {
+		*Plain
+		SumNum *int `xml:"SumNum"`
+	}{Plain: (*Plain)(r)}
+	if err := d.DecodeElement(&raw, &start); err != nil {
+		return err
+	}
+	r.SumNumPresent = raw.SumNum != nil
+	if raw.SumNum != nil {
+		r.SumNum = *raw.SumNum
+	}
+	return nil
 }
 
 // ParseCatalogResponse 解析一条 Catalog 应答

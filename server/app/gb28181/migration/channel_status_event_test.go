@@ -57,7 +57,7 @@ func TestChannelStatusEventSQLiteUpgradeAndFreshBaseline(t *testing.T) {
 				require.NoError(t, db.Exec(section[:end+3]).Error)
 				require.True(t, db.Migrator().HasColumn("gb_channel", "status_event"), "fresh baseline must include the column before upgrades run")
 			} else {
-				require.NoError(t, db.Exec(`CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, owner_dept_id INTEGER, status INTEGER DEFAULT 0 CHECK(status IN (0,1)), updated_at DATETIME, deleted_at DATETIME)`).Error)
+				require.NoError(t, db.Exec(`CREATE TABLE gb_channel (id INTEGER PRIMARY KEY, device_id TEXT, channel_id TEXT, owner_dept_id INTEGER, status INTEGER DEFAULT 0 CHECK(status IN (0,1)), updated_at DATETIME, deleted_at DATETIME, catalog_present INTEGER NOT NULL DEFAULT 1)`).Error)
 			}
 			name := "2026-10-23-channel-status-event-sqlite.sql"
 			up, err := (&embedSource{dialect: DialectSQLite}).ReadSQL(name)

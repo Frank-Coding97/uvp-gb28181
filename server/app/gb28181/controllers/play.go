@@ -284,7 +284,7 @@ func (pc *PlayController) feedbackChannelVisible(c *gin.Context, deviceID, chann
 	}
 	lookup := db.WithContext(c.Request.Context())
 	var count int64
-	err := lookup.Table("gb_channel").
+	err := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Joins("JOIN gb_device feedback_root ON feedback_root.device_id = gb_channel.device_id AND feedback_root.deleted_at IS NULL").
 		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id")).
 		Where("gb_channel.device_id = ? AND gb_channel.channel_id = ? AND gb_channel.deleted_at IS NULL", deviceID, channelID).
@@ -504,7 +504,7 @@ func (pc *PlayController) authorizedChannel(c *gin.Context, deviceID, channelID 
 		return play.AuthorizedRequest{}, false
 	}
 	lookup := db.WithContext(c.Request.Context())
-	result := lookup.Table("gb_channel").
+	result := lookup.Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Select("play_root.access_epoch, gb_channel.owner_dept_id AS channel_owner_dept_id, play_root.owner_dept_id AS root_owner_dept_id").
 		Joins("JOIN gb_device play_root ON play_root.device_id = gb_channel.device_id AND play_root.deleted_at IS NULL").
 		Scopes(datascope.VisibilityScopeWithDB(c, lookup, "gb_channel.owner_dept_id", "gb_channel.device_id")).

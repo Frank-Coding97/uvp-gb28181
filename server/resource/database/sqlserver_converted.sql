@@ -480,6 +480,7 @@ BEGIN
     [latitude] DECIMAL(10,6) DEFAULT 0.000000,
     [position_source] NVARCHAR(16) NOT NULL DEFAULT N'',
     [position_updated_at] DATETIME2(3),
+    [catalog_present] BIT NOT NULL CONSTRAINT [df_gb_channel_catalog_present] DEFAULT 1,
     [status] TINYINT DEFAULT 0,
     [stream_id] NVARCHAR(64) NOT NULL DEFAULT N'',
     [current_ssrc] NVARCHAR(10) NOT NULL DEFAULT N'',

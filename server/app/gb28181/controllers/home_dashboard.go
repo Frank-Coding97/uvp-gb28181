@@ -62,7 +62,7 @@ func (controller *HomeDashboardController) SetOverview(provider HomeDashboardOve
 
 func queryHomeRuntimeBindings(ctx context.Context, db *gorm.DB, scope func(*gorm.DB) *gorm.DB) ([]homeRuntimeBinding, error) {
 	rows := make([]homeRuntimeBinding, 0)
-	err := db.WithContext(ctx).Table("gb_channel").
+	err := db.WithContext(ctx).Table("gb_channel").Where("gb_channel.catalog_present = ?", true).
 		Scopes(scope).
 		Select(`gb_channel.stream_id AS stream_id,
 			gb_channel.device_id AS device_id,
