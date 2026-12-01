@@ -42,8 +42,34 @@ const PLATFORMS = [
 
 const DEFAULT_SITE_REPO = '/Users/menglulu/code/uvp/uvplatform-website';
 
+// 官网自托管的大件：容器版部署包与离线升级包不进 GitHub/Gitee Release（会被附件配额和单档上限卡住），
+// 而是直接放到官网服务器的 shared 目录，由 nginx 的 alias 对外提供：
+//   /downloads/packages/  →  <站点根>/shared/packages/
+//   /upgrades/downloads/  →  <站点根>/shared/upgrades/
+// 历史上这两个入口全靠手工摆文件 + 手工加数据，所以 1.1.22 之后就断了（docker 停在 1.1.21、
+// 升级包停在 1.1.15、增量包停在 1.1.24）。这里固化成发布流程的一步，缺件默认中止。
+const HOSTED_EXTRAS = [
+  // ⛔ platform 必须带 `· Docker` 后缀：官网数据校验要求「同一 platform 在同一 kind 下只能有一个渠道名」，
+  //    容器版若也叫 `Linux amd64`，会和独立部署包撞车被判成数据错误（1.1.15/1.1.19/1.1.21 都是带后缀的）。
+  { key: 'docker-linux-amd64', channel: 'Linux amd64 容器版部署包', platform: 'Linux amd64 · Docker', subdir: 'packages', urlPath: '/downloads/packages', filename: (v) => `uvp-gb28181-docker-linux-amd64-${v}.tar.gz` },
+  { key: 'docker-linux-arm64', channel: 'Linux arm64 容器版部署包', platform: 'Linux arm64 · Docker', subdir: 'packages', urlPath: '/downloads/packages', filename: (v) => `uvp-gb28181-docker-linux-arm64-${v}.tar.gz` },
+  // ⛔ 离线升级包必须标 kind=upgrade 且带 minVersion（下载页据此显示「≥ x 可直接升」）；
+  //    不标 kind 会被当成安装包，校验证书直接判「filename 不是安装包格式」。
+  { key: 'upgrade-linux-amd64', channel: 'Linux amd64 离线升级包', platform: 'Linux amd64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-amd64.upgrade.tar` },
+  { key: 'upgrade-linux-arm64', channel: 'Linux arm64 离线升级包', platform: 'Linux arm64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-arm64.upgrade.tar` },
+  { key: 'upgrade-windows-amd64', channel: 'Windows amd64 离线升级包', platform: 'Windows amd64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-windows-amd64.upgrade.tar` },
+];
+
+// 官网服务器（uvplatform.com 就托管在这台）上的站点根。大件上传走原生 scp：
+// ssh 技能封装在本机链路会把几十 MB 的文件传一半就返回成功（实测 143MB 只落地 14MB），
+// 原生 scp 同样链路约 2MB/s，稳定可用。
+const SITE_SERVER = process.env.UVP_SITE_SERVER || 'ubuntu@62.234.152.39';
+const SITE_SSH_KEY = process.env.UVP_SITE_SSH_KEY || path.join(os.homedir(), '.ssh', 'id_ed25519_home_relay');
+const SITE_ROOT = process.env.UVP_SITE_ROOT || '/srv/uvplatform-site';
+const SITE_PUBLIC_BASE = process.env.UVP_SITE_PUBLIC_BASE || 'https://uvplatform.com';
+
 function parseArgs(argv) {
-  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false };
+  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -53,6 +79,7 @@ function parseArgs(argv) {
       case '--site-repo': args.siteRepo = value; i += 1; break;
       case '--dry-run': args.dryRun = true; break;
       case '--skip-site': args.skipSite = true; break;
+      case '--skip-hosted': args.skipHosted = true; break;
       case '--only': args.only = value; i += 1; break;
       case '--host': args.host = value; i += 1; break;
       case '--help': printHelp(); process.exit(0); break;
@@ -74,10 +101,15 @@ function printHelp() {
   --host <gitee|github> 官网下载按钮使用哪个站点的直链，默认 gitee
   --only <gitee|github> 只发布到指定站点
   --skip-site          跳过回写官网数据
+  --skip-hosted        跳过容器版部署包与离线升级包（默认必发，缺件会中止）
   --force              已存在同名附件也重新上传
   --dry-run            只演练，不上传也不写文件
 
 中断后可直接重跑：同名同体积的附件会自动跳过，不会重复传。
+
+容器版部署包（docker）与三平台离线升级包不进 Release，直接放到官网服务器
+（默认 ubuntu@62.234.152.39:<站点根>/shared/{packages,upgrades}），
+并写进官网下载中心；这两类缺任何一个都会中止发布。
 `);
 }
 
@@ -295,7 +327,113 @@ async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, 
   return { url: release.html_url || `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls };
 }
 
-function updateSiteData({ siteRepo, version, host, targets, urls, noteBullets, dryRun }) {
+// 容器版部署包与离线升级包：不进 Release，直接摆到官网服务器的 shared 目录。
+// 缺件即中止 —— 这两类历史上全靠人手记着做，断过 10 个版本没人发现，所以这里不给「悄悄跳过」的口子。
+function resolveHostedTargets(version) {
+  const found = [];
+  const missing = [];
+  for (const extra of HOSTED_EXTRAS) {
+    const filename = extra.filename(version);
+    const candidates = [path.join(OUTPUT_DIR, filename), path.join(OUTPUT_DIR, version, filename)];
+    const filePath = candidates.find((item) => existsSync(item));
+    if (!filePath) { missing.push(filename); continue; }
+    const bytes = statSync(filePath).size;
+    const sha256 = sha256Of(filePath);
+    const sidecar = [`${filePath}.sha256`, path.join(path.dirname(filePath), `${filename}.sha256`)]
+      .find((item) => existsSync(item));
+    if (sidecar) {
+      const recorded = readFileSync(sidecar, 'utf8').trim().split(/\s+/)[0];
+      if (recorded.toLowerCase() !== sha256) {
+        throw new Error(`${filename} 的 .sha256 记录为 ${recorded}，实测为 ${sha256}，不一致，已中止。`);
+      }
+    }
+    found.push({
+      ...extra,
+      filename,
+      path: filePath,
+      bytes,
+      sha256,
+      sizeMB: `${(bytes / 1024 / 1024).toFixed(1)} MB`,
+      url: `${SITE_PUBLIC_BASE}${extra.urlPath}/${filename}`,
+    });
+  }
+  if (missing.length) {
+    throw new Error(`缺少官网自托管产物（容器版 / 离线升级包）：\n  ${missing.join('\n  ')}\n`
+      + `按发布规矩，每次出包都要带双架构容器版与三平台离线升级包；确实不发的版本请显式加 --skip-hosted。`);
+  }
+  return found;
+}
+
+function sshExec(remoteCommand) {
+  return execFileSync('ssh', [
+    '-o', 'StrictHostKeyChecking=no',
+    '-o', 'ConnectTimeout=20',
+    '-o', 'BatchMode=yes',
+    '-i', SITE_SSH_KEY,
+    SITE_SERVER,
+    remoteCommand,
+  ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+}
+
+// 传输走原生 scp（约 2MB/s）。ssh 技能的封装在同一条链路上会把大文件传一半就返回成功。
+function scpToSite(localPath, remotePath) {
+  execFileSync('scp', [
+    '-q',
+    '-o', 'StrictHostKeyChecking=no',
+    '-o', 'ConnectTimeout=20',
+    '-o', 'BatchMode=yes',
+    '-i', SITE_SSH_KEY,
+    localPath,
+    `${SITE_SERVER}:${remotePath}`,
+  ], { stdio: 'inherit' });
+}
+
+function remoteSha256(remotePath) {
+  const out = sshExec(`sudo -n sha256sum '${remotePath}' 2>/dev/null | cut -d' ' -f1 || true`).trim();
+  return out.split('\n')[0] || '';
+}
+
+function verifyPublishedUrl(url, expectedBytes) {
+  const out = sshExec(`curl -sI --max-time 60 '${url}' | tr -d '\\r' | awk 'NR==1{print $2} tolower($1)=="content-length:"{print $2}'`);
+  const lines = out.split('\n').map((line) => line.trim()).filter(Boolean);
+  const status = lines[0] || '';
+  const length = lines[lines.length - 1] || '';
+  if (status !== '200') throw new Error(`发布后直链不可用（HTTP ${status}）：${url}`);
+  if (Number(length) !== expectedBytes) {
+    throw new Error(`发布后直链字节数不符（服务器 ${length}，本地 ${expectedBytes}）：${url}`);
+  }
+}
+
+function publishHostedExtras({ targets, dryRun }) {
+  console.log(`\n[官网自托管] ${SITE_SERVER}:${SITE_ROOT}/shared/`);
+  for (const target of targets) {
+    const remoteDir = `${SITE_ROOT}/shared/${target.subdir}`;
+    const remoteFinal = `${remoteDir}/${target.filename}`;
+    const remoteTmp = `/tmp/uvp-release-hosted-${target.filename}`;
+    if (dryRun) {
+      console.log(`  演练：上传 ${target.filename}（${target.sizeMB}）→ ${remoteDir}`);
+      console.log(`  演练：写官网 ${target.channel} ${target.url}`);
+      continue;
+    }
+    if (remoteSha256(remoteFinal) === target.sha256) {
+      console.log(`  服务器已有同摘要文件，跳过 ${target.filename}`);
+      verifyPublishedUrl(target.url, target.bytes);
+      continue;
+    }
+    console.log(`  上传 ${target.filename}（${target.sizeMB}）…`);
+    const started = Date.now();
+    scpToSite(target.path, remoteTmp);
+    sshExec(`sudo -n install -m 0644 -o root -g root '${remoteTmp}' '${remoteFinal}' && rm -f '${remoteTmp}'`);
+    const uploaded = remoteSha256(remoteFinal);
+    if (uploaded !== target.sha256) {
+      throw new Error(`${target.filename} 上传后摘要不符（服务器 ${uploaded || '读不到'}，本地 ${target.sha256}）`);
+    }
+    verifyPublishedUrl(target.url, target.bytes);
+    console.log(`  完成 ${target.filename}（${Math.round((Date.now() - started) / 1000)}s，直链 200）`);
+  }
+}
+
+function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun }) {
   const dataFile = path.join(siteRepo, 'data/releases.json');
   if (!existsSync(dataFile)) throw new Error(`官网数据文件不存在：${dataFile}`);
   const releases = JSON.parse(readFileSync(dataFile, 'utf8'));
@@ -323,17 +461,63 @@ function updateSiteData({ siteRepo, version, host, targets, urls, noteBullets, d
     else releases.push(entry);
   }
 
+  // 容器版部署包与离线升级包：URL 指向官网自己的静态目录，不依赖任何 Release
+  // 离线升级包要声明「≥ 哪个版本可直接导入」（下载页据此显示）。自动取该平台上一个发布过的
+  // 安装包版本：只承诺紧邻的那一版，不替没验证过的更老版本背书，也省得每次手填。
+  const previousInstallFor = (platform) => {
+    const candidates = releases
+      .filter((row) => row.productId === 'uvp-gb28181'
+        && (row.kind || 'install') === 'install'
+        && row.status === 'available'
+        && row.platform === platform
+        && row.version && row.version !== version)
+      .map((row) => row.version);
+    const unique = [...new Set(candidates)];
+    unique.sort((left, right) => {
+      const a = left.split('.').map((n) => Number.parseInt(n, 10) || 0);
+      const b = right.split('.').map((n) => Number.parseInt(n, 10) || 0);
+      for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+        const diff = (b[i] || 0) - (a[i] || 0);
+        if (diff) return diff;
+      }
+      return 0;
+    });
+    return unique[0] || version;
+  };
+
+  for (const item of hosted || []) {
+    const entry = {
+      productId: 'uvp-gb28181',
+      status: 'available',
+      channel: item.channel,
+      platform: item.platform,
+      version,
+      releasedOn,
+      filename: item.filename,
+      bytes: item.bytes,
+      sha256: item.sha256,
+      url: item.url,
+    };
+    if (item.kind) entry.kind = item.kind;
+    if (item.kind === 'upgrade') entry.minVersion = previousInstallFor(item.platform);
+    if (noteBullets.length) entry.notes = noteBullets;
+    const index = releases.findIndex((row) => row.productId === entry.productId && row.channel === entry.channel && row.version === entry.version);
+    if (index >= 0) releases[index] = { ...releases[index], ...entry };
+    else releases.push(entry);
+  }
+
   console.log(`\n[官网] ${dataFile}`);
   if (dryRun) {
     for (const platform of PLATFORMS) {
       const target = targets.find((item) => item.key === platform.key);
       if (target) console.log(`  演练：写入 ${platform.channel} ${version} ${target.sha256.slice(0, 12)}…`);
     }
+    for (const item of hosted || []) console.log(`  演练：写入 ${item.channel} ${version} ${item.sha256.slice(0, 12)}…`);
     return;
   }
   writeFileSync(dataFile, `${JSON.stringify(releases, null, 2)}\n`);
-  console.log(`  已写入 ${PLATFORMS.length} 个通道的 ${version} 数据，旧版本保留为历史版本`);
-  console.log(`  下载直链使用：${host}`);
+  console.log(`  已写入 ${PLATFORMS.length} 个通道 + ${(hosted || []).length} 个自托管大件的 ${version} 数据，旧版本保留为历史版本`);
+  console.log(`  下载直链使用：${host}（容器版与离线升级包固定走 ${SITE_PUBLIC_BASE}）`);
 }
 
 async function main() {
@@ -388,6 +572,14 @@ async function main() {
   }
 
   const assetTargets = targets.map((item) => ({ ...item }));
+
+  // 先摆大件再发 Release：大件最慢也最容易失败，失败时不要留下「Release 有了、官网却没入口」的半成品
+  const hostedTargets = args.skipHosted ? [] : resolveHostedTargets(plainVersion);
+  if (hostedTargets.length) {
+    for (const item of hostedTargets) console.log(`自托管产物就绪：${item.filename} ${item.sizeMB} ${item.sha256.slice(0, 12)}…`);
+    publishHostedExtras({ targets: hostedTargets, dryRun: args.dryRun });
+  }
+
   let githubResult = { assetUrls: {} };
   let giteeResult = { assetUrls: {} };
   if (wantGithub) {
@@ -412,6 +604,7 @@ async function main() {
       host: args.host,
       targets,
       urls,
+      hosted: hostedTargets,
       noteBullets: notes.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('- ')).map((line) => line.slice(2).trim()),
       dryRun: args.dryRun,
     });
