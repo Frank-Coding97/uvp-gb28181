@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Copy } from "@lucide/vue";
+import { Check, Copy } from "@lucide/vue";
 import type { ProtocolCompatibility } from "../../playbackCompatibility";
 
 interface ProtocolOption {
@@ -16,6 +16,12 @@ defineProps<{
   shortcutOptions: ProtocolOption[];
   placeholder: string;
   canSharePlayback: boolean;
+  /**
+   * 刚复制成功的协议值（空串 = 没有）。
+   * ⭐ 由父组件在「地址真的进了剪贴板」之后回填、1.6s 后自行清空 ——
+   *    子组件不自己乐观置位：复制非固定流要先刷新 token，提前打对号会骗人。
+   */
+  copiedProtocol: string;
 }>();
 
 const emit = defineEmits<{
@@ -54,12 +60,14 @@ const emit = defineEmits<{
               shape="square"
               html-type="button"
               class="protocol-copy-btn"
-              :title="`复制 ${option.label} 地址`"
-              :aria-label="`复制 ${option.label} 地址`"
+              :class="{ copied: copiedProtocol === option.value }"
+              :title="copiedProtocol === option.value ? `已复制 ${option.label} 地址` : `复制 ${option.label} 地址`"
+              :aria-label="copiedProtocol === option.value ? `已复制 ${option.label} 地址` : `复制 ${option.label} 地址`"
               @mousedown.stop.prevent
               @click.stop="emit('copyProtocol', option.value)"
             >
-              <Copy :size="13" />
+              <Check v-if="copiedProtocol === option.value" :size="13" />
+              <Copy v-else :size="13" />
             </a-button>
           </div>
         </a-option>
@@ -248,5 +256,15 @@ const emit = defineEmits<{
 .protocol-copy-btn.arco-btn[type="button"]:hover {
   color: var(--uvp-brand);
   background: var(--uvp-brand-soft);
+}
+
+/* 复制成功的就地反馈：图标换成对号 + 绿色底。
+   ⭐ 不再弹「链接已复制」的全局 toast —— 按钮就在下拉这一行上，用户点完视线没离开，
+      原地变色比屏幕顶部的提示更近、也不会把下拉挡住。
+   ⚠️ 绿色一律走 `--uvp-success*`（亮/暗两套都有定义），别写死 #059669。 */
+.protocol-copy-btn.arco-btn[type="button"].copied,
+.protocol-copy-btn.arco-btn[type="button"].copied:hover {
+  color: var(--uvp-success);
+  background: var(--uvp-success-soft);
 }
 </style>

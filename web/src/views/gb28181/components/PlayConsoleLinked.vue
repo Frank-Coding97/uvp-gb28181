@@ -12,7 +12,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type CSSProperties } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
-import { copyTextToClipboard } from "@/utils/app";
+import { writeTextToClipboard } from "@/utils/app";
 import { formatToken, getAccessToken } from "@/utils/auth";
 import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
@@ -5139,6 +5139,25 @@ function switchProtocol(proto: StreamProtocol) {
   protocol.value = proto;
 }
 
+/**
+ * 复制成功的就地反馈（协议下拉里那个复制按钮图标变对号）。
+ * ⭐ 不再走 `copyTextToClipboard`：它会弹一条全局「链接已复制到剪贴板」——按钮就在下拉行里，
+ *    用户视线没离开，原地换个对号比顶部 toast 更近，也不会被下拉面板挡掉。
+ * ⛔ 失败仍然要弹 `Message.error`：复制不成必须让用户知道，不能只有"没变化"。
+ * ⛔ 只有地址**真的进了剪贴板**才回填（非固定流要先刷 token，乐观置位会骗人）。
+ */
+const copiedProtocol = ref<StreamProtocol | "">("");
+let copiedProtocolTimer: number | undefined;
+
+function flashCopiedProtocol(proto: StreamProtocol) {
+  copiedProtocol.value = proto;
+  if (copiedProtocolTimer !== undefined) window.clearTimeout(copiedProtocolTimer);
+  copiedProtocolTimer = window.setTimeout(() => {
+    copiedProtocol.value = "";
+    copiedProtocolTimer = undefined;
+  }, 1600);
+}
+
 async function copyProtocolUrl(proto: StreamProtocol) {
   if (!canSharePlayback.value) return;
   let url = protocolUrls.value[proto];
@@ -5165,7 +5184,8 @@ async function copyProtocolUrl(proto: StreamProtocol) {
       return;
     }
   }
-  await copyTextToClipboard(url);
+  if (await writeTextToClipboard(url)) flashCopiedProtocol(proto);
+  else Message.error("复制链接失败");
 }
 
 /**
@@ -5235,6 +5255,7 @@ onBeforeUnmount(() => {
   // OSD 锚点层剩余的那个定时器：不清理的话，组件销毁后回调仍会写 ref（Vue 会警告、测试会串味）。
   // ⛔ 以前这里是两个 —— 首次引导那个（`osdGuideTimer`）随引导一起删了，见 `osdAnchorTitle` 注释。
   if (osdFocusTimer !== undefined) window.clearTimeout(osdFocusTimer);
+  if (copiedProtocolTimer !== undefined) window.clearTimeout(copiedProtocolTimer);
   clearProbeTimers();
   clearTimer();
   clearMonitor();
@@ -5644,6 +5665,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
             :shortcut-options="shortcutProtocolOptions"
             :placeholder="currentProtocolOption?.label || '无可播放地址'"
             :can-share-playback="canSharePlayback"
+            :copied-protocol="copiedProtocol"
             @switch-protocol="switchProtocol($event as StreamProtocol)"
             @copy-protocol="copyProtocolUrl($event as StreamProtocol)"
           />

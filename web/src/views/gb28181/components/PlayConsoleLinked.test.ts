@@ -1525,6 +1525,66 @@ describe("PlayConsoleLinked 双区联动", () => {
     }
   });
 
+  it("复制协议地址后就地把图标换成对号，随后自动复位且不弹全局提示", async () => {
+    vi.useFakeTimers();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const success = vi.spyOn(Message, "success");
+    api.startPlay.mockResolvedValueOnce({
+      code: 0,
+      message: "",
+      data: {
+        streamId: "stream-copy-tick",
+        ssrc: "0102030405",
+        app: "rtp",
+        urls: {
+          wsFlv: "ws://zlm/rtp/stream-copy-tick.live.flv",
+          wsTs: "ws://zlm/rtp/stream-copy-tick.live.ts"
+        },
+        wsflvUrl: "",
+        httpFlvUrl: "",
+        hlsUrl: "",
+        expireAt: 0
+      }
+    });
+
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    // 每次重新查，避免拿到被 patch 掉的旧 DOMWrapper。
+    const copyButton = () =>
+      wrapper
+        .findAll(".protocol-option")
+        .find(option => option.text().includes("WS-TS:"))!
+        .get(".protocol-copy-btn");
+    try {
+      await vi.advanceTimersByTimeAsync(1500);
+      await flushPromises();
+
+      expect(copyButton().classes()).not.toContain("copied");
+      expect(copyButton().attributes("aria-label")).toBe("复制 WS-TS 地址");
+
+      await copyButton().trigger("click");
+      await flushPromises();
+
+      expect(writeText).toHaveBeenCalledWith("ws://zlm/rtp/stream-copy-tick.live.ts");
+      // ⭐ 就地反馈：同一行的复制按钮变对号（`.copied` 只染这一行，不波及别的协议）
+      expect(copyButton().classes()).toContain("copied");
+      expect(copyButton().attributes("aria-label")).toBe("已复制 WS-TS 地址");
+      expect(
+        wrapper.findAll(".protocol-option").filter(option => option.get(".protocol-copy-btn").classes().includes("copied"))
+      ).toHaveLength(1);
+      // ⛔ 不再弹「链接已复制到剪贴板」：按钮就在下拉行里，全局 toast 是重复反馈
+      expect(success).not.toHaveBeenCalled();
+
+      // 1.6s 后复位 ⇒ 按钮不锁死，还能再复制一次
+      await vi.advanceTimersByTimeAsync(1700);
+      await flushPromises();
+      expect(copyButton().classes()).not.toContain("copied");
+      expect(copyButton().attributes("aria-label")).toBe("复制 WS-TS 地址");
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("复制固定流的带 token 协议地址前复用播放接口，并复制同协议的新地址", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
