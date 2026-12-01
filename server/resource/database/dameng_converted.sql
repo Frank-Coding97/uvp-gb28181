@@ -1959,7 +1959,7 @@ CREATE TABLE "gb_sip_security_event" (
   "score_delta" BIGINT NOT NULL DEFAULT 0,
   "first_seen_at" TIMESTAMP(6) NOT NULL,
   "last_seen_at" TIMESTAMP(6) NOT NULL,
-  "disposition" VARCHAR(96) NULL,
+  "disposition" VARCHAR(96),
   "sample_event_id" VARCHAR(192) NOT NULL DEFAULT '',
   PRIMARY KEY ("id"),
   CONSTRAINT "gb_sip_security_event__uk_gb_sip_security_event" UNIQUE ("bucket_at", "source_ip", "device_id", "risk_scope", "transport", "method", "reason", "action")
@@ -8051,7 +8051,10 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (1001, 18),
 (1001, 19),
 (1002, 19),
+(1002, 22),
+(1002, 23),
 (1003, 13),
+(1003, 14),
 (1004, 18),
 (1004, 37),
 (1005, 28),
@@ -8102,6 +8105,9 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140244, 18),
 (140244, 61),
 (140245, 62),
+(140245, 614),
+(140245, 615),
+(140245, 616),
 (140246, 63),
 (140246, 670),
 (140246, 671),
@@ -8217,6 +8223,8 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140369, 253),
 (140369, 602),
 (140369, 603),
+(140369, 649),
+(140369, 650),
 (140370, 254),
 (140370, 255),
 (140370, 256),
@@ -8228,7 +8236,9 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140371, 279),
 (140371, 281),
 (140371, 283),
-(140371, 284),
+(140371, 284);
+
+INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140371, 292),
 (140373, 310),
 (140373, 311),
@@ -8236,9 +8246,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140373, 313),
 (140373, 314),
 (140373, 394),
-(140373, 412);
-
-INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
+(140373, 412),
 (140374, 315),
 (140374, 316),
 (140376, 317),
@@ -8254,6 +8262,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140377, 653),
 (140378, 322),
 (140378, 324),
+(140378, 323),
 (140379, 326),
 (140379, 327),
 (140379, 617),
@@ -8280,6 +8289,8 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140388, 347),
 (140388, 348),
 (140388, 349),
+(140388, 642),
+(140388, 643),
 (140389, 351),
 (140390, 352),
 (140392, 355),
@@ -8397,6 +8408,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140444, 518),
 (140445, 522),
 (140446, 523),
+(140446, 640),
 (140447, 507),
 (140448, 464),
 (140448, 525),
@@ -8426,7 +8438,9 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140452, 609),
 (140452, 611),
 (140452, 678),
-(140452, 679),
+(140452, 679);
+
+INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140452, 680),
 (140452, 681),
 (140453, 465),
@@ -8438,9 +8452,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140455, 497),
 (140455, 498),
 (140455, 535),
-(140456, 534);
-
-INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
+(140456, 534),
 (140456, 579),
 (140457, 499),
 (140458, 466),
@@ -8514,6 +8526,12 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140509, 589),
 (140510, 593),
 (140510, 594),
+(140600, 641),
+(140600, 644),
+(140600, 645),
+(140600, 646),
+(140600, 647),
+(140600, 648),
 (140610, 629),
 (140610, 630),
 (140610, 631),

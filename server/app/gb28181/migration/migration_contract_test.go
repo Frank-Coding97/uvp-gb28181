@@ -236,6 +236,25 @@ func TestBaselineBackfillDownStaysNoop(t *testing.T) {
 				"2026-10-18-https-management-sqlite.sql",
 			},
 		},
+		{
+			// 2026-12-01 线上实测：接口登记了、seeds 也有，但 sys_menu_api 缺挂载
+			// ⇒ 角色管理里勾不到，casbin 重算必丢，超管也 403（固件仓库 / 国标服务配置）。
+			name: "2026-12-01 接口与菜单挂载补齐",
+			downs: []string{
+				"2026-12-01-permission-menu-binding-backfill-down.sql",
+				"2026-12-01-permission-menu-binding-backfill-postgresql-down.sql",
+				"2026-12-01-permission-menu-binding-backfill-sqlserver-down.sql",
+				"2026-12-01-permission-menu-binding-backfill-sqlite-down.sql",
+				"2026-12-01-permission-menu-binding-backfill-dm-down.sql",
+			},
+			applies: []string{
+				"2026-12-01-permission-menu-binding-backfill.sql",
+				"2026-12-01-permission-menu-binding-backfill-postgresql.sql",
+				"2026-12-01-permission-menu-binding-backfill-sqlserver.sql",
+				"2026-12-01-permission-menu-binding-backfill-sqlite.sql",
+				"2026-12-01-permission-menu-binding-backfill-dm.sql",
+			},
+		},
 	}
 
 	for _, c := range cases {
