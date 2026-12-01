@@ -58,6 +58,12 @@ const HOSTED_EXTRAS = [
   { key: 'upgrade-linux-amd64', channel: 'Linux amd64 离线升级包', platform: 'Linux amd64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-amd64.upgrade.tar` },
   { key: 'upgrade-linux-arm64', channel: 'Linux arm64 离线升级包', platform: 'Linux arm64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-arm64.upgrade.tar` },
   { key: 'upgrade-windows-amd64', channel: 'Windows amd64 离线升级包', platform: 'Windows amd64', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-windows-amd64.upgrade.tar` },
+  // 容器版自己的升级包是**另一种产物**（package-upgrade.sh 出的，包内是 compose.yml + 四个镜像归档），
+  // 与上面三平台 standalone 的 .upgrade.tar 不是一回事，平台名必须带 `· Docker` 才能和容器版安装包归到一起。
+  // ⚠️ 它的 minVersion 会算出 1.1.21：容器版只在 1.1.15/1.1.19/1.1.20/1.1.21 发布过，
+  //    官网校验要求 minVersion 那一版真的有同平台安装包，写更新的版本会被判数据错误。
+  { key: 'compose-upgrade-linux-amd64', channel: 'Linux amd64 容器版离线升级包', platform: 'Linux amd64 · Docker', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-amd64-compose.upgrade.tar` },
+  { key: 'compose-upgrade-linux-arm64', channel: 'Linux arm64 容器版离线升级包', platform: 'Linux arm64 · Docker', kind: 'upgrade', subdir: 'upgrades', urlPath: '/upgrades/downloads', filename: (v) => `uvp-${v}-linux-arm64-compose.upgrade.tar` },
 ];
 
 // 官网服务器（uvplatform.com 就托管在这台）上的站点根。大件上传走原生 scp：
