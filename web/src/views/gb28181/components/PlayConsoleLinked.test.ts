@@ -1525,7 +1525,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     }
   });
 
-  it("复制协议地址后就地把图标换成对号，随后自动复位且不弹全局提示", async () => {
+  it("复制协议地址后就地把图标换成对号，保留全局提示并自动复位", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -1572,8 +1572,8 @@ describe("PlayConsoleLinked 双区联动", () => {
       expect(
         wrapper.findAll(".protocol-option").filter(option => option.get(".protocol-copy-btn").classes().includes("copied"))
       ).toHaveLength(1);
-      // ⛔ 不再弹「链接已复制到剪贴板」：按钮就在下拉行里，全局 toast 是重复反馈
-      expect(success).not.toHaveBeenCalled();
+      // ⭐ 原有的全局提示要留着（老板 2026-12-01 明确「提示不要去」），对号只是额外补的就地反馈
+      expect(success).toHaveBeenCalledWith("链接已复制到剪贴板");
 
       // 1.6s 后复位 ⇒ 按钮不锁死，还能再复制一次
       await vi.advanceTimersByTimeAsync(1700);

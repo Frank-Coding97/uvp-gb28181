@@ -12,7 +12,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type CSSProperties } from "vue";
 import { Message, Modal } from "@arco-design/web-vue";
-import { writeTextToClipboard } from "@/utils/app";
+import { copyTextToClipboard } from "@/utils/app";
 import { formatToken, getAccessToken } from "@/utils/auth";
 import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
@@ -5141,9 +5141,8 @@ function switchProtocol(proto: StreamProtocol) {
 
 /**
  * 复制成功的就地反馈（协议下拉里那个复制按钮图标变对号）。
- * ⭐ 不再走 `copyTextToClipboard`：它会弹一条全局「链接已复制到剪贴板」——按钮就在下拉行里，
- *    用户视线没离开，原地换个对号比顶部 toast 更近，也不会被下拉面板挡掉。
- * ⛔ 失败仍然要弹 `Message.error`：复制不成必须让用户知道，不能只有"没变化"。
+ * ⭐ 和全局提示是**并存**的，不是替代：`copyTextToClipboard` 照旧弹「链接已复制到剪贴板」，
+ *    这里的对号只是把反馈再往用户视线所在的这一行贴近一步（老板 2026-12-01 明确要留住提示）。
  * ⛔ 只有地址**真的进了剪贴板**才回填（非固定流要先刷 token，乐观置位会骗人）。
  */
 const copiedProtocol = ref<StreamProtocol | "">("");
@@ -5184,8 +5183,9 @@ async function copyProtocolUrl(proto: StreamProtocol) {
       return;
     }
   }
-  if (await writeTextToClipboard(url)) flashCopiedProtocol(proto);
-  else Message.error("复制链接失败");
+  // 提示文案与失败分支都由 `copyTextToClipboard` 统一给（成功弹「链接已复制到剪贴板」、
+  // 失败弹「复制链接失败」），这里只额外补一个就地打对号。
+  if (await copyTextToClipboard(url)) flashCopiedProtocol(proto);
 }
 
 /**

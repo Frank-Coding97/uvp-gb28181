@@ -259,8 +259,8 @@ const emit = defineEmits<{
 }
 
 /* 复制成功的就地反馈：图标换成对号 + 绿色底。
-   ⭐ 不再弹「链接已复制」的全局 toast —— 按钮就在下拉这一行上，用户点完视线没离开，
-      原地变色比屏幕顶部的提示更近、也不会把下拉挡住。
+   ⭐ 和全局「链接已复制」提示**并存**（老板 2026-12-01 明确要留住提示），
+      对号只是把反馈再往用户视线所在的这一行贴近一步。
    ⚠️ 绿色一律走 `--uvp-success*`（亮/暗两套都有定义），别写死 #059669。 */
 .protocol-copy-btn.arco-btn[type="button"].copied,
 .protocol-copy-btn.arco-btn[type="button"].copied:hover {
