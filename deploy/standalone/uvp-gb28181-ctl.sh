@@ -3236,6 +3236,14 @@ case "${1:-start}" in
     "$0" start
     ;;
   status)
+    # ⛔ 安装目录名固定是 uvp-gb28181、不带版本号（见 build-standalone.sh 顶部），
+    #   所以「当前跑的是哪一版」只能从 version.json 读 —— status 必须把这一行打出来，
+    #   否则现场只能靠猜（在线升级后目录名不变，这个误解是必然的）。
+    cur_version=""
+    if [ -f "$ACTIVE_ROOT/version.json" ]; then
+      cur_version="$(grep -m1 '"version"' "$ACTIVE_ROOT/version.json" 2>/dev/null | cut -d'"' -f4 || true)"
+    fi
+    log "版本:   ${cur_version:-未知}（安装根 ${ROOT}）"
     if [ "$REDIS_MODE" = external ]; then
       if endpoint="$("$SETUP_BIN" redis-check --yml "$CONF" 2>/dev/null)"; then
         log "Redis:  外接实例可用（${endpoint}）"

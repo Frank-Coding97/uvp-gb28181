@@ -257,7 +257,7 @@ flowchart TB
 
 ```bash
 tar -xzf uvp-gb28181-*.tar.gz
-cd uvp-gb28181-*
+cd uvp-gb28181                 # 目录名固定、不带版本号；当前版本看页面 / status
 ./uvp-gb28181-ctl.sh start     # 首次启动自动建库，约 1 分钟
 ```
 

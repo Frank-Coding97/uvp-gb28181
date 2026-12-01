@@ -136,14 +136,18 @@ VERSION="${UVP_VERSION:-$(cat "$SERVER_DIR/version.json" 2>/dev/null | grep -m1 
 #   ⭐ 系统/架构这一对变量**同时喂给交叉编译那行**（见下面 GOOS/GOARCH），
 #     故意不写两份：只改包名忘了改编译目标，会做出「包名叫 linux-amd64、
 #     二进制其实是别的架构」这种包内外不一致的包，且出包与解压全程零报错。
-#   ⭐ 包内解压出来的顶层目录与包名**同名**（见下面 PKG="$STAGE/${PKG_STEM}"）：
-#     tar 里的根目录就是 uvp-gb28181-linux-amd64-1.1.0/，解压后目录名 = 包名去扩展名。
-#     ⛔ 这两处必须共用 PKG_STEM，别再各写一份 —— 曾经就是「包名改了、解压目录没改」。
+#   ⛔⛔ 包内顶层目录**不带版本号**（老板 2026-12-01 定，见下面 PKG="$STAGE/${PKG_ROOT}"）：
+#     tar 里的根目录固定是 uvp-gb28181/，与压缩包文件名里的版本号**故意不一致**。
+#     原因：安装目录是一次性选定、长期使用的路径，在线升级只换目录里的内容；
+#     目录名跟着发行版本变，会让「目录写着 1.2.1、实际跑 1.3.2」变成常态。
+#     ⛔ 别再把 PKG_ROOT 改回 PKG_STEM —— 曾经两者同名，就是「升级完目录名还停在旧版本」的来源。
 # ⛔ 系统/架构可被环境变量覆盖（出 ARM64 包：UVP_PKG_ARCH=arm64）。默认仍是 amd64，
 #   老调用方（含 220 上的出包流程）行为完全不变。
 PKG_OS="${UVP_PKG_OS:-linux}"
 PKG_ARCH="${UVP_PKG_ARCH:-amd64}"
 PKG_STEM="uvp-gb28181-${PKG_OS}-${PKG_ARCH}-${VERSION}"
+# 包内安装根目录：固定名，**不带版本号也不带系统/架构**（见上面那段注释）。
+PKG_ROOT="uvp-gb28181"
 
 SKIP_FRONTEND=0
 OUT_DIR="$REPO_ROOT/release-output"
@@ -416,7 +420,7 @@ STAGE="$(mktemp -d "${TMPDIR:-/tmp}/uvp-standalone.XXXXXX")"
 cleanup() { rm -rf "$STAGE"; }
 trap cleanup EXIT
 
-PKG="$STAGE/${PKG_STEM}"
+PKG="$STAGE/${PKG_ROOT}"
 RELEASE_METADATA_DIR="$STAGE/release-metadata"
 "$NODE_BIN" "$REPO_ROOT/scripts/version.mjs" release-metadata "$BUILD_ID" "$RELEASE_METADATA_DIR"
 # ⛔ 包内布局（2026-10-10 整理，与 uvp-gb28181-ctl.sh 顶部注释必须一致）：
@@ -1035,7 +1039,7 @@ if [ "$TAR_BIN" = "tar" ]; then
     TAR_XATTR_FLAG="--no-xattrs"
   fi
   log "  打包器: bsdtar（${TAR_XATTR_FLAG:-无扩展属性开关}，${TAR_OWNER_FLAGS:-无属主改写}）"
-  "$TAR_BIN" --format=ustar ${TAR_XATTR_FLAG} ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_STEM}"
+  "$TAR_BIN" --format=ustar ${TAR_XATTR_FLAG} ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_ROOT}"
 else
   log "  打包器: ${TAR_BIN}（GNU tar，--format=gnu，${TAR_OWNER_FLAGS:-无属主改写}）"
   "$TAR_BIN" --format=gnu ${TAR_OWNER_FLAGS} -czf "${ARCHIVE}" -C "${STAGE}" "${PKG_STEM}"
@@ -1061,4 +1065,4 @@ EOF
 log "完成：${ARCHIVE}（${SIZE}）"
 log "校验：${SHA}"
 printf '\n下一步：\n  1. 上传到目标机并解压：tar -xzf %s\n  2. 进目录启动（首次会自动建库，无需单独跑建库脚本）：cd %s && ./uvp-gb28181-ctl.sh start\n  3. 访问：http://<目标机IP>:%s\n' \
-  "${PKG_STEM}.tar.gz" "${PKG_STEM}" "$NGINX_HTTP_PORT_DEFAULT"
+  "${PKG_STEM}.tar.gz" "${PKG_ROOT}" "$NGINX_HTTP_PORT_DEFAULT"

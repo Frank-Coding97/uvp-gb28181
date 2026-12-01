@@ -1869,7 +1869,15 @@ function PortEnvDefaultSafe {
 function Invoke-Status {
     $config = Get-Config
     $ports = $config.Ports
+    # ⛔ 解压出来的安装目录固定叫 uvp-gb28181、不带版本号（见 build-standalone.ps1 顶部），
+    #   在线升级只换目录里的文件 ⇒ 「跑的是哪一版」只能读 version.json，必须显示在这里。
+    $statusVersion = Get-Version
     Write-Host ''
+    if ($statusVersion) {
+        Write-UvpDet ("版本        v" + $statusVersion + "（安装目录 " + $Root + "）")
+    } else {
+        Write-UvpDet "版本        未知（version.json 缺失）"
+    }
     Write-UvpDet ("后端        " + (Format-Status -Alive (Test-TcpPort -Port $ports.HTTP) -Detail "端口 $($ports.HTTP)"))
     Write-UvpDet ("Redis       " + (Format-Status -Alive (Test-TcpPort -Port $ports.REDIS) -Detail "端口 $($ports.REDIS)"))
     Write-UvpDet ("流媒体 ZLM  " + (Format-Status -Alive (Test-TcpPort -Port $ports.ZLM_HTTP) -Detail "端口 $($ports.ZLM_HTTP)"))

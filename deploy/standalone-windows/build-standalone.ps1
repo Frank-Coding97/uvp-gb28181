@@ -249,6 +249,12 @@ if (-not $Version) {
 if ([string]::IsNullOrWhiteSpace($Version)) { Fail '读不到版本号（server\version.json 里的 version 字段）' }
 
 $PkgStem  = "uvp-gb28181-windows-amd64-$Version"
+# ⛔⛔ 包内安装根目录：固定名，**不带版本号**（老板 2026-12-01 定，与 Linux 版一致）。
+#   压缩包文件名继续带版本（发布/升级通道都靠它区分），但客户解压出来的工作目录
+#   叫 uvp-gb28181，在线升级只换里面的内容，目录名不会停在旧版本上。
+#   ⛔ 别把这里改回 $PkgStem：Windows 上「下载目录里一个 1.2.1、里面有 1.2.1」的
+#   双层同名目录就是这么来的，还会把 updater 的 107 字节路径限制顶爆。
+$PkgRoot  = 'uvp-gb28181'
 $ZipPath  = Join-Path $OutDir "$PkgStem.zip"
 $ShaPath  = Join-Path $OutDir "$PkgStem.zip.sha256"
 
@@ -477,7 +483,7 @@ Assert-Fresh -Artifact $DistIndex    -Label '前端产物'        -SourceRoots $
 Log '阶段 2/4 · 装配包目录'
 
 $Stage = Join-Path ([System.IO.Path]::GetTempPath()) ("uvp-standalone-win-" + [guid]::NewGuid().ToString('N'))
-$Pkg   = Join-Path $Stage $PkgStem
+$Pkg   = Join-Path $Stage $PkgRoot
 # ⛔ 临时校验脚本必须放在 $Stage **外面**：打包时是按 $Stage 递归枚举条目的，
 #   放在里面会被一起压进包根（`_avatar_check.py` 出现在客户包里）。
 $HelperDir = Join-Path ([System.IO.Path]::GetTempPath()) ("uvp-build-helpers-" + [guid]::NewGuid().ToString('N'))
