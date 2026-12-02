@@ -25,6 +25,9 @@ export interface HTTPSStatus {
   nginxHealthy: boolean;
   nginxFingerprint?: string;
   zlmFingerprint?: string;
+  zlmHealthy?: boolean;
+  zlmProbeError?: string;
+  zlmEndpoints?: Array<{ port: number; healthy: boolean; fingerprint?: string; error?: string }>;
   probeError?: string;
   operation?: HTTPSOperation;
 }

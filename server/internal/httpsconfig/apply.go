@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,17 +22,8 @@ func (m *Manager) Start(req Request) (Result, error) {
 	if err := m.Supported(); err != nil {
 		return Result{}, err
 	}
-	if _, err := os.Stat(m.recoveryPath()); err == nil {
-		return Result{}, errors.New("上次 HTTPS 操作存在待检查的恢复材料，请先检查 data/https/recovery.json 及服务入口")
-	} else if !os.IsNotExist(err) {
-		return Result{}, err
-	}
-	if b, err := os.ReadFile(m.operationPath()); err == nil {
-		var previous Result
-		if json.Unmarshal(b, &previous) != nil || previous.State == "running" || previous.State == "recovery_required" {
-			return Result{}, errors.New("上次 HTTPS 操作被中断或尚未恢复，请先检查 data/https 下的操作记录及服务入口")
-		}
-	} else if !os.IsNotExist(err) {
+	clearRecovery, err := m.checkPreviousOperation()
+	if err != nil {
 		return Result{}, err
 	}
 	if _, err := RenderFile(m, req.Settings); err != nil {
@@ -49,6 +39,11 @@ func (m *Manager) Start(req Request) (Result, error) {
 	id := make([]byte, 16)
 	if _, err := rand.Read(id); err != nil {
 		return Result{}, err
+	}
+	if clearRecovery {
+		if err := os.Remove(m.recoveryPath()); err != nil {
+			return Result{}, fmt.Errorf("当前服务已复核，但清理旧恢复材料失败: %w", err)
+		}
 	}
 	op := Result{ID: hex.EncodeToString(id), State: "running", Nginx: "pending", ZLM: "unchanged", UpdatedAt: time.Now()}
 	if err := writeJSON(m.operationPath(), op); err != nil {
@@ -206,9 +201,9 @@ func (m *Manager) apply(ctx context.Context, req Request) (result Result) {
 		if err != nil {
 			return fail(fmt.Errorf("ZLM 原证书无法用于恢复，未执行变更: %w", err))
 		}
-		ports = m.zlmPorts()
-		if len(ports) == 0 {
-			return fail(errors.New("未找到内置 ZLM 的 HTTPS/WSS 端口，未执行变更"))
+		ports, err = m.zlmPorts()
+		if err != nil {
+			return fail(fmt.Errorf("%w，未执行变更", err))
 		}
 	}
 	files, err := capture(m.certPath(), m.keyPath(), m.confPath(), m.settingsPath())

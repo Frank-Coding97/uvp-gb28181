@@ -191,9 +191,9 @@ func TestNginxFailureRestoresMaterialAndSettings(t *testing.T) {
 func TestZLMProbesHTTPSAndSignalingWSS(t *testing.T) {
 	m := fixture(t)
 	os.WriteFile(filepath.Join(m.root, "vendor/zlm/config.ini"), []byte("[http]\nsslport=51007\n[rtc]\nsignalingSslPort=51010\n"), 0600)
-	ports := m.zlmPorts()
-	if len(ports) != 2 || ports[0] != 51007 || ports[1] != 51010 {
-		t.Fatalf("HTTPS/WSS ports not both parsed: %v", ports)
+	ports, err := m.zlmPorts()
+	if err != nil || len(ports) != 2 || ports[0] != 51007 || ports[1] != 51010 {
+		t.Fatalf("HTTPS/WSS ports not both parsed: %v %v", ports, err)
 	}
 }
 

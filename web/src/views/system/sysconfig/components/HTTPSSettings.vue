@@ -91,14 +91,35 @@
       </a-form>
     </fieldset>
     <div v-if="status?.supported" class="https-settings__status">
-      <span>当前入口：{{ status.nginxHealthy ? "探测正常" : "尚未确认生效" }}</span>
+      <span data-testid="nginx-status">Nginx 管理入口：{{ status.nginxHealthy ? "探测正常" : "尚未确认生效" }}</span>
       <span v-if="status.operation">最近操作：{{ operationLabel(status.operation.state) }}</span>
       <span v-if="status.certificate"
         >当前证书：{{ status.certificate.subject }} · {{ formatDate(status.certificate.notAfter) }}</span
       >
       <span v-if="status.nginxFingerprint" class="https-settings__fingerprint">Nginx 指纹：{{ status.nginxFingerprint }}</span>
-      <span v-if="status.zlmFingerprint" class="https-settings__fingerprint">ZLMediaKit 指纹：{{ status.zlmFingerprint }}</span>
       <span v-if="status.probeError">{{ status.probeError }}</span>
+      <span
+        v-if="status.zlmHealthy !== undefined"
+        data-testid="zlm-status"
+        :class="{ 'https-settings__warning': !status.zlmHealthy }"
+        >ZLMediaKit HTTPS/WSS：{{ status.zlmHealthy ? "探测正常" : "探测失败" }}</span
+      >
+      <div
+        v-for="endpoint in status.zlmEndpoints"
+        :key="endpoint.port"
+        :data-testid="`zlm-endpoint-${endpoint.port}`"
+        class="https-settings__zlm-endpoint"
+      >
+        <span :class="{ 'https-settings__warning': !endpoint.healthy }"
+          >ZLMediaKit TLS 端口 {{ endpoint.port }}：{{ endpoint.healthy ? "探测正常" : "探测失败" }}</span
+        >
+        <span v-if="endpoint.fingerprint" class="https-settings__fingerprint">证书指纹：{{ endpoint.fingerprint }}</span>
+        <span v-if="endpoint.error" class="https-settings__warning">{{ endpoint.error }}</span>
+      </div>
+      <span v-if="!status.zlmEndpoints?.length && status.zlmFingerprint" class="https-settings__fingerprint"
+        >ZLMediaKit 指纹：{{ status.zlmFingerprint }}</span
+      >
+      <span v-if="status.zlmProbeError" class="https-settings__warning">{{ status.zlmProbeError }}</span>
     </div>
     <div class="https-settings__actions">
       <a-button
@@ -458,6 +479,11 @@ fieldset {
   font-size: 12px;
   color: var(--uvp-text-secondary);
   overflow-wrap: anywhere;
+}
+.https-settings__zlm-endpoint {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .https-settings__actions {
   display: flex;

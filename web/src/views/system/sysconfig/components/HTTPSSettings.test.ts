@@ -41,6 +41,67 @@ describe("HTTPS settings", () => {
     expect(w.get('[data-testid="apply"]').attributes("disabled")).toBeDefined();
     w.unmount();
   });
+  it("shows a failed WSS port even when Nginx and the first ZLM certificate match", async () => {
+    api.status.mockResolvedValue({
+      code: 0,
+      data: {
+        ...status(),
+        nginxFingerprint: "same-certificate",
+        zlmFingerprint: "same-certificate",
+        zlmHealthy: false,
+        zlmProbeError: "ZLMediaKit TLS 端口 51010 探测失败",
+        zlmEndpoints: [
+          { port: 51007, healthy: true, fingerprint: "same-certificate" },
+          { port: 51010, healthy: false, error: "TLS 握手失败" }
+        ]
+      }
+    });
+    const w = render();
+    await flushPromises();
+    expect(w.get('[data-testid="nginx-status"]').text()).toBe("Nginx 管理入口：探测正常");
+    expect(w.get('[data-testid="zlm-status"]').text()).toBe("ZLMediaKit HTTPS/WSS：探测失败");
+    expect(w.get('[data-testid="zlm-endpoint-51007"]').text()).toContain("TLS 端口 51007：探测正常");
+    expect(w.get('[data-testid="zlm-endpoint-51007"]').text()).toContain("same-certificate");
+    expect(w.get('[data-testid="zlm-endpoint-51010"]').text()).toContain("TLS 端口 51010：探测失败");
+    expect(w.get('[data-testid="zlm-endpoint-51010"]').text()).toContain("TLS 握手失败");
+    expect(w.text()).toContain("ZLMediaKit TLS 端口 51010 探测失败");
+    w.unmount();
+  });
+  it.each(["nginx-certificate", "separate-zlm-certificate"])(
+    "shows healthy ZLM endpoints using %s without requiring the Nginx certificate",
+    async fingerprint => {
+      api.status.mockResolvedValue({
+        code: 0,
+        data: {
+          ...status(),
+          nginxFingerprint: "nginx-certificate",
+          zlmFingerprint: fingerprint,
+          zlmHealthy: true,
+          zlmEndpoints: [
+            { port: 51007, healthy: true, fingerprint },
+            { port: 51010, healthy: true, fingerprint }
+          ]
+        }
+      });
+      const w = render();
+      await flushPromises();
+      expect(w.get('[data-testid="zlm-status"]').text()).toBe("ZLMediaKit HTTPS/WSS：探测正常");
+      for (const port of [51007, 51010]) {
+        expect(w.get(`[data-testid="zlm-endpoint-${port}"]`).text()).toContain(`TLS 端口 ${port}：探测正常`);
+        expect(w.get(`[data-testid="zlm-endpoint-${port}"]`).text()).toContain(fingerprint);
+      }
+      expect(w.text()).not.toContain("探测失败");
+      w.unmount();
+    }
+  );
+  it("keeps legacy ZLM fingerprints visible without claiming all TLS ports are healthy", async () => {
+    api.status.mockResolvedValue({ code: 0, data: { ...status(), zlmFingerprint: "legacy-certificate" } });
+    const w = render();
+    await flushPromises();
+    expect(w.text()).toContain("ZLMediaKit 指纹：legacy-certificate");
+    expect(w.find('[data-testid="zlm-status"]').exists()).toBe(false);
+    w.unmount();
+  });
   it("does not request a ZLM restart without uploaded material", async () => {
     const w = render();
     await flushPromises();

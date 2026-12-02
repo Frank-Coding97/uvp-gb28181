@@ -88,12 +88,12 @@ http {
     include @ACTIVE_ROOT@/vendor/nginx/conf/mime.types;
     default_type  application/octet-stream;
 
-    # 临时目录放包内（/tmp 可能被 noexec 挂载）
-    client_body_temp_path @ROOT@/run/nginx-client-body;
-    proxy_temp_path      @ROOT@/run/nginx-proxy;
-    fastcgi_temp_path    @ROOT@/run/nginx-fastcgi;
-    uwsgi_temp_path      @ROOT@/run/nginx-uwsgi;
-    scgi_temp_path       @ROOT@/run/nginx-scgi;
+    # run/ 为升级助手保持 0700；低权限 worker 的缓冲目录必须独立。
+    client_body_temp_path @ROOT@/nginx-temp/client-body;
+    proxy_temp_path      @ROOT@/nginx-temp/proxy;
+    fastcgi_temp_path    @ROOT@/nginx-temp/fastcgi;
+    uwsgi_temp_path      @ROOT@/nginx-temp/uwsgi;
+    scgi_temp_path       @ROOT@/nginx-temp/scgi;
 
     # ---------------- 日志 ----------------
     # 访问日志只保留 HTTP 异常和慢请求，普通快速请求不逐条记录。

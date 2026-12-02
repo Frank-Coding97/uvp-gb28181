@@ -181,6 +181,36 @@ class StandaloneNginxRelocationTests(unittest.TestCase):
                                  f"{protocol} 快照目录必须映射到持久安装根")
             self.assertIn(f"pid  {root}/run/nginx.pid;", rendered)
 
+    def test_nginx_temporary_paths_do_not_cross_private_updater_run(self):
+        source = CONTROL_SCRIPT.read_text(encoding="utf-8")
+        function = re.search(r"(?ms)^render_nginx_conf\(\) \{.*?^\}", source).group()
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "run").mkdir(mode=0o700)
+            (root / "bin").mkdir()
+            helper = root / "bin/uvp-setup"
+            helper.write_text("#!/bin/sh\nexit 0\n")
+            helper.chmod(0o755)
+            output = root / "run/nginx.conf"
+            script = "\n".join([
+                "set -eu", "umask 077", f'ROOT="{root}"', f'ACTIVE_ROOT="{root}"',
+                f'NGINX_CONF_TEMPLATE="{ROOT / "deploy/standalone/nginx.conf.template"}"',
+                f'NGINX_CONF="{output}"', f'BIN="{root / "bin"}"',
+                'HTTP_PORT=51002', 'NGINX_HTTPS_PORT=51001', 'NGINX_HTTP_PORT=51000',
+                'resolve_nginx_worker() { printf "nobody nogroup"; }',
+                'log() { :; }', 'fail() { exit 1; }', function, 'render_nginx_conf',
+            ])
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((root / "nginx-temp").is_dir(), "worker needs an independent buffer parent")
+            self.assertEqual((root / "nginx-temp").stat().st_mode & 0o777, 0o711)
+            self.assertEqual((root / "run").stat().st_mode & 0o777, 0o700)
+            rendered = output.read_text()
+            paths = re.findall(r"^\s*(?:client_body|proxy|fastcgi|uwsgi|scgi)_temp_path\s+([^;]+);", rendered, re.M)
+            self.assertEqual(len(paths), 5)
+            for path in paths:
+                self.assertEqual(pathlib.Path(path).parent, root / "nginx-temp")
+
     def test_package_discards_build_time_rendered_nginx_config(self):
         source = BUILD_SCRIPT.read_text(encoding="utf-8")
         copy_at = source.index('cp -a "$NGINX_DIR/." "$PKG/vendor/nginx/"')

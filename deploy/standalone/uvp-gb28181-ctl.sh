@@ -2268,6 +2268,11 @@ render_nginx_conf() {
     return 1
   }
 
+  # Nginx 创建并接管各个 0700 缓冲子目录；父目录只允许 worker 穿过。
+  # 不放宽 run/：其中的升级助手通信与状态仍须保持私有。
+  mkdir -p "$ROOT/nginx-temp" || fail "创建 nginx 临时目录失败"
+  chmod 0711 "$ROOT/nginx-temp" || fail "设置 nginx 临时目录权限失败"
+
   # ⛔ nginx 工作进程身份：见 resolve_nginx_worker 的注释（Debian 系缺 nobody 组）。
   #   填进去的是「整行指令」，因为取值失败时要整行换成注释（不能让
   #   `user ;` 这种半截指令进配置 —— 那会是一个与真因无关的语法错误）。

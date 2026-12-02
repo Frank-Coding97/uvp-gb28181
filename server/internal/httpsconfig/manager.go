@@ -32,17 +32,26 @@ type Result struct {
 	Error     string    `json:"error,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
+type ZLMEndpointStatus struct {
+	Port        int    `json:"port"`
+	Healthy     bool   `json:"healthy"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
 type Status struct {
-	Supported        bool             `json:"supported"`
-	Reason           string           `json:"reason,omitempty"`
-	Settings         Settings         `json:"settings"`
-	HTTPPort         int              `json:"httpPort"`
-	Certificate      *CertificateInfo `json:"certificate,omitempty"`
-	NginxFingerprint string           `json:"nginxFingerprint,omitempty"`
-	ZLMFingerprint   string           `json:"zlmFingerprint,omitempty"`
-	NginxHealthy     bool             `json:"nginxHealthy"`
-	ProbeError       string           `json:"probeError,omitempty"`
-	Operation        *Result          `json:"operation,omitempty"`
+	Supported        bool                `json:"supported"`
+	Reason           string              `json:"reason,omitempty"`
+	Settings         Settings            `json:"settings"`
+	HTTPPort         int                 `json:"httpPort"`
+	Certificate      *CertificateInfo    `json:"certificate,omitempty"`
+	NginxFingerprint string              `json:"nginxFingerprint,omitempty"`
+	ZLMFingerprint   string              `json:"zlmFingerprint,omitempty"`
+	ZLMHealthy       bool                `json:"zlmHealthy"`
+	ZLMProbeError    string              `json:"zlmProbeError,omitempty"`
+	ZLMEndpoints     []ZLMEndpointStatus `json:"zlmEndpoints,omitempty"`
+	NginxHealthy     bool                `json:"nginxHealthy"`
+	ProbeError       string              `json:"probeError,omitempty"`
+	Operation        *Result             `json:"operation,omitempty"`
 }
 type Manager struct {
 	root, platform string
@@ -219,11 +228,20 @@ func (m *Manager) waitProbe(ctx context.Context, port int, fingerprint string, t
 	defer deadline.Stop()
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
+	reason := "连接或 TLS 握手失败"
+	if !tlsEnabled {
+		reason = "HTTP 入口尚未生效"
+	}
 	for {
 		if tlsEnabled {
 			fp, err := servedCertificate(ctx, port)
 			if err == nil && fp == fingerprint {
 				return nil
+			}
+			if err == nil {
+				reason = "证书指纹与目标证书不一致"
+			} else {
+				reason = "连接或 TLS 握手失败"
 			}
 		} else {
 			if err := probeNginxHTTP(ctx, port, false, ""); err == nil {
@@ -232,9 +250,9 @@ func (m *Manager) waitProbe(ctx context.Context, port int, fingerprint string, t
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("端口 %d 服务入口探测未通过（%s）: %w", port, reason, ctx.Err())
 		case <-deadline.C:
-			return errors.New("服务入口探测未通过")
+			return fmt.Errorf("端口 %d 服务入口探测未通过（%s）", port, reason)
 		case <-tick.C:
 		}
 	}
@@ -276,10 +294,7 @@ func (m *Manager) Status() Status {
 	if err != nil {
 		status.ProbeError = "Nginx 入口探测失败"
 	}
-	ports := m.zlmPorts()
-	if len(ports) > 0 {
-		status.ZLMFingerprint, _ = servedCertificate(ctx, ports[0])
-	}
+	m.zlmStatus(&status)
 	b, err := os.ReadFile(m.operationPath())
 	if err == nil {
 		var op Result
@@ -296,10 +311,19 @@ func (m *Manager) Status() Status {
 	}
 	return status
 }
-func (m *Manager) zlmPorts() []int {
-	b, _ := os.ReadFile(filepath.Join(m.activeRoot(), "vendor/zlm/config.ini"))
+func (m *Manager) zlmPorts() ([]int, error) {
+	// Match start_zlm / Start-Zlm: the package is only a fallback when the
+	// persistent configuration does not exist, never when it is unreadable.
+	b, err := os.ReadFile(filepath.Join(m.root, "config/zlm.ini"))
+	if os.IsNotExist(err) {
+		b, err = os.ReadFile(filepath.Join(m.activeRoot(), "vendor/zlm/config.ini"))
+	}
+	if err != nil {
+		return nil, errors.New("无法读取内置 ZLM 运行配置，请检查配置文件及权限")
+	}
 	section := ""
 	var ports []int
+	var httpConfigured, signalingConfigured bool
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
@@ -308,12 +332,67 @@ func (m *Manager) zlmPorts() []int {
 		}
 		parts := strings.SplitN(line, "=", 2)
 		if len(parts) == 2 && ((section == "http" && strings.TrimSpace(parts[0]) == "sslport") || (section == "rtc" && strings.TrimSpace(parts[0]) == "signalingSslPort")) {
-			if p, _ := strconv.Atoi(strings.TrimSpace(parts[1])); p > 0 {
+			p, err := strconv.Atoi(strings.TrimSpace(parts[1]))
+			if err != nil || p < 0 || p > 65535 {
+				return nil, fmt.Errorf("ZLM 运行配置中的 %s.%s 端口无效", section, strings.TrimSpace(parts[0]))
+			}
+			if section == "http" {
+				httpConfigured = true
+			} else {
+				signalingConfigured = true
+			}
+			if p > 0 {
 				ports = append(ports, p)
 			}
 		}
 	}
-	return ports
+	if !httpConfigured || !signalingConfigured {
+		return nil, errors.New("ZLM 运行配置缺少 http.sslport 或 rtc.signalingSslPort，请显式配置端口（0 表示关闭）")
+	}
+	if len(ports) == 0 {
+		return nil, errors.New("未找到内置 ZLM 的 HTTPS/WSS 端口")
+	}
+	return ports, nil
+}
+
+func (m *Manager) zlmStatus(status *Status) {
+	ports, err := m.zlmPorts()
+	if err != nil {
+		status.ZLMProbeError = err.Error()
+		return
+	}
+	pem, err := os.ReadFile(m.zlmPEM())
+	var info CertificateInfo
+	if err == nil {
+		info, err = parseCertificate(pem, pem, false)
+	}
+	if err != nil {
+		status.ZLMProbeError = "无法读取 ZLM 当前证书，请检查证书文件及权限"
+	}
+	// A separately managed ZLM certificate need not match Nginx's certificate.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	status.ZLMHealthy = err == nil
+	for i, port := range ports {
+		endpoint := ZLMEndpointStatus{Port: port}
+		fp, probeErr := servedCertificate(ctx, port)
+		endpoint.Fingerprint = fp
+		if i == 0 {
+			status.ZLMFingerprint = fp
+		}
+		switch {
+		case probeErr != nil:
+			endpoint.Error = fmt.Sprintf("端口 %d 连接或 TLS 握手失败", port)
+		case err != nil:
+			endpoint.Error = status.ZLMProbeError
+		case fp != info.Fingerprint:
+			endpoint.Error = fmt.Sprintf("端口 %d 证书指纹与 ZLM 当前证书文件不一致", port)
+		default:
+			endpoint.Healthy = true
+		}
+		status.ZLMHealthy = status.ZLMHealthy && endpoint.Healthy
+		status.ZLMEndpoints = append(status.ZLMEndpoints, endpoint)
+	}
 }
 
 func (m *Manager) activeRoot() string {
