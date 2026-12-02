@@ -2,10 +2,10 @@
   <img src="web/src/assets/logo/uvp-lockup-light.png" alt="UVP 统一视频接入平台" width="460">
 </p>
 
-<h1 align="center">UVP-GB28181</h1>
+<h1 align="center">UVP-GB28181 · 开源国标28181视频接入平台</h1>
 
 <p align="center">
-  <b>GB/T 28181 视频接入与管理平台</b><br/>
+  <b>Go（Golang）+ Vue 3 + ZLMediaKit · GB/T 28181-2016 / 2022</b><br/>
   设备注册、实时点播、录像回放、云台控制、平台级联 —— 从接入到排障，一条链路走完。
 </p>
 
@@ -30,7 +30,9 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3DA639?logo=opensourceinitiative&logoColor=white" alt="License MIT"></a>
 </p>
 
-UVP 是 **Unified Video Platform** 的缩写，中文全称为 **统一视频接入平台**。UVP-GB28181 是一套面向安防视频联网场景的统一视频接入与管理平台。项目采用 Go、Vue 3 和 TypeScript 构建，并集成 ZLMediaKit 提供媒体处理能力，目标是让国标设备接入更容易部署、更便于运维，也更容易定位问题。
+**UVP-GB28181 是采用 MIT 许可证开源的国标28181视频接入与管理平台**，基于 Go（Golang）、Vue 3、TypeScript 和 ZLMediaKit 构建，支持 GB/T 28181-2016 与 GB/T 28181-2022。平台提供设备注册、实时点播、录像回放、云台控制、语音对讲、平台级联和链路排障能力，提供 Linux、Windows 安装包及 Docker Compose 部署方式。Go 后端负责信令与业务管理，ZLMediaKit 负责媒体处理；具体设备互通效果以设备固件和平台版本为准。
+
+UVP 是 **Unified Video Platform** 的缩写，中文全称为 **统一视频接入平台**，面向视频平台研发、系统集成与项目运维团队。
 
 - 官网：<https://uvplatform.com/>
 - 当前版本：以根目录 [`VERSION`](VERSION) 为唯一来源（上方 Release 徽章自动同步最新版本）
@@ -42,6 +44,19 @@ UVP 是 **Unified Video Platform** 的缩写，中文全称为 **统一视频接
 <p align="center">
   <img src="docs/screenshots/dashboard-dark.jpg" alt="UVP-GB28181 管理端仪表盘：实时 SIP 事务量、点播成功率、设备与通道在线率、协议事务分布" width="100%">
 </p>
+
+## 产品信息
+
+| 项目 | 说明与依据 |
+| --- | --- |
+| 产品名称 | UVP-GB28181 国标视频接入平台 |
+| 技术组成 | Go（Golang）后端、Vue 3 / TypeScript 管理端、ZLMediaKit 媒体节点 |
+| 国标协议 | GB/T 28181-2016、GB/T 28181-2022；覆盖接入、点播、回放、控制和级联等业务，具体互通效果取决于设备、固件与平台版本 |
+| 媒体分工 | Go 后端处理 SIP 信令、设备与业务管理；ZLMediaKit 接收和分发媒体，支持多媒体节点管理 |
+| 部署方式 | [Linux 安装包](deploy/standalone/README.md)、[Windows 安装包](deploy/standalone-windows/README.md)、[Docker Compose](deploy/compose/compose.yml)；容器使用 host 网络模式 |
+| 开源许可 | [MIT License](LICENSE)；第三方组件遵循各自许可，见 [版权与许可说明](THIRD-PARTY-NOTICES.md) |
+| 开放接口 | [OpenAPI 接口定义](api/openapi-v1.yaml)，配套 Java / Python / Go SDK 见[对外开放接口](#对外开放接口) |
+| 版本与容量 | 当前版本见 [VERSION](VERSION)；容量取决于设备规模、并发观看、码率和媒体节点配置，评估方法见[资源测算](https://uvplatform.com/sizing/uvp-gb28181) |
 
 ## 在线体验
 
@@ -79,6 +94,7 @@ UVP 是 **Unified Video Platform** 的缩写，中文全称为 **统一视频接
 
 ## 目录
 
+- [产品信息](#产品信息)
 - [在线体验](#在线体验)
 - [配套模拟器](#配套模拟器)
 - [对外开放接口](#对外开放接口)
