@@ -4,6 +4,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as maplibreMock from "maplibre-gl";
+import { getDictItemsByDictCodeAPI } from "@/api/dictionary";
 import type { MapCluster } from "./api";
 import DeviceMgmt from "./index.vue";
 
@@ -611,6 +612,9 @@ describe("device-mgmt round-2 修复回归", () => {
     vi.useFakeTimers();
     routeQuery.returnKey = undefined;
     user.account.permissions = ["gb28181:device:view"];
+    vi.mocked(getDictItemsByDictCodeAPI)
+      .mockReset()
+      .mockResolvedValue({ code: 0, message: "", data: { list: [] } });
     // happy-dom 元素无布局尺寸:容器永远 0 宽会让 ensureMap 无限 rAF 重试
     Object.defineProperty(HTMLElement.prototype, "clientWidth", { get: () => 800, configurable: true });
     Object.defineProperty(HTMLElement.prototype, "clientHeight", { get: () => 600, configurable: true });
@@ -653,6 +657,32 @@ describe("device-mgmt round-2 修复回归", () => {
     window.localStorage.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { ptzType: 1, name: "球机" },
+    { ptzType: 3, name: "固定枪机" },
+    { ptzType: 7, name: "多目分割通道" }
+  ])("只读账号显示设备上报的摄像头类型 $ptzType：$name", async ({ ptzType, name }) => {
+    vi.mocked(getDictItemsByDictCodeAPI).mockResolvedValue({
+      code: 0,
+      message: "",
+      data: { list: [{ id: ptzType, dictId: 1, value: String(ptzType), name, status: 1 }] }
+    });
+    api.listChannels.mockResolvedValue(okList(1, [{ ...coordinatedChannel, ptzType }]));
+    const wrapper = mountPage();
+    try {
+      await flushPromises();
+      await wrapper.get('[data-asset-kind="channel"]').trigger("click");
+      await flushPromises();
+
+      expect(wrapper.get(".card-view").text()).toContain(name);
+      expect(getDictItemsByDictCodeAPI).toHaveBeenCalledWith("ptz_type");
+      expect(wrapper.find(".channel-card-inline-select").exists()).toBe(false);
+      expect(api.updateChannel).not.toHaveBeenCalled();
+    } finally {
+      wrapper.unmount();
+    }
   });
 
   it.each(["门岗", ""])("编辑通道只保留五项，保存别名 %j 不提交其他配置", async alias => {

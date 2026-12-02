@@ -1183,7 +1183,7 @@ async function onDevicesChanged() {
 }
 
 async function loadPtzTypeDict() {
-  if (!canEditChannel.value) return;
+  if (!canViewDevices.value) return;
   try {
     const res = await getDictItemsByDictCodeAPI("ptz_type");
     if (res.code === 0) {
@@ -3743,7 +3743,7 @@ onMounted(async () => {
     await nextTick(ensureMap);
   }
   await Promise.all([refreshMainData(), refreshStats()]);
-  if (canEditChannel.value) await loadPtzTypeDict();
+  if (canViewDevices.value) await loadPtzTypeDict();
   startAutoRefresh();
   // 首次访问自动讲一遍。
   // ⛔ 必须等 `nextTick` —— 卡片/表格是 v-for 渲染出来的，请求回来那一刻 DOM 还没落地，

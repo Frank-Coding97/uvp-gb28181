@@ -103,7 +103,7 @@ describe("device-mgmt guest permission boundary", () => {
 
   it("loads only read dependencies for a guest device detail", () => {
     expect(source).toContain("canManageSubscriptions.value ? listDeviceSubscriptions(record.id) : Promise.resolve(null)");
-    expect(source).toContain("if (canEditChannel.value) await loadPtzTypeDict()");
+    expect(source).toContain("if (canViewDevices.value) await loadPtzTypeDict()");
     expect(source).toContain("if (!canViewTraffic.value) return;");
   });
 });
