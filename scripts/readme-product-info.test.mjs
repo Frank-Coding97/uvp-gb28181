@@ -29,3 +29,13 @@ test('产品信息引用可核验的仓库文件', () => {
     assert.ok(existsSync(new URL(`../${target.split('#')[0]}`, import.meta.url)), `失效链接 ${target}`);
   }
 });
+
+test('README 直接展示联系与支持二维码', () => {
+  const contact = readme.split('## 联系我\n')[1] || '';
+  assert.ok(contact, '缺少联系我章节');
+  assert.doesNotMatch(contact, /\]\(SUPPORT\.md\)|<details\b/, '联系信息应直接展示');
+  for (const target of ['docs/contact/wechat-card.jpg', 'docs/contact/wechat-pay.jpg', 'docs/contact/alipay-pay.jpg']) {
+    assert.ok(contact.includes('src="' + target + '"'), '缺少直接展示的图片 ' + target);
+    assert.ok(existsSync(new URL('../' + target, import.meta.url)), '联系图片不存在 ' + target);
+  }
+});

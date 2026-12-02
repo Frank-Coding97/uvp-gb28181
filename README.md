@@ -504,6 +504,23 @@ UVP-GB28181 基于 [MIT License](LICENSE) 开源。个人和企业均可在遵�
 
 遇到 Bug、想要新功能、做平台兼容性反馈，欢迎提 [Issue](https://gitee.com/Frank-Coding/uvp-gb28181/issues)（GitHub 侧也有 [Issues](https://github.com/Frank-Coding97/uvp-gb28181/issues)）。项目相关的技术问题会在 Issue 区一起讨论，也方便后来的人检索到同类问题的处理过程。
 
-如果你的团队有国标平台二次开发、设备与协议适配、私有化部署或疑难问题排查方面的需求，也欢迎通过 Issue 或 [SUPPORT.md](SUPPORT.md) 里的方式联系我，我会按实际场景给出可落地的方案。
+如果你的团队有国标平台二次开发、设备与协议适配、私有化部署或疑难问题排查方面的需求，也欢迎通过 Issue 或扫描下方微信名片联系我，我会按实际场景给出可落地的方案。
 
-如果这个项目对你有帮助，欢迎点个 Star、提一个 Issue，或者把它推荐给身边做国标接入的同行；想请我喝杯咖啡的话，入口也在 [SUPPORT.md](SUPPORT.md)。
+<p align="center">
+  <img referrerpolicy="no-referrer" src="docs/contact/wechat-card.jpg" alt="微信名片" width="280">
+</p>
+
+> 加好友请简单说明来意（公司/场景/问题），方便快速对上号。
+
+### 支持项目
+
+如果这个项目对你有帮助，欢迎点个 Star、提一个 Issue，或者把它推荐给身边做国标接入的同行；也欢迎扫描下方二维码，请我喝杯咖啡。
+
+<table>
+<tr>
+<td align="center" width="50%"><b>微信</b><br/><img referrerpolicy="no-referrer" src="docs/contact/wechat-pay.jpg" alt="微信收款码" width="260"/></td>
+<td align="center" width="50%"><b>支付宝</b><br/><img referrerpolicy="no-referrer" src="docs/contact/alipay-pay.jpg" alt="支付宝收款码" width="260"/></td>
+</tr>
+</table>
+
+打赏完全自愿，不影响任何功能、许可证或技术支持。
