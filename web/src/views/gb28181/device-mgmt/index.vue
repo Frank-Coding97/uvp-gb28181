@@ -25,7 +25,6 @@ import {
   Play,
   Pencil,
   RotateCcw,
-  RadioTower,
   RefreshCcw,
   Search,
   Square,
@@ -1103,6 +1102,8 @@ function deviceSummary(device: DeviceVO): DirectoryDevice {
     deviceId: device.deviceId,
     name: device.name,
     alias: device.alias,
+    // 带类型：顶部「当前设备」的图标要跟设备类型走，摘要丢了类型就只剩默认的摄像机图标。
+    deviceType: device.deviceType,
     online: device.online
   };
 }
@@ -3829,7 +3830,7 @@ onUnmounted(() => {
                   :class="{ active: assetKind === 'device' }"
                   @click="setAssetKind('device')"
                 >
-                  <RadioTower :size="14" aria-hidden="true" />
+                  <Cctv :size="14" aria-hidden="true" />
                   <span>设备</span>
                 </button>
                 <button
@@ -3839,7 +3840,7 @@ onUnmounted(() => {
                   :class="{ active: assetKind === 'channel' }"
                   @click="setAssetKind('channel')"
                 >
-                  <Video :size="14" aria-hidden="true" />
+                  <Camera :size="14" aria-hidden="true" />
                   <span>通道</span>
                 </button>
               </div>
@@ -3852,10 +3853,10 @@ onUnmounted(() => {
                   :class="{ active: viewMode === item.value }"
                   :aria-label="`${item.label}视图`"
                   :aria-pressed="viewMode === item.value"
-                  :title="`${item.label}视图`"
                   @click="setViewMode(item.value)"
                 >
                   <component :is="item.icon" :size="14" />
+                  <span>{{ item.label }}</span>
                 </button>
               </div>
               <div class="cmdk">
@@ -3970,7 +3971,9 @@ onUnmounted(() => {
 
       <main class="content-pane" :class="{ 'content-pane-map': viewMode === 'map' }">
         <header v-if="selectedDeviceContext" class="channel-workspace-header has-device">
-          <div class="workspace-context-icon"><RadioTower :size="22" /></div>
+          <div class="workspace-context-icon">
+            <component :is="deviceTypeIcon(selectedDeviceContext.deviceType)" :size="22" aria-hidden="true" />
+          </div>
           <div class="workspace-context-copy">
             <span class="workspace-eyebrow">当前设备</span>
             <div class="workspace-context-title">
@@ -5178,7 +5181,7 @@ onUnmounted(() => {
       <a-spin :loading="drawerLoading">
         <div v-if="drawerTarget?.type === 'channel' && channelDetail" class="drawer-body">
           <div class="drawer-headline">
-            <span class="drawer-icon"><Video :size="18" /></span>
+            <span class="drawer-icon"><Camera :size="18" /></span>
             <div>
               <h3>{{ displayName(channelDetail) }}</h3>
               <p>{{ channelDetail.channelId }}</p>
@@ -5263,7 +5266,9 @@ onUnmounted(() => {
         </div>
         <div v-else-if="drawerTarget?.type === 'device' && deviceDetail" class="drawer-body">
           <div class="device-idbar">
-            <span class="idbar-icon"><RadioTower :size="18" /></span>
+            <span class="idbar-icon">
+              <component :is="deviceTypeIcon(deviceDetail.deviceType)" :size="18" aria-hidden="true" />
+            </span>
             <div class="idbar-main">
               <h3>{{ displayName(deviceDetail) }}</h3>
               <p v-if="deviceDetail.alias && deviceDetail.name && deviceDetail.alias !== deviceDetail.name" class="idbar-alt">
@@ -6206,13 +6211,31 @@ onUnmounted(() => {
 }
 .view-switch {
   display: inline-flex;
-  gap: 4px;
+  gap: 2px;
   padding: 3px;
   background: var(--uvp-list-toolbar-bg);
   border: 1px solid var(--uvp-panel-border);
   border-radius: 10px;
+  box-shadow: var(--uvp-search-secondary-btn-shadow);
 }
-.view-switch button,
+
+/* 三个视图按钮带文字，和左边「设备 / 通道」那颗同源：几何照 .segmented（30px 按钮 + 3px 内衬 = 38px 高），
+   否则两个切换器并排会差 2px、上下沿对不齐。纯图标时只能靠 title 提示，卡片那个四方格常被读成"网格"。 */
+.view-switch button {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  line-height: normal;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
 .icon-btn {
   display: inline-grid;
   place-items: center;
@@ -6223,7 +6246,11 @@ onUnmounted(() => {
   border: 0;
   border-radius: 8px;
 }
-.view-switch button.active,
+.view-switch button.active {
+  font-weight: 620;
+  color: var(--uvp-brand);
+  background: var(--uvp-brand-soft);
+}
 .icon-btn:hover {
   color: var(--uvp-brand);
   background: var(--uvp-brand-soft);
