@@ -85,7 +85,7 @@ UVP 是 **Unified Video Platform** 的缩写，中文全称为 **统一视频接
 
 ## 对外开放接口
 
-平台对第三方系统开放 `/openapi/v1/*`（84 个操作，HMAC-SHA256 签名）。对应的接入套件（SDK 与示例）是
+平台对第三方系统开放 `/openapi/v1/*`（106 个操作，HMAC-SHA256 签名）。对应的接入套件（SDK 与示例）是
 **独立仓库**，不在本仓：Java / Python / Go 客户端、Postman 与 Apifox 集合、签名规范、契约副本都在那边，
 客户对接时只需要那一个仓库。
 
