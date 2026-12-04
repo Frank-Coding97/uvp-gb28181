@@ -176,6 +176,8 @@ async function destroy(): Promise<void> {
   stopFirstFrame = undefined;
   stopSizePolling();
   clearRecordHint();
+  unbindRecordState?.();
+  unbindRecordState = undefined;
   videoSize.value = null;
   smoothness.value?.dispose();
   smoothness.value = null;
@@ -225,6 +227,38 @@ function showRecordHint(text: string) {
     recordHint.value = "";
     recordHintTimer = undefined;
   }, 5000);
+}
+
+let unbindRecordState: (() => void) | undefined;
+
+/**
+ * 录制按钮的「选中态」。
+ *
+ * ⛔ 库里开始录制后会把 `.easyplayer-record` 隐藏、换成 `.easyplayer-record-stop`
+ *   —— 那是个带斜杠的相机图标，看着像「禁止录制」，产品要的不是这个。
+ *   这里改成「同一个按钮亮起 = 正在录」：
+ *   - CSS 把 `.easyplayer-record` 强制显示并上选中态、把 `.easyplayer-record-stop` 藏掉；
+ *   - 于是停止就必须自己接管这次点击 —— 库里录制中点 `.easyplayer-record` 只会再设一遍
+ *     `recording = true`（setter 里有 `!this.recording` 守卫），等于空操作。
+ */
+function bindRecordState(instance: any, host: HTMLElement): () => void {
+  const record = host.querySelector<HTMLElement>(".easyplayer-controls .easyplayer-record");
+  if (!record) return () => undefined;
+  const onClick = () => {
+    if (!instance.recording) return;
+    instance.recording = false;
+  };
+  record.addEventListener("click", onClick);
+  instance.on?.("recording", (value: unknown) => {
+    const active = Boolean(value);
+    host.classList.toggle("is-recording", active);
+    const title = record.querySelector(".icon-title");
+    if (title) title.textContent = active ? "停止录制" : "录制";
+  });
+  return () => {
+    record.removeEventListener("click", onClick);
+    host.classList.remove("is-recording");
+  };
 }
 
 async function play(u: string, token: number) {
@@ -352,6 +386,10 @@ async function play(u: string, token: number) {
       const badge = new PlayerSmoothness(containerRef.value);
       badge.bind(p, snapshot => emit("smoothness", snapshot));
       smoothness.value = badge;
+    }
+
+    if (containerRef.value) {
+      unbindRecordState = bindRecordState(p, containerRef.value);
     }
 
     if (!u) return;
@@ -651,6 +689,18 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   50% {
     opacity: 0.25;
   }
+}
+
+/* 录制中：保留录制按钮并置成「选中态」，不换库自带那个形似「禁止录制」的停止图标 */
+.play-window .player.is-recording :deep(.easyplayer-record) {
+  display: flex !important;
+  background: rgb(239 68 68 / 26%);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 55%);
+}
+
+.play-window .player.is-recording :deep(.easyplayer-record-stop) {
+  display: none !important;
 }
 
 /* 录制失败提示：只说明「这一路录不了」，压在最上方淡底，不遮挡画面主体。 */

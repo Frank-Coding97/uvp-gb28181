@@ -161,6 +161,55 @@ describe("PlayWindow playback embedding", () => {
     wrapper.unmount();
   });
 
+  /**
+   * 库里录制中会换成「带斜杠相机」的停止图标，产品要的是按钮亮起的选中态。
+   * 契约：录制中**录制按钮保持显示**并带 `is-recording`，再点它 = 停止。
+   */
+  it("录制中把录制按钮置为选中态，再点一次就是停止", async () => {
+    const listeners: Record<string, (value?: unknown) => void> = {};
+    const instances: Array<{ recording: boolean }> = [];
+    class FakeEasyPlayer {
+      recording = false;
+      on = vi.fn((event: string, callback: (value?: unknown) => void) => {
+        listeners[event] = callback;
+      });
+      play = vi.fn();
+      destroy = vi.fn();
+      constructor(element: HTMLElement) {
+        instances.push(this as unknown as { recording: boolean });
+        element.innerHTML = `
+          <div class="easyplayer-controls">
+            <div class="easyplayer-controls-item easyplayer-record">
+              <i class="easyplayer-icon easyplayer-icon-record"></i>
+              <span class="icon-title-tips"><span class="icon-title">录制</span></span>
+            </div>
+            <div class="easyplayer-controls-item easyplayer-record-stop">
+              <i class="easyplayer-icon easyplayer-icon-recordStop"></i>
+            </div>
+          </div>`;
+      }
+    }
+    (globalThis as { EasyPlayerPro?: unknown }).EasyPlayerPro = FakeEasyPlayer;
+
+    const wrapper = mount(PlayWindow, { props: { url: "ws://zlm/live.flv" } });
+    await flushPromises();
+
+    const host = wrapper.get(".player");
+    listeners.recording?.(true);
+    await wrapper.vm.$nextTick();
+    expect(host.classes()).toContain("is-recording");
+    expect(host.get(".icon-title").text()).toBe("停止录制");
+
+    await host.get(".easyplayer-record").trigger("click");
+    expect(instances[0].recording).toBe(false);
+
+    listeners.recording?.(false);
+    await wrapper.vm.$nextTick();
+    expect(host.classes()).not.toContain("is-recording");
+    expect(host.get(".icon-title").text()).toBe("录制");
+    wrapper.unmount();
+  });
+
   it("hides EasyPlayer screenshot control when the user lacks snapshot permission", async () => {
     userState.account.permissions = ["gb28181:play:start"];
     const options: Record<string, any>[] = [];
