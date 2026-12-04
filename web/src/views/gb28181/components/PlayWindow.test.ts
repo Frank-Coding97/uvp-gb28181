@@ -102,6 +102,65 @@ describe("PlayWindow playback embedding", () => {
     expect(playWindowSource).not.toContain(".play-window.playback :deep(.easyplayer-zoom-controls)");
   });
 
+  /**
+   * 录制按钮是 EasyPlayer 自带能力（录完浏览器直接下载 webm），和截图一样属于
+   * 「本地导出」类操作 —— 实时窗口放出来，回放窗口关掉（那里已有一份完整录像）。
+   */
+  it("live 窗口放出原生录制按钮，回放窗口不放出", async () => {
+    const options: Record<string, any>[] = [];
+    class FakeEasyPlayer {
+      constructor(_element: HTMLElement, value: Record<string, any>) {
+        options.push(value);
+      }
+      on = vi.fn();
+      play = vi.fn();
+      destroy = vi.fn();
+    }
+    (globalThis as { EasyPlayerPro?: unknown }).EasyPlayerPro = FakeEasyPlayer;
+
+    const live = mount(PlayWindow, { props: { url: "ws://zlm/live.flv" } });
+    await flushPromises();
+    expect(options[0].btns).toMatchObject({ record: true });
+
+    const playback = mount(PlayWindow, { props: { url: "ws://zlm/playback.live.flv", playback: true } });
+    await flushPromises();
+    expect(options[1].btns).toMatchObject({ record: false });
+
+    live.unmount();
+    playback.unmount();
+  });
+
+  /**
+   * 库里 `recordCreateError` 和真正的播放错误走同一个 `error` 事件。
+   * 浏览器拿不到 captureStream 时只是录不了，**不能顺手把正在播的画面销毁**。
+   */
+  it("录制失败只给提示，不销毁播放实例、也不显示致命错误", async () => {
+    const instances: Array<{ destroy: any }> = [];
+    const listeners: Record<string, (value?: unknown) => void> = {};
+    class FakeEasyPlayer {
+      on = vi.fn((event: string, callback: (value?: unknown) => void) => {
+        listeners[event] = callback;
+      });
+      play = vi.fn();
+      destroy = vi.fn();
+      constructor() {
+        instances.push(this);
+      }
+    }
+    (globalThis as { EasyPlayerPro?: unknown }).EasyPlayerPro = FakeEasyPlayer;
+
+    const wrapper = mount(PlayWindow, { props: { url: "ws://zlm/live.flv" } });
+    await flushPromises();
+
+    listeners.error?.("recordCreateError");
+    await flushPromises();
+
+    expect(instances[0].destroy).not.toHaveBeenCalled();
+    expect(wrapper.find(".err").exists()).toBe(false);
+    expect(wrapper.get(".record-hint").text()).toContain("无法录制");
+    wrapper.unmount();
+  });
+
   it("hides EasyPlayer screenshot control when the user lacks snapshot permission", async () => {
     userState.account.permissions = ["gb28181:play:start"];
     const options: Record<string, any>[] = [];

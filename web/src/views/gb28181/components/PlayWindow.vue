@@ -61,10 +61,22 @@ const decoderFallbackErrors = new Set([
   "webcodecsUnsupportedConfigurationError"
 ]);
 
+/**
+ * 库里「不是播放故障」的 error code。
+ *
+ * ⛔ `recordCreateError` 和真正的播放错误走的是**同一个** `error` 事件：浏览器拿不到
+ *   `captureStream`（Safari / 老内核 / 没有 MediaRecorder）时，用户点一下控制栏的录制
+ *   就会抛它。若按致命错误处理 ⇒ 正在播的画面被销毁 —— 只是点了录制，把播放弄挂了。
+ *   所以这里只给一条临时提示，不碰 `errorMsg`、不销毁实例。
+ */
+const nonFatalPlayerErrors = new Set(["recordCreateError"]);
+
 const containerRef = ref<HTMLDivElement | null>(null);
 const player = shallowRef<any>(null);
 const smoothness = shallowRef<PlayerSmoothness | null>(null);
 const errorMsg = ref("");
+/** 录制相关的临时提示：录制失败不是播放失败，不进 `errorMsg`、也不销毁实例。 */
+const recordHint = ref("");
 const firstFrameReady = ref(false);
 const waitingForFirstFrame = computed(() => Boolean(props.url) && !firstFrameReady.value && !errorMsg.value);
 const userStore = useUserStoreHook();
@@ -163,6 +175,7 @@ async function destroy(): Promise<void> {
   stopFirstFrame?.();
   stopFirstFrame = undefined;
   stopSizePolling();
+  clearRecordHint();
   videoSize.value = null;
   smoothness.value?.dispose();
   smoothness.value = null;
@@ -193,6 +206,25 @@ function reportPlayerError(code: "player_error" | "player_timeout") {
     code,
     clientElapsedMs: Math.max(0, Math.round(performance.now() - playbackStartedAt))
   });
+}
+
+let recordHintTimer: number | undefined;
+
+function clearRecordHint() {
+  if (recordHintTimer !== undefined) {
+    window.clearTimeout(recordHintTimer);
+    recordHintTimer = undefined;
+  }
+  recordHint.value = "";
+}
+
+function showRecordHint(text: string) {
+  clearRecordHint();
+  recordHint.value = text;
+  recordHintTimer = window.setTimeout(() => {
+    recordHint.value = "";
+    recordHintTimer = undefined;
+  }, 5000);
 }
 
 async function play(u: string, token: number) {
@@ -260,7 +292,12 @@ async function play(u: string, token: number) {
         screenshot: canScreenshot.value,
         play: true,
         audio: true,
-        record: false,
+        // 录制：EasyPlayer 原生按钮，录的是「播放器当前显示的流」，停止后由浏览器直接
+        // 下载 `webm`（不是服务端录像，和云端/设备录像无关）。
+        // ⚠️ 库会强制隐藏这个按钮的两类场景（改这里也没用）：MP4 文件播放、
+        //    `playType = playbackTF`，以及 **HLS** 流 —— 只有 flv / webrtc 才出得来。
+        // 回放页（`playback`）关掉：那里本身就是一份完整录像，再录一遍只是二次转码的剪辑。
+        record: !props.playback,
         stretch: true
       }
     });
@@ -288,6 +325,11 @@ async function play(u: string, token: number) {
     };
     p.on("error", (err: any) => {
       if (typeof err === "string" && decoderFallbackErrors.has(err)) return;
+      if (typeof err === "string" && nonFatalPlayerErrors.has(err)) {
+        console.warn("EasyPlayerPro record error", err);
+        showRecordHint("当前浏览器无法录制本路画面（不支持取流），播放不受影响");
+        return;
+      }
       failPlayback(err);
     });
     p.on("playFailedAndPaused", failPlayback);
@@ -463,6 +505,7 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
       <span class="loading-spinner" aria-hidden="true" />
       <span>正在连接视频流，等待首帧…</span>
     </div>
+    <div v-if="recordHint" class="record-hint" role="status">{{ recordHint }}</div>
     <div v-if="errorMsg" class="err">{{ errorMsg }}</div>
     <div v-else-if="!url && !prepare" class="placeholder">点击左侧通道开始播放</div>
   </div>
@@ -608,6 +651,24 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   50% {
     opacity: 0.25;
   }
+}
+
+/* 录制失败提示：只说明「这一路录不了」，压在最上方淡底，不遮挡画面主体。 */
+.record-hint {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 5;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #fde68a;
+  white-space: normal;
+  background: rgb(120 53 15 / 86%);
+  border: 1px solid rgb(251 191 36 / 34%);
+  border-radius: 999px;
+  backdrop-filter: blur(10px);
+  transform: translateX(-50%);
 }
 
 .err {
