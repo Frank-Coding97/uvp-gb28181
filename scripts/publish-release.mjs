@@ -74,8 +74,14 @@ const SITE_SSH_KEY = process.env.UVP_SITE_SSH_KEY || path.join(os.homedir(), '.s
 const SITE_ROOT = process.env.UVP_SITE_ROOT || '/srv/uvplatform-site';
 const SITE_PUBLIC_BASE = process.env.UVP_SITE_PUBLIC_BASE || 'https://uvplatform.com';
 
+// Gitee 仓库的「附件」总配额只有 1 GB，而一个版本三平台包 ≈263 MB ⇒ 攒到第四个版本
+// 就再也传不上去了（2026-12-04 实测：983.3 MB 直接用满，1.1.34 的 amd64 被 400 拒绝）。
+// 所以上传前先按版本号从新到旧保留最近 N 个版本，更早的附件删掉腾位置。
+// 官网「历史版本」里指向 Gitee 的旧链接会失效 ⇒ 回写官网数据时旧版本统一留 GitHub 直链。
+const GITEE_KEEP_DEFAULT = Number.parseInt(process.env.UVP_GITEE_KEEP || '3', 10) || 3;
+
 function parseArgs(argv) {
-  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false };
+  const args = { version: '', notes: '', siteRepo: DEFAULT_SITE_REPO, dryRun: false, only: '', host: 'gitee', skipSite: false, force: false, skipHosted: false, giteeKeep: GITEE_KEEP_DEFAULT };
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i + 1];
     switch (argv[i]) {
@@ -88,6 +94,7 @@ function parseArgs(argv) {
       case '--skip-hosted': args.skipHosted = true; break;
       case '--only': args.only = value; i += 1; break;
       case '--host': args.host = value; i += 1; break;
+      case '--gitee-keep': args.giteeKeep = Number.parseInt(value, 10); i += 1; break;
       case '--help': printHelp(); process.exit(0); break;
       default: break;
     }
@@ -109,6 +116,7 @@ function printHelp() {
   --skip-site          跳过回写官网数据
   --skip-hosted        跳过容器版部署包与离线升级包（默认必发，缺件会中止）
   --force              已存在同名附件也重新上传
+  --gitee-keep <数量>  Gitee 上保留最近几个版本的附件，默认 ${GITEE_KEEP_DEFAULT}（配额只有 1 GB）
   --dry-run            只演练，不上传也不写文件
 
 中断后可直接重跑：同名同体积的附件会自动跳过，不会重复传。
@@ -239,6 +247,76 @@ async function giteeRequest(url, { json, form, method } = {}) {
   return res.json();
 }
 
+// DELETE 可能返回 204 空体，不能直接 res.json()
+async function giteeDelete(url) {
+  const res = await fetch(url, { method: 'DELETE' });
+  if (!res.ok) {
+    const detail = await res.text();
+    throw new Error(`Gitee DELETE 失败（${res.status}）：${detail.slice(0, 300)}`);
+  }
+  return null;
+}
+
+function compareVersionDesc(left, right) {
+  const a = left.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const b = right.split('.').map((part) => Number.parseInt(part, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] || 0) - (b[i] || 0);
+    if (diff) return -diff;
+  }
+  return 0;
+}
+
+// 按版本号从新到旧只留 keep 个版本，其余版本的附件逐个删掉。
+// 只删附件（attach_files），Release 正文与 Gitee 自动生成的源码包不动。
+async function pruneGiteeAttachments({ token, base, keep, dryRun }) {
+  if (!token) {
+    console.log('  配额清理：没有 Gitee 令牌，跳过');
+    return [];
+  }
+  if (!Number.isInteger(keep) || keep < 1) {
+    console.log(`  配额清理：保留份数 ${keep} 非法，跳过清理`);
+    return [];
+  }
+  const releases = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const list = await giteeRequest(`${base}/releases?access_token=${token}&per_page=100&page=${page}`).catch(() => null);
+    if (!Array.isArray(list) || !list.length) break;
+    releases.push(...list);
+    if (list.length < 100) break;
+  }
+  const versioned = releases
+    .filter((item) => /^v\d+\.\d+\.\d+$/.test(item.tag_name || ''))
+    .sort((left, right) => compareVersionDesc(left.tag_name.slice(1), right.tag_name.slice(1)));
+  const keepers = versioned.slice(0, keep).map((item) => item.tag_name);
+  const stale = versioned.slice(keep);
+  if (!stale.length) {
+    console.log(`  配额清理：只有 ${versioned.length} 个版本，无需清理（保留 ${keepers.join(' / ')}）`);
+    return [];
+  }
+  console.log(`  配额清理：保留最近 ${keep} 个版本（${keepers.join(' / ')}），清理 ${stale.map((item) => item.tag_name).join(' / ')}`);
+  let freed = 0;
+  const pruned = [];
+  for (const release of stale) {
+    const files = await giteeRequest(`${base}/releases/${release.id}/attach_files?access_token=${token}`).catch(() => []);
+    if (!Array.isArray(files) || !files.length) continue;
+    for (const file of files) {
+      if (dryRun) {
+        console.log(`  演练：删除 ${release.tag_name} 的 ${file.name}（${((Number(file.size) || 0) / 1048576).toFixed(1)} MB）`);
+        continue;
+      }
+      await giteeDelete(`${base}/releases/${release.id}/attach_files/${file.id}?access_token=${token}`);
+      freed += Number(file.size) || 0;
+    }
+    if (!dryRun) {
+      console.log(`  已删除 ${release.tag_name} 的 ${files.length} 个附件`);
+      pruned.push(release.tag_name.replace(/^v/, ''));
+    }
+  }
+  if (!dryRun && freed) console.log(`  共释放 ${(freed / 1048576).toFixed(1)} MB 配额`);
+  return pruned;
+}
+
 async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun, force }) {
   const base = `https://api.github.com/repos/${owner}/${repo}`;
   console.log(`\n[GitHub] ${owner}/${repo} ${tag}`);
@@ -279,12 +357,15 @@ async function publishToGithub({ token, owner, repo, tag, notes, assets, dryRun,
   return { url: release.html_url, assetUrls };
 }
 
-async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, force }) {
+async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, force, keep }) {
   const base = `https://gitee.com/api/v5/repos/${owner}/${repo}`;
   console.log(`\n[Gitee] ${owner}/${repo} ${tag}`);
   if (dryRun) {
     for (const asset of assets) console.log(`  演练：上传 ${asset.filename}（${asset.sizeMB}）`);
-    return { url: `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls: {} };
+    const sizeMB = assets.reduce((sum, asset) => sum + asset.bytes, 0) / 1048576;
+    console.log(`  演练：本次共 ${sizeMB.toFixed(1)} MB，Gitee 附件配额 1024 MB`);
+    await pruneGiteeAttachments({ token, base, keep, dryRun });
+    return { url: `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls: {}, prunedVersions: [] };
   }
 
   let release;
@@ -310,6 +391,9 @@ async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, 
     json: { access_token: token, name: tag, body: notes },
   }).catch(() => { /* 正文更新失败不阻断附件上传 */ });
 
+  // 先腾配额再传：Gitee 附件总量 1 GB，历史版本不清就走不动
+  const prunedVersions = await pruneGiteeAttachments({ token, base, keep, dryRun });
+
   // ⛔⛔ releases/tags 返回的 assets 只有 name 与下载地址，**没有 size** ⇒
   //   `Number(already.size) === asset.bytes` 恒为 false，重跑一次就把同名附件再传一份，
   //   两份合计直接吃掉 Gitee 的 1GB 附件配额（2026-10-27 实测：1.1.14 的 amd64/arm64
@@ -330,7 +414,7 @@ async function publishToGitee({ token, owner, repo, tag, notes, assets, dryRun, 
     assetUrls[asset.filename] = `https://gitee.com/${owner}/${repo}/releases/download/${tag}/${asset.filename}`;
     console.log(`  已上传 ${asset.filename}（${asset.sizeMB}）`);
   }
-  return { url: release.html_url || `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls };
+  return { url: release.html_url || `https://gitee.com/${owner}/${repo}/releases/tag/${tag}`, assetUrls, prunedVersions };
 }
 
 // 容器版部署包与离线升级包：不进 Release，直接摆到官网服务器的 shared 目录。
@@ -439,7 +523,7 @@ function publishHostedExtras({ targets, dryRun }) {
   }
 }
 
-function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun }) {
+function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBullets, dryRun, repointVersions = [], githubRepo = null }) {
   const dataFile = path.join(siteRepo, 'data/releases.json');
   if (!existsSync(dataFile)) throw new Error(`官网数据文件不存在：${dataFile}`);
   const releases = JSON.parse(readFileSync(dataFile, 'utf8'));
@@ -510,6 +594,20 @@ function updateSiteData({ siteRepo, version, host, targets, urls, hosted, noteBu
     const index = releases.findIndex((row) => row.productId === entry.productId && row.channel === entry.channel && row.version === entry.version);
     if (index >= 0) releases[index] = { ...releases[index], ...entry };
     else releases.push(entry);
+  }
+
+  // Gitee 附件被配额清理掉的旧版本，官网里的直链要改指 GitHub，
+  // 否则「历史版本」下拉里的按钮会 404（GitHub 那边的附件是全量保留的）。
+  if (repointVersions.length && githubRepo) {
+    let moved = 0;
+    for (const row of releases) {
+      if (typeof row.url === 'string' && repointVersions.includes(row.version) && row.url.includes('gitee.com/')) {
+        const file = row.url.split('/').pop();
+        row.url = `https://github.com/${githubRepo.owner}/${githubRepo.repo}/releases/download/v${row.version}/${file}`;
+        moved += 1;
+      }
+    }
+    if (moved) console.log(`  历史版本改指 GitHub：${repointVersions.join(' / ')} 共 ${moved} 条`);
   }
 
   console.log(`\n[官网] ${dataFile}`);
@@ -592,7 +690,7 @@ async function main() {
     githubResult = await publishToGithub({ token: githubToken, owner: githubRepo.owner, repo: githubRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force });
   }
   if (wantGitee) {
-    giteeResult = await publishToGitee({ token: giteeToken, owner: giteeRepo.owner, repo: giteeRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force });
+    giteeResult = await publishToGitee({ token: giteeToken, owner: giteeRepo.owner, repo: giteeRepo.repo, tag, notes, assets: assetTargets, dryRun: args.dryRun, force: args.force, keep: args.giteeKeep });
   }
 
   if (!args.skipSite) {
@@ -612,6 +710,8 @@ async function main() {
       urls,
       hosted: hostedTargets,
       noteBullets: notes.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('- ')).map((line) => line.slice(2).trim()),
+      repointVersions: giteeResult.prunedVersions || [],
+      githubRepo,
       dryRun: args.dryRun,
     });
   }
