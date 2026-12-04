@@ -419,3 +419,30 @@ describe("collapsed catalog rail", () => {
     expect(hasRuleBlock(source, ".workspace.catalog-collapsed .catalog-collapse-btn", "left: 12px")).toBe(true);
   });
 });
+
+describe("双击操作提示（替换原 8 步新手引导）", () => {
+  // 老板 2026-12-04：那套 driver.js 遮罩引导太重 —— 拦着什么都干不了，看完也记不住。
+  // 改成列表上方一条提示，只讲「双击能少点好几下」。
+  it("不再保留引导的步骤表与锚点", () => {
+    expect(source).not.toContain("useGuide");
+    expect(source).not.toContain("deviceGuide");
+    expect(source).not.toContain("data-guide");
+  });
+
+  it("一条提示讲清两个双击动作", () => {
+    expect(hasMarkup(source, 'class="dblclick-hint"')).toBe(true);
+    expect(source).toContain("双击<b>设备卡片</b>进入它的通道");
+    expect(source).toContain("双击<b>通道</b>直接播放");
+  });
+
+  it("能关掉，也能从工具栏叫回来", () => {
+    expect(source).toContain("dismissHint");
+    expect(source).toContain("toggleHint");
+    expect(source).toContain("DBLCLICK_HINT_STORAGE_KEY");
+    expect(hasRuleBlock(source, ".dblclick-hint__close:hover")).toBe(true);
+  });
+
+  it("地图视角不显示（那里没有卡片可双击）", () => {
+    expect(source).toContain(".content-pane.content-pane-map > .dblclick-hint");
+  });
+});

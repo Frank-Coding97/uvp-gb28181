@@ -147,8 +147,6 @@ import { normalizeProtocolOverride, protocolOverrideAfterSave } from "./protocol
 import { consumeDeviceMgmtReturnSnapshot, saveDeviceMgmtReturnSnapshot } from "../device-record-playback/returnSnapshot";
 import { useDeviceStatusLabel } from "../useDeviceStatusDict";
 import { reportedCharsetText } from "../reportedCharsetText";
-import { useGuide } from "@/components/s-guide/useGuide";
-import { DEVICE_GUIDE_STEPS, DEVICE_GUIDE_STORAGE_KEY } from "./deviceGuide";
 import { DICT_CODE_MEDIA_NODE_STATE, MEDIA_NODE_STATE_LABEL_FALLBACK } from "../mediaNodeState";
 import { useDictLabel } from "@/hooks/useDictOptions";
 
@@ -575,17 +573,40 @@ const canUpdateRecording = computed(() => hasPermission("gb28181:channel:recordi
 const canStopPlayback = computed(() => hasPermission("gb28181:play:stop"));
 
 /**
- * 新手引导。
+ * 双击操作提示。
  *
- * 只在有设备查看权限时才有意义 —— 没权限时页面连工具栏都不渲染，锚点全取不到，
- * 弹出来就是几个孤零零的居中气泡（`buildGuideSteps` 会把找不到锚点的步骤丢掉）。
+ * 原来这里是一套 8 步 driver.js 新手引导（遮罩 + 气泡逐步讲），老板反馈太重：
+ * 拦着人什么都干不了，看完又记不住。改成列表上方一条常驻提示，只讲最不容易发现、
+ * 又最省事的一件事 —— 双击能少点好几下。
  *
- * 存储键见 `deviceGuide.ts`：带上版本号，改引导内容时改版本号即可让老用户重看一遍。
+ * 存储键带版本号：文案改版时改版本号，老用户才会重新看到。
  */
-const guide = useGuide({ steps: DEVICE_GUIDE_STEPS, storageKey: DEVICE_GUIDE_STORAGE_KEY });
-/** 手动入口。已经在放的时候再点一次不做任何事（避免把浮层关掉）。 */
-function startDeviceGuide() {
-  guide.start();
+const DBLCLICK_HINT_STORAGE_KEY = "uvp.gb28181.device-mgmt.dblclick-hint.v1";
+
+/** 关过就不再自动出现。存储被禁用（隐私模式）时当作「没关过」。 */
+function readHintDismissed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DBLCLICK_HINT_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const hintVisible = ref(!readHintDismissed());
+
+function dismissHint() {
+  hintVisible.value = false;
+  try {
+    window.localStorage.setItem(DBLCLICK_HINT_STORAGE_KEY, "1");
+  } catch {
+    // 写不进去只影响「下次自动出现」，本次关闭照常生效，不要因此报错打断操作
+  }
+}
+
+/** 工具栏上的问号：随时能把提示调回来看看（不写存储，下次刷新仍按上次的关闭状态）。 */
+function toggleHint() {
+  hintVisible.value = !hintVisible.value;
 }
 /**
  * 「设备状态」「存储卡」两页的读权限。
@@ -3746,15 +3767,6 @@ onMounted(async () => {
   await Promise.all([refreshMainData(), refreshStats()]);
   if (canViewDevices.value) await loadPtzTypeDict();
   startAutoRefresh();
-  // 首次访问自动讲一遍。
-  // ⛔ 必须等 `nextTick` —— 卡片/表格是 v-for 渲染出来的，请求回来那一刻 DOM 还没落地，
-  //    此时 `buildGuideSteps` 会把「操作按钮」这类锚点全判成不可见而丢掉整步。
-  //    `autoStart` 内部还会再校验两件事：这台机器是不是第一次来、可用步骤够不够，
-  //    不满足就直接返回 false（不会弹空壳）。
-  if (canViewDevices.value) {
-    await nextTick();
-    guide.autoStart();
-  }
 });
 
 onUnmounted(() => {
@@ -3826,7 +3838,6 @@ onUnmounted(() => {
                 <button
                   type="button"
                   data-asset-kind="device"
-                  data-guide="asset-device"
                   :class="{ active: assetKind === 'device' }"
                   @click="setAssetKind('device')"
                 >
@@ -3836,7 +3847,6 @@ onUnmounted(() => {
                 <button
                   type="button"
                   data-asset-kind="channel"
-                  data-guide="asset-channel"
                   :class="{ active: assetKind === 'channel' }"
                   @click="setAssetKind('channel')"
                 >
@@ -3849,7 +3859,6 @@ onUnmounted(() => {
                   v-for="item in viewOptions"
                   :key="item.value"
                   type="button"
-                  :data-guide="`view-${item.value}`"
                   :class="{ active: viewMode === item.value }"
                   :aria-label="`${item.label}视图`"
                   :aria-pressed="viewMode === item.value"
@@ -3900,15 +3909,16 @@ onUnmounted(() => {
                 :style="{ width: '118px' }"
                 :options="DEVICE_TYPE_FILTER_OPTIONS"
               />
-              <!-- 「使用引导」手动入口。放成图标按钮而不是带文字的按钮：工具栏控件已经很密，
+              <!-- 「操作提示」开关。放成图标按钮而不是带文字的按钮：工具栏控件已经很密，
                    再加一个 84px 的文字按钮就会在 1366 宽上把搜索框挤到换行。 -->
-              <a-tooltip content="使用引导：把这页的按钮讲一遍" position="bottom">
+              <a-tooltip :content="hintVisible ? '隐藏操作提示' : '显示操作提示：双击能少点好几下'" position="bottom">
                 <button
                   class="btn-ghost guide-trigger"
                   type="button"
-                  data-guide-trigger
-                  aria-label="使用引导"
-                  @click="startDeviceGuide"
+                  data-testid="device-hint-trigger"
+                  :aria-label="hintVisible ? '隐藏操作提示' : '显示操作提示'"
+                  :aria-pressed="hintVisible"
+                  @click="toggleHint"
                 >
                   <CircleQuestionMark :size="15" />
                 </button>
@@ -3958,7 +3968,6 @@ onUnmounted(() => {
         <DirectoryPanel
           v-else-if="canViewDevices"
           ref="directoryPanelRef"
-          data-guide="directory"
           :resource-filter="{ assetKind, q: keyword.trim(), status: statusFilter }"
           v-model="directoryState"
           :selected-device-id="selectedDevice?.id || selectedDeviceSummary?.id || null"
@@ -4069,6 +4078,18 @@ onUnmounted(() => {
             >目录: {{ selectedDirectory.name }} <button class="close" @click="clearDirectorySelection()">×</button></span
           >
           <button v-if="hasFilters" class="clear-all" type="button" @click="resetFilters">清除筛选</button>
+        </div>
+
+        <!-- 双击提示。原 8 步引导太占地方，只把「最省事的隐藏操作」留成一行。 -->
+        <div v-if="hintVisible && canViewDevices" class="dblclick-hint">
+          <Info :size="14" class="dblclick-hint__icon" aria-hidden="true" />
+          <p>
+            双击<b>设备卡片</b>进入它的通道，双击<b>通道</b>直接播放
+            <span class="dblclick-hint__aside">比先点按钮再选快一步</span>
+          </p>
+          <button class="dblclick-hint__close" type="button" aria-label="关闭提示" @click="dismissHint">
+            <X :size="12" />
+          </button>
         </div>
 
         <div v-if="selectedCount" class="batch-bar">
@@ -4395,7 +4416,7 @@ onUnmounted(() => {
               <a-table-column title="设备名称" :width="170">
                 <template #cell="{ record }">
                   <a-tooltip :content="deviceNameText(record)">
-                    <div class="device-name" data-guide="dblclick-device">
+                    <div class="device-name">
                       <span class="pri text-ellipsis">{{ deviceNameText(record) }}</span>
                       <button
                         v-if="maintenanceActivity.label(record.id)"
@@ -4485,7 +4506,7 @@ onUnmounted(() => {
               </a-table-column>
               <a-table-column title="操作" :width="420" align="center" :fixed="stickTableActions ? 'right' : ''">
                 <template #cell="{ record }">
-                  <div class="uvp-table-actions" data-guide="row-actions">
+                  <div class="uvp-table-actions">
                     <a-link class="uvp-table-action uvp-table-action--preview" @click="showDeviceChannels(record)">
                       <template #icon><Camera :size="13" /></template><span>通道</span>
                     </a-link>
@@ -4572,7 +4593,6 @@ onUnmounted(() => {
                 v-for="item in devices"
                 :key="item.id"
                 class="device-card device-summary-card"
-                data-guide="dblclick-device"
                 @dblclick="onDeviceDblclick(item, $event)"
               >
                 <div class="device-card-head">
@@ -4647,7 +4667,7 @@ onUnmounted(() => {
                 >
                   {{ maintenanceActivity.label(item.id) }} · 查看
                 </button>
-                <div class="card-actions device-card-actions" data-guide="row-actions">
+                <div class="card-actions device-card-actions">
                   <a-tooltip content="查看通道" position="top"
                     ><button class="icon-btn small framed primary" type="button" @click.stop="showDeviceChannels(item)">
                       <Camera :size="13" /></button
@@ -6475,8 +6495,63 @@ onUnmounted(() => {
   padding: 0;
 }
 .content-pane.content-pane-map > .filter-chips,
-.content-pane.content-pane-map > .batch-bar {
+.content-pane.content-pane-map > .batch-bar,
+/* 地图视角没有卡片/表格，双击提示没意义 */
+.content-pane.content-pane-map > .dblclick-hint {
   display: none;
+}
+
+/*
+ * 双击提示条。
+ * 一条就够 —— 背景只用品牌色的极淡一层，别做成告警条那种黄底，那会让人以为出事了。
+ */
+.dblclick-hint {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px 7px 12px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--uvp-text-secondary);
+  background: var(--uvp-brand-soft);
+  border: 1px solid color-mix(in srgb, var(--uvp-brand) 16%, transparent);
+  border-radius: 8px;
+}
+.dblclick-hint__icon {
+  flex: 0 0 auto;
+  color: var(--uvp-brand);
+}
+.dblclick-hint p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.dblclick-hint b {
+  font-weight: 600;
+  color: var(--uvp-text-primary);
+}
+.dblclick-hint__aside {
+  margin-left: 6px;
+  color: var(--uvp-text-tertiary);
+}
+.dblclick-hint__close {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: var(--uvp-text-tertiary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+}
+.dblclick-hint__close:hover {
+  color: var(--uvp-text-primary);
+  background: color-mix(in srgb, var(--uvp-brand) 12%, transparent);
 }
 .refresh-control {
   width: 104px;
