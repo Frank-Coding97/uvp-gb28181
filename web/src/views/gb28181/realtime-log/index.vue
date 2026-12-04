@@ -43,6 +43,13 @@
         </template>
       </s-layout-search>
 
+      <div v-if="tracking" class="tracking-bar mono">
+        <span>
+          正在追踪 <b>{{ describeTracking(tracking) }}</b> —— 只看这一串，想恢复全量请点「结束追踪」
+        </span>
+        <a-link @click="clearTracking">结束追踪</a-link>
+      </div>
+
       <a-alert v-if="gapMessage" type="warning" closable @close="gapMessage = ''">
         {{ gapMessage }}
       </a-alert>
@@ -99,6 +106,14 @@
             </div>
             <pre v-if="item.stack" class="log-stack">{{ item.stack }}</pre>
             <div class="line-actions">
+              <button
+                v-if="trackTargetOf(item)"
+                type="button"
+                title="只看这一串：同一请求 / 会话 / 设备的全部日志"
+                @click="startTracking(item)"
+              >
+                <Crosshair :size="13" />
+              </button>
               <button type="button" title="复制此行纯文本" @click="copyLine(item)"><Copy :size="13" /></button>
               <button type="button" title="复制此行完整 JSON" @click="copyEvent(item)"><Braces :size="13" /></button>
               <button v-if="item.callId" type="button" title="查看对应 SIP Trace" @click="openTrace(item.callId)">
@@ -126,6 +141,7 @@ import {
   Braces,
   CircleDot,
   Copy,
+  Crosshair,
   Download,
   Eraser,
   ExternalLink,
@@ -138,6 +154,7 @@ import {
 import { openRealtimeLogStream, type RealtimeBusinessLogEvent } from "@/api/realtime-business-log";
 import { displayFields, renderLogLine, type DisplayField } from "./log-line";
 import { resolveFollowAction } from "./follow-scroll";
+import { describeTracking, matchesTracking, pickTrackingTarget, trackingFilter, type TrackingTarget } from "./track";
 
 const router = useRouter();
 const filter = reactive({ keyword: "", level: "", module: "" });
@@ -147,6 +164,8 @@ const following = ref(true);
 const connected = ref(false);
 const status = ref<"idle" | "connecting" | "connected" | "reconnecting" | "limited" | "expired">("idle");
 const gapMessage = ref("");
+// 追踪目标（一个关联字段 + 值）。规则与过滤都在 ./track.ts（纯函数，带单测）。
+const tracking = ref<TrackingTarget | null>(null);
 const listRef = ref<HTMLElement>();
 let controller: AbortController | null = null;
 let lastSequence = 0;
@@ -174,6 +193,7 @@ const visibleEvents = computed(() => {
   const keyword = filter.keyword.trim().toLowerCase();
   const module = filter.module.trim().toLowerCase();
   return events.value.filter(item => {
+    if (!matchesTracking(item, tracking.value)) return false;
     if (filter.level && item.level !== filter.level) return false;
     if (module && !item.module.toLowerCase().includes(module)) return false;
     if (!keyword) return true;
@@ -201,7 +221,7 @@ async function connect() {
     status.value = delay === 1000 ? "connecting" : "reconnecting";
     try {
       await openRealtimeLogStream(
-        { since: lastSequence || undefined },
+        { ...trackingFilter(tracking.value), since: lastSequence || undefined },
         item => {
           if (item.type === "ready") {
             if (currentInstance.value && item.data.instanceId && currentInstance.value !== item.data.instanceId)
@@ -246,6 +266,22 @@ function resetFilters() {
   filter.level = "";
   filter.module = "";
 }
+// 追踪：把「这一串事情的其它行」全捞回来。
+// ⛔ 必须重连而不是只在页面上筛 —— 后端环形缓冲只有 2000 条，不把过滤条件
+//    推到服务端的话，要追的那串早被别的日志挤出去了（一刷新前因全没了）。
+// 同时清掉级别/关键字筛选：否则「追踪一条 WARN，级别筛选却停在 ERROR」
+// 会看到一片空白，比不追还难判断。
+function startTracking(item: RealtimeBusinessLogEvent) {
+  const target = pickTrackingTarget(item);
+  if (!target) return;
+  tracking.value = target;
+  resetFilters();
+  restart();
+}
+function clearTracking() {
+  tracking.value = null;
+  restart();
+}
 function clearEvents() {
   events.value = [];
   dropped.value = 0;
@@ -270,6 +306,12 @@ function fieldsOf(item: RealtimeBusinessLogEvent): DisplayField[] {
 }
 function eventDetails(item: RealtimeBusinessLogEvent) {
   return JSON.stringify(item, null, 2);
+}
+// 与 fieldsOf 同理：2000 条缓冲里每帧都要问「这行能不能追」，逐条重算会拖慢推流。
+const trackCache = new WeakMap<object, ReturnType<typeof pickTrackingTarget>>();
+function trackTargetOf(item: RealtimeBusinessLogEvent) {
+  if (!trackCache.has(item)) trackCache.set(item, pickTrackingTarget(item));
+  return trackCache.get(item) ?? null;
 }
 async function copyText(text: string, label: string) {
   try {
@@ -371,6 +413,24 @@ onBeforeUnmount(() => controller?.abort());
 }
 .console-search {
   margin-bottom: 0;
+}
+
+/* 追踪条：提示「现在只显示一串」。浅蓝底 + 品牌色文字，
+   ⛔ 不用 --uvp-brand 当底色（那 token 是文字色，暗色下是浅蓝，白字压上去糊）。 */
+.tracking-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--uvp-text-secondary);
+  background: var(--uvp-brand-soft);
+  border-radius: 8px;
+}
+.tracking-bar b {
+  font-weight: 600;
+  color: var(--uvp-brand);
 }
 
 /* 级别下拉必须和同区输入框同色。

@@ -41,8 +41,23 @@ describe("realtime console log page contract", () => {
   it("binds each reconnect loop to its own abort controller", () => {
     expect(source).toContain("const connection = new AbortController()");
     // ⛔ 别钉整行：prettier 会把超长的实参列表拆成多行。
-    expect(source).toMatch(/openRealtimeLogStream\(\s*\{\s*since:\s*lastSequence \|\| undefined\s*\}/);
+    // 订阅必须从 lastSequence 续上，否则每次重连都把断线期间的日志丢掉。
+    expect(source).toMatch(/since: lastSequence \|\| undefined/);
     expect(source).toContain("connection.signal");
+  });
+
+  it("supports tracking one correlation chain and pushing it to the server", () => {
+    // ⛔ 追踪条件必须进**服务端**过滤：后端环形缓冲只有 2000 条，
+    // 只在页面上筛的话要追的那串早被别的日志挤出去了。
+    expect(source).toContain('from "./track"');
+    for (const name of ["describeTracking", "matchesTracking", "pickTrackingTarget", "trackingFilter"]) {
+      expect(source).toContain(name);
+    }
+    expect(source).toMatch(/trackingFilter\(tracking\.value\)/);
+    expect(source).toContain("matchesTracking(item, tracking.value)");
+    expect(source).toContain("startTracking(item)");
+    expect(source).toContain("clearTracking");
+    expect(source).toContain("tracking-bar");
   });
 
   it("drives the follow state from the shared scroll rule", () => {
