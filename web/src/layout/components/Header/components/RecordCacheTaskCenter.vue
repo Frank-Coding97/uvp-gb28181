@@ -83,15 +83,26 @@ const activeCount = computed(() => activeTasks.value.length);
 const PAGE_SIZE = 50;
 
 /**
- * 轮询间隔分两档。
+ * 轮询间隔分三档。
  *
  * ⛔ 不能只用一个间隔：面板关着的时候只有角标准确性重要（慢一点没人看得出来），
  *    但面板一打开，用户就盯着里面那根进度条 —— 15 秒才动一格会让人觉得"卡住了"
  *    （2026-10-05 用户实测反馈："这个进度它不会动呢"）。
+ *
+ * ⛔⛔ 第三档（未启用）是按现场日志加的：录像缓存挂在 GB28181 运行时里，
+ *    **SIP 配置没保存之前整个运行时都不存在**，列表接口恒返回 503。
+ *    而这个入口长在顶栏、全局存在，于是"刚装好还没进引导页"的机器上
+ *    每 15 秒打一条 503 —— 2026-12-04 现场 10 分钟里攒了 32 条，
+ *    日志里全是 ERROR，把真故障盖住了（用户侧则什么都看不到，因为错误被 catch 吞了）。
+ *    改成「探到未启用就降到 5 分钟探测一次」，等功能起来那一轮会自动恢复高频。
  */
 const POLL_INTERVAL_IDLE = 15000;
 const POLL_INTERVAL_OPEN = 3000;
+const POLL_INTERVAL_UNAVAILABLE = 5 * 60 * 1000;
 let pollTimer: number | null = null;
+
+/** 服务端明确回报"未装配"（503）。不是网络抖动，降到低频探测即可。 */
+const unavailable = ref(false);
 
 function stopPolling() {
   if (pollTimer !== null) {
@@ -100,15 +111,22 @@ function stopPolling() {
   }
 }
 
-/** 按"面板此刻是否打开"重排轮询。可见性一变就要调，否则间隔不会跟着换。 */
+function pollInterval() {
+  if (unavailable.value) return POLL_INTERVAL_UNAVAILABLE;
+  return visible.value ? POLL_INTERVAL_OPEN : POLL_INTERVAL_IDLE;
+}
+
+/** 按"面板是否打开 / 服务是否可用"重排轮询。任一条件变化都要调，否则间隔不会跟着换。 */
 function schedulePolling() {
   stopPolling();
-  pollTimer = window.setInterval(
-    () => {
-      void refresh();
-    },
-    visible.value ? POLL_INTERVAL_OPEN : POLL_INTERVAL_IDLE
-  );
+  pollTimer = window.setInterval(() => {
+    void refresh();
+  }, pollInterval());
+}
+
+/** 后端未装配时是 503；其余状态（401/网络中断等）不视为"功能未启用"。 */
+function isServiceUnavailable(error: unknown): boolean {
+  return (error as { response?: { status?: number } })?.response?.status === 503;
 }
 
 /**
@@ -162,10 +180,24 @@ async function refresh() {
     //    否则这一帧会画出 0%，等详情回来才弹回真实值 —— "每次查询先归零再跳回"的成因。
     carryForwardProgress(list);
     tasks.value = list;
+    // 服务恢复（例如刚保存完 SIP 配置、运行时起来了）：立刻回到正常频率。
+    if (unavailable.value) {
+      unavailable.value = false;
+      schedulePolling();
+    }
     await mergeLiveProgress();
-  } catch {
+  } catch (error) {
     // ⛔ 保留上一次的结果，不清空、不弹提示：轮询偶发失败时把角标归零，
     //    等于对用户说"任务没了"，比不刷新更糟。
+    //
+    // 例外：503 = 后端明确说明"录像缓存服务未装配"（SIP 还没配完时必然如此）。
+    // 这不是故障、也不会自己好得很快，按 15 秒重试只是往日志里灌 ERROR，
+    // 所以降到低频探测，并在面板里把真实原因写出来。
+    if (isServiceUnavailable(error) && !unavailable.value) {
+      unavailable.value = true;
+      tasks.value = [];
+      schedulePolling();
+    }
   }
 }
 
@@ -270,12 +302,17 @@ function taskTitle(task: RecordCacheTask) {
       <div class="record-cache-center" data-testid="record-cache-center">
         <header class="record-cache-center__head">
           <span data-testid="record-cache-center-summary">
-            {{ activeCount ? `${activeCount} 个正在缓存到服务器` : "暂无正在缓存的任务" }}
+            {{ unavailable ? "录像缓存服务未启用" : activeCount ? `${activeCount} 个正在缓存到服务器` : "暂无正在缓存的任务" }}
           </span>
           <a-link class="record-cache-center__all" @click="goTaskList">全部任务</a-link>
         </header>
 
-        <a-empty v-if="!activeTasks.length" description="暂无正在缓存的任务" />
+        <a-empty
+          v-if="unavailable"
+          data-testid="record-cache-center-unavailable"
+          description="录像缓存服务未启用（保存 SIP 配置后自动可用）"
+        />
+        <a-empty v-else-if="!activeTasks.length" description="暂无正在缓存的任务" />
         <ul v-else class="record-cache-center__list">
           <li v-for="task in activeTasks" :key="task.taskId" class="record-cache-center__item">
             <div class="record-cache-center__title">

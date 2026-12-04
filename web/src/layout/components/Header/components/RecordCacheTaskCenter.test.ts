@@ -385,6 +385,38 @@ describe("RecordCacheTaskCenter", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("接口报 503（服务未装配）时降到低频探测，并说明是未启用而不是空", async () => {
+    // 现场（2026-12-04）：SIP 配置没保存前 GB28181 运行时不存在，录像缓存列表恒 503；
+    // 这个入口长在顶栏、全局存在，于是每 15 秒往日志里灌一条 ERROR，用户侧却什么都看不到。
+    api.listRecordCacheTasks.mockRejectedValue({ response: { status: 503 } });
+    const wrapper = mountCenter();
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='record-cache-center-summary']").text()).toBe("录像缓存服务未启用");
+    // 服务未装配时服务端根本没有任务，角标不该挂着上一轮的数字
+    expect(wrapper.get(".center-badge").attributes("data-count")).toBe("0");
+
+    // 原来那 15 秒一档不再生效
+    const calls = api.listRecordCacheTasks.mock.calls.length;
+    vi.advanceTimersByTime(15_000);
+    await flushPromises();
+    expect(api.listRecordCacheTasks.mock.calls.length).toBe(calls);
+
+    // 5 分钟那一档会再探一次；服务一起来就自动恢复（保存 SIP 配置后无需刷新页面）
+    api.listRecordCacheTasks.mockResolvedValue(page([task()]));
+    vi.advanceTimersByTime(5 * 60 * 1000);
+    await flushPromises();
+    expect(api.listRecordCacheTasks.mock.calls.length).toBeGreaterThan(calls);
+    expect(wrapper.text()).not.toContain("录像缓存服务未启用");
+  });
+
+  it("非 503 的错误不当作「未启用」，避免网络抖动导致面板长期降频", async () => {
+    api.listRecordCacheTasks.mockRejectedValue({ response: { status: 500 } });
+    const wrapper = mountCenter();
+    await flushPromises();
+    expect(wrapper.text()).not.toContain("录像缓存服务未启用");
+  });
+
   it("两个形态用各自的按钮 id，尺寸类也跟着切换", async () => {
     // 桌面端挂在标签栏（跟全屏/主题切换同排），移动端挂在头部那一排。
     const tabs = mountCenter();
