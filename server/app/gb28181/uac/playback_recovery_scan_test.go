@@ -256,3 +256,70 @@ func TestPlaybackRecoveryScanTimeoutRetainsRunningOwner(t *testing.T) {
 	require.NoError(t, f.barrier.WaitBefore(ctx, 1, 2))
 	f.noACK(t)
 }
+
+// PTZ 的 dispatched 行是审计行：业务和所有发送者都结束了它也不会翻状态
+// （playauth.HasUnsettledBefore 的注释写明了这个例外）。
+//
+// 回放恢复 worker 对它无事可做（没有 SIP 对话、没有 RTP 资源），却必须跳过而不是
+// 报"清理未确认" —— 否则 page.Pending != 0，整台设备的清理水位永远推不动。
+// 现场实测（2026-12-04）：每秒一条 ERROR，36 分钟 1718 条，把真故障全盖住了。
+//
+// 反向断言在 TestPlaybackRecoveryScanMissingMaterialAndOriginalOwner：
+// live 这类真媒体会话仍然必须算未确认（它的 BYE/RTP 回收正是本 worker 的活）。
+func TestPlaybackRecoveryScanSkipsPTZAuditRows(t *testing.T) {
+	// 只留一条 PTZ 审计行：整轮应当干净收尾，不报"未完成"。
+	t.Run("only-ptz-audit-row", func(t *testing.T) {
+		if !authoritytest.InProcess(t) {
+			return
+		}
+		u, db, store, id, observer := playbackIntentStoreFixture(t)
+		ctx := context.Background()
+		require.NoError(t, db.Exec("DELETE FROM gb_device_operation_intent WHERE operation_id = ?", id.OperationID).Error)
+		ptz := id
+		ptz.OperationID = strings.Repeat("7", 32)
+		ptz.Kind = "ptz"
+		ptz.TargetScope = "device"
+		ptz.TargetPK = ptz.DevicePK
+		ptz.TargetCode = ptz.DeviceCode
+		_, err := store.Reserve(ctx, ptz)
+		require.NoError(t, err)
+		_, err = store.Dispatch(ctx, ptz, 1)
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("UPDATE gb_device SET access_epoch = 2 WHERE id = 1").Error)
+
+		barrier := newAuthorizedBarrierTest(t, db)
+		p, err := u.RecoverPlaybackIntents(ctx, store, barrier, 1, id.DeviceCode, 2, "", 1000)
+		require.NoError(t, err, "PTZ 审计行不该让回放恢复报未完成")
+		require.Equal(t, 1, p.Scanned)
+		require.Zero(t, p.Pending)
+		require.Zero(t, p.Cancelled)
+		require.Nil(t, observer.request)
+		require.Empty(t, u.playbackRecoveries)
+	})
+
+	// 回放行仍然必须阻塞：PTZ 被跳过不能顺手把真未结清也放过去。
+	t.Run("playback-row-still-blocks", func(t *testing.T) {
+		if !authoritytest.InProcess(t) {
+			return
+		}
+		u, db, store, id, _ := playbackIntentStoreFixture(t)
+		ctx := context.Background()
+		ptz := id
+		ptz.OperationID = strings.Repeat("8", 32)
+		ptz.Kind = "ptz"
+		ptz.TargetScope = "device"
+		ptz.TargetPK = ptz.DevicePK
+		ptz.TargetCode = ptz.DeviceCode
+		_, err := store.Reserve(ctx, ptz)
+		require.NoError(t, err)
+		_, err = store.Dispatch(ctx, ptz, 1)
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("UPDATE gb_device SET access_epoch = 2 WHERE id = 1").Error)
+
+		barrier := newAuthorizedBarrierTest(t, db)
+		p, err := u.RecoverPlaybackIntents(ctx, store, barrier, 1, id.DeviceCode, 2, "", 1000)
+		require.ErrorIs(t, err, ErrPlaybackCleanupUnknown)
+		require.Equal(t, 2, p.Scanned)
+		require.Equal(t, 1, p.Pending, "只有回放那一行算未结清，PTZ 行不该进来")
+	})
+}

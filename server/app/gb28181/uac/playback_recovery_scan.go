@@ -70,6 +70,20 @@ func (u *UAC) RecoverPlaybackIntents(ctx context.Context, store *playauth.Device
 				continue
 			}
 		} else {
+			if row.Kind == "ptz" {
+				// ⛔ PTZ 的 dispatched 行是**审计行**：业务和所有发送者都结束了它也不会翻
+				//    状态（见 playauth.HasUnsettledBefore 的注释）。它既没有 SIP 对话也没有
+				//    RTP 资源，本 worker 对它无事可做，结清判据是"发送者是否已退出"，
+				//    归设备清理对账器（devicecleanup.Reconciler → ptzSendersSettled）负责。
+				//
+				//    原先把这些行交给 recoverPlaybackIntent，它只能返回"清理未确认"，
+				//    于是 page.Pending != 0 ⇒ 整台设备的清理永远推不动，回放恢复每轮
+				//    报一次错；现场实测每秒一条，36 分钟攒了 1718 条，把真故障全盖住。
+				//
+				//    只跳 ptz：live/talk 这类真媒体会话必须继续 fail-closed 地算未确认
+				//    （它们的 BYE/RTP 回收正是本 worker 的职责），见下面的反向断言测试。
+				continue
+			}
 			if rtpEnabled {
 				sipCtx, cancelSIP := playbackRecoverySIPBudget(ctx)
 				sipErr := u.recoverPlaybackIntent(sipCtx, store, barrier, row.DeviceOperationIntentIdentity)
