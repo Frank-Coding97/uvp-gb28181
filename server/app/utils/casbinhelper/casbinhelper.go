@@ -196,7 +196,12 @@ func (s *CasbinHelper) CasbinMiddleware() gin.HandlerFunc {
 		var ok bool
 		var err error
 
-		logger.Info("Permission check",
+		// ⛔ 降为 DEBUG，别改回 INFO：这是**每个请求**都要打一条的"检查开始"流水，
+		//   不是事件。实测一份 1025 行的现场日志里 705 行（69%）都是它 ——
+		//   现场翻日志时满屏权限检查，真正要查的失败记录被埋掉，观感就是
+		//   「出问题了日志里什么都没有」。授权**拒绝**和**检查出错**各有自己的
+		//   事件（denied / check_failed，见下），排障该看那两条。
+		logger.Debug("Permission check",
 			zap.String("event", "casbin.permission.check"),
 			zap.String("user_id", userSubject),
 			zap.String("route", route),

@@ -7,6 +7,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/global/consts"
 	"uvplatform.com/uvp-gb28181/app/utils/common"
 	"uvplatform.com/uvp-gb28181/app/utils/logging"
+	"uvplatform.com/uvp-gb28181/app/utils/response"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -56,12 +57,17 @@ func logFailure(ctx *gin.Context, status int, err error) {
 // Fail 返回失败响应，支持可变参数：第一个参数为HTTP状态码（默认400）, 第二个参数为业务状态码, 第三个参数为响应数据
 func (c Common) Fail(ctx *gin.Context, msg string, err error, data ...interface{}) {
 	logFailure(ctx, failHTTPStatus(data), err)
+	// ⛔ 必须打这个标记：response.Fail 自己也会补一条（覆盖绕过本方法的 40 处直调），
+	//    不标记就会同一请求两条 operation_rejected。这里信息量更大（带 error 对象），
+	//    所以以本方法的日志为准。
+	response.MarkFailureLogged(ctx)
 	app.Response.Fail(ctx, msg, data...)
 }
 
 // FailAndAbort 失败并自动终止执行，无需手动 return ，支持可变参数：第一个参数为HTTP状态码（默认400）, 第二个参数为业务状态码, 第三个参数为响应数据
 func (c Common) FailAndAbort(ctx *gin.Context, msg string, err error, data ...interface{}) {
 	logFailure(ctx, failHTTPStatus(data), err)
+	response.MarkFailureLogged(ctx)
 	app.Response.Fail(ctx, msg, data...)
 	if err != nil {
 		ctx.Set("error", err)

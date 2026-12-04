@@ -68,6 +68,12 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 			fields = append(fields, code, zap.Bool("business_success", result.Success))
 			businessFailed = !result.Success
 		}
+		// 兜底：5xx 但没有走过 Fail/ErrorSystem 的埋点（有人直接 c.JSON(503, ...)
+		// 或 c.Status(500)）。至少把这个事实标出来，否则现场只看到一行
+		// http_status=500，连「原因压根没记」都判断不了。
+		if status >= http.StatusInternalServerError && !response.FailureLogged(c) {
+			fields = append(fields, zap.String("reason_code", "failure_not_logged"))
+		}
 		access := logger.Named("access")
 		switch {
 		case status >= http.StatusInternalServerError:
@@ -102,6 +108,9 @@ func CustomRecovery() gin.HandlerFunc {
 			if isBrokenConnection(value) || c.Writer.Written() {
 				return
 			}
+			// panic 这条已经带堆栈了，比「请求失败」信息量大得多；标记一下，
+			// 免得 response.ErrorSystem 再补一条同一请求的 operation_failed。
+			response.MarkFailureLogged(c)
 			response.ErrorSystem(c, "", nil)
 		}()
 		c.Next()
