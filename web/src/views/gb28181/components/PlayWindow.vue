@@ -670,31 +670,32 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
  *   `instance.recording` 读出来恒为 false、`recording` 事件也不发（实测就是这个现象：
  *   能开始录，但再点永远停不下来）。库自己的停止按钮没有这个问题。
  * ⛔ 库用**行内** `style.display` 在 `.easyplayer-record` / `.easyplayer-record-stop` 之间切，
- *   所以这里只改配色和图标，**不要**去动 display。
+ *   所以这里只改图标，**不要**去动 display。
+ *
+ * 视觉：不画底、不加框（加了像块胶囊，太扎眼），只把图标换成本来的相机形状并染红闪动 ——
+ * 库自带的是「相机 + 斜杠」，读起来像「禁止录制」。
  */
 .play-window .player :deep(.easyplayer-record-stop) {
   box-sizing: border-box;
   justify-content: center;
   width: 32px; /* 与录制按钮同宽（16px 图标 + 两侧 8px padding），切换时不抖 */
   padding: 0;
-  background: rgb(239 68 68 / 26%);
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgb(248 113 113 / 55%);
+  background: transparent;
 }
 
-/* 斜杠相机图标看着像「禁止录制」，换成呼吸的红点 = 正在录 */
+/* 藏掉「相机 + 斜杠」的位图图标 */
 .play-window .player :deep(.easyplayer-record-stop .easyplayer-icon-recordStop) {
   display: none;
 }
 
+/* 换成同一台相机（无斜杠），红色描边，靠透明度闪动 = 正在录 */
 .play-window .player :deep(.easyplayer-record-stop)::before {
-  width: 12px;
-  height: 12px;
-  margin: 2px 0; /* 撑到 16px，和控制栏其它图标同高 */
+  width: 16px;
+  height: 16px;
   content: "";
-  background: #f87171;
-  border-radius: 50%;
-  animation: uvp-record-pulse 1.6s ease-in-out infinite;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z'/%3E%3Ccircle cx='12' cy='13' r='4'/%3E%3C/svg%3E")
+    center / 16px 16px no-repeat;
+  animation: uvp-record-pulse 1.2s ease-in-out infinite;
 }
 
 @keyframes uvp-record-pulse {
@@ -704,7 +705,7 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   }
 
   50% {
-    opacity: 0.35;
+    opacity: 0.3;
   }
 }
 
