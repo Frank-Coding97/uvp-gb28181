@@ -171,6 +171,25 @@ func validSQLState(s string) bool {
 	return true
 }
 
+// credentialMetadataKey 判断一个已归一化（去分隔符、小写）的键名是否只是「关于凭证
+// 的元数据」而不是凭证本身。
+//
+// ⛔ 只看尾词，不看包含关系：password 本身、password_hash、secret_key、token_value
+// 都不在名单里，仍然打码；只有 *_source / *_kind / *_type / *_mode / *_name 这类
+// 描述性后缀才放行。
+func credentialMetadataKey(k string) bool {
+	for _, suffix := range [...]string{
+		"source", "kind", "type", "mode", "name", "count", "length",
+		"policy", "provider", "algorithm", "enabled", "present", "required",
+		"scheme", "label",
+	} {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func sensitiveKey(key string) bool {
 	// Field keys come from controlled call sites. Oversized names are opaque.
 	if len(key) > 128 {
@@ -190,6 +209,13 @@ func sensitiveKey(key string) bool {
 		n++
 	}
 	k := string(normalized[:n])
+	if credentialMetadataKey(k) {
+		// 名字里带 credential/token/password，但值是「哪个来源 / 什么类型 / 怎么配的」，
+		// 本身不是凭证。最典型的是 credential_source：它是注册鉴权日志里唯一的分叉
+		// （device = 该设备配了独立密码，platform = 用的是平台统一密码），擦掉它等于
+		// 把排障答案抹了 —— 线上 20 条全是这个误伤。
+		return false
+	}
 	// Check candidate starts in one pass instead of rescanning the whole key
 	// separately for every sensitive fragment. Normalization remains shared.
 	for i := 0; i < len(k); i++ {
