@@ -3,6 +3,7 @@ package setup
 import (
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 )
 
@@ -11,8 +12,27 @@ type ValidationError struct {
 	cause  error
 }
 
+// Error 同时给出字段名与原因。
+//
+// ⛔ 别退回「只报字段数量」：这条字符串是**日志里唯一能看到的内容**
+// （controllers.Common.Fail → logging.Error，只取 err.Error()，
+// Fields map 只进了 HTTP 响应体）。只打数量时，现场从日志永远分不清是哪个
+// 字段不合格，只能让用户开 F12 抓响应体才能继续查。
+// 排序是必须的：map 遍历顺序随机，不排的话同样一组错误在日志里每次都不一样。
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("invalid SIP configuration: %d field(s)", len(e.Fields))
+	if len(e.Fields) == 0 {
+		return "invalid SIP configuration"
+	}
+	keys := make([]string, 0, len(e.Fields))
+	for field := range e.Fields {
+		keys = append(keys, field)
+	}
+	sort.Strings(keys)
+	details := make([]string, 0, len(keys))
+	for _, field := range keys {
+		details = append(details, field+"="+e.Fields[field])
+	}
+	return fmt.Sprintf("invalid SIP configuration: %d field(s): %s", len(e.Fields), strings.Join(details, "; "))
 }
 
 func (e *ValidationError) Unwrap() error { return e.cause }
@@ -25,22 +45,22 @@ func (e *ValidationError) Unwrap() error { return e.cause }
 func ValidateSIPConfigRequest(req SaveSIPConfigRequest, hasExistingPassword bool, requirement MediaAddressRequirement) error {
 	fields := make(map[string]string)
 	if !req.DeploymentMode.Valid() {
-		fields["deploymentMode"] = "must be lan or public"
+		fields["deploymentMode"] = "必须是局域网（lan）或公网（public）"
 	}
 	if !validIPv4(req.ListenIP, true) {
-		fields["listenIp"] = "must be a valid IPv4 address"
+		fields["listenIp"] = "必须是合法的 IPv4 地址"
 	}
 	allowDynamicAdvertise := req.DeploymentMode == DeploymentLAN && req.ListenIP == wildcardIPv4 && req.AdvertiseIP == ""
 	if !allowDynamicAdvertise && !validIPv4(req.AdvertiseIP, false) {
-		fields["advertiseIp"] = "must be a concrete non-loopback IPv4 address"
+		fields["advertiseIp"] = "必须填写具体 IPv4 地址（不能是 0.0.0.0 或 127.x 回环地址）"
 	}
 	// Hook IP：留空是否可接受见 requirement；填了就必须是具体 IP（不是域名、不是通配）。
 	if strings.TrimSpace(req.HookIP) == "" {
 		if requirement.HookIP {
-			fields["hookIp"] = "is required:当前监听网卡无法自动推断出可用地址,请手填 ZLMediaKit 能回调到的地址"
+			fields["hookIp"] = "必填：当前监听网卡无法自动推断出可用地址，请手填 ZLMediaKit 能回调到的地址"
 		}
 	} else if !validMediaIP(req.HookIP) {
-		fields["hookIp"] = "must be a concrete IP address"
+		fields["hookIp"] = "必须是具体的 IPv4 地址（不能是域名或 0.0.0.0）"
 	}
 	// SDP IP是设备往回推RTP 的目标地址。留空**只在能推断出兜底地址时**才允许
 	// （局域网跟随选中网卡、公网跟随公网接入 IP），且填了值就必须是设备可达的具体地址。
@@ -61,25 +81,25 @@ func ValidateSIPConfigRequest(req SaveSIPConfigRequest, hasExistingPassword bool
 	// Stream IP：留空是否可接受见 requirement；填了就必须是 IP 或域名。
 	if strings.TrimSpace(req.StreamIP) == "" {
 		if requirement.StreamIP {
-			fields["streamIp"] = "is required:当前监听网卡无法自动推断出可用地址,请手填播放地址"
+			fields["streamIp"] = "必填：当前监听网卡无法自动推断出可用地址，请手填播放地址"
 		}
 	} else if !validMediaHost(req.StreamIP) {
-		fields["streamIp"] = "must be an IP address or domain without scheme, port or path"
+		fields["streamIp"] = "必须是不带协议、端口和路径的 IP 或域名"
 	}
 	if req.Port < 1 || req.Port > 65535 {
-		fields["port"] = "must be between 1 and 65535"
+		fields["port"] = "必须在 1 到 65535 之间"
 	}
 	if len(req.ServerID) != 20 || !asciiDigits(req.ServerID) {
-		fields["serverId"] = "must contain exactly 20 digits"
+		fields["serverId"] = "必须是 20 位数字"
 	}
 	if len(req.Domain) != 10 || !asciiDigits(req.Domain) {
-		fields["domain"] = "must contain exactly 10 digits"
+		fields["domain"] = "必须是 10 位数字"
 	}
 	var cause error
 	if req.Password == nil {
 		// nil = 前端不改密码.只有首次配置 (hasExistingPassword=false) 时才要求必填.
 		if !hasExistingPassword {
-			fields["password"] = "is required"
+			fields["password"] = "必填"
 			cause = ErrSIPPasswordRequired
 		}
 	} else if reason := checkPasswordStrength(*req.Password); reason != "" {
@@ -231,22 +251,22 @@ func validMediaIP(value string) bool {
 func sdpIPRejectionReason(value string) string {
 	host := strings.TrimSpace(value)
 	if host == "" {
-		return "is required:设备按此地址回推RTP 流,不填则无法点播"
+		return "必填：设备按此地址回推 RTP 流，不填则无法点播"
 	}
 	if ip := net.ParseIP(host); ip != nil {
 		switch {
 		case ip.IsUnspecified():
-			return "must not be 0.0.0.0 or :: —设备无法向该地址回推RTP 流"
+			return "不能是 0.0.0.0 或 ::，设备无法向该地址回推 RTP 流"
 		case ip.IsLoopback():
-			return "must not be a loopback address such as 127.0.0.1 —设备会把RTP 推向平台自身,导致注册成功但没有画面"
+			return "不能是 127.0.0.1 这类回环地址，否则设备会把 RTP 推向平台自身，表现为注册成功但没有画面"
 		}
 		return ""
 	}
 	if len(strings.Split(strings.TrimSuffix(host, "."), ".")) < 2 {
-		return "must be an IP address or a resolvable domain, not a single host label such as a container name —设备无法解析该名称"
+		return "必须是 IP 或可解析的域名，不能只写主机名（如容器名），设备无法解析"
 	}
 	if !validMediaHost(host) {
-		return "must be an IP address or domain without scheme, port or path"
+		return "必须是不带协议、端口和路径的 IP 或域名"
 	}
 	return ""
 }

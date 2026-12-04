@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -116,4 +117,31 @@ func TestValidateSIPConfigRequest_PortBoundaries(t *testing.T) {
 		req.Port = port
 		require.NoError(t, ValidateSIPConfigRequest(req, false, MediaAddressRequirement{SDPIP: true}))
 	}
+}
+
+// 这条 Error() 字符串是**日志里唯一能看到的内容**：
+// controllers.Common.Fail → logging.Error 只取 err.Error()，Fields map 只进 HTTP 响应体。
+// 只报「N 个字段不合格」的话，现场从日志永远分不清是哪个字段，只能让用户开 F12 抓响应体。
+func TestValidationErrorNamesEveryFieldInStableOrder(t *testing.T) {
+	err := &ValidationError{Fields: map[string]string{
+		"streamIp":    "必填：请手填播放地址",
+		"advertiseIp": "必须填写具体 IPv4 地址",
+	}}
+	message := err.Error()
+	require.Contains(t, message, "2 field(s)")
+	require.Contains(t, message, "advertiseIp=必须填写具体 IPv4 地址")
+	require.Contains(t, message, "streamIp=必填：请手填播放地址")
+	// 不排序的话 map 遍历顺序随机，同一组错误在日志里每次文本都不同，没法比对。
+	require.Less(t, strings.Index(message, "advertiseIp"), strings.Index(message, "streamIp"))
+}
+
+func TestValidationErrorFromValidationCarriesResolvedFieldName(t *testing.T) {
+	password := "Sec12345Aa!!"
+	request := validSaveRequest(&password)
+	request.ListenIP = "192.168.1.10"
+	request.AdvertiseIP = ""
+	err := ValidateSIPConfigRequest(request, false, MediaAddressRequirement{SDPIP: true})
+	var validation *ValidationError
+	require.ErrorAs(t, err, &validation)
+	require.Contains(t, err.Error(), "advertiseIp=", "日志必须能看出是哪个字段不合格")
 }

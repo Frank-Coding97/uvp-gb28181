@@ -108,7 +108,42 @@ function initialForm(): SipSetupForm {
   };
 }
 
+// 后端校验失败的字段名 → 界面上那一行的叫法。
+//
+// ⛔ 后端返回的是 SaveSIPConfigRequest 的 JSON 字段名（camelCase），直接甩给
+//    现场等于让人自己去猜「advertiseIp 到底是哪个框」；而 advertiseIp 在界面上
+//    恰恰是**不显示**的（向导里只让填三个媒体地址）。所以必须映射。
+const SIP_FIELD_LABELS: Record<string, string> = {
+  deploymentMode: "部署方式",
+  listenIp: "监听地址",
+  advertiseIp: "平台访问地址",
+  hookIp: "平台回调地址",
+  sdpIp: "设备推流地址",
+  streamIp: "播放地址",
+  port: "SIP 端口",
+  serverId: "SIP 平台 ID",
+  domain: "SIP 域",
+  password: "SIP 密码"
+};
+
+// 后端 400 时把逐个字段的原因放在响应体 data.fields 里，HTTP 层只弹外层 message，
+// 抛给页面的仍是 axios 原文「Request failed with status code 400」——
+// 现场因此只能看到两句没有信息量的话，看不出是哪个输入框不合格。
+function describeValidationFields(error: unknown): string {
+  const fields = (error as { response?: { data?: { data?: { fields?: unknown } } } })?.response?.data?.data?.fields;
+  if (!fields || typeof fields !== "object") return "";
+  return Object.entries(fields as Record<string, unknown>)
+    .filter(([, reason]) => typeof reason === "string" && reason)
+    .map(([field, reason]) => `${SIP_FIELD_LABELS[field] ?? field}：${String(reason)}`)
+    .join("；");
+}
+
 function errorText(error: unknown): string {
+  const described = describeValidationFields(error);
+  if (described) return `配置校验未通过 —— ${described}`;
+  // 没有字段明细时用后端 message：比 axios 的英文原文有用得多。
+  const message = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+  if (typeof message === "string" && message) return message;
   return error instanceof Error ? error.message : "请求失败";
 }
 

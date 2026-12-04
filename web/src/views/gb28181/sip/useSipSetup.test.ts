@@ -96,6 +96,38 @@ describe("useSipSetup", () => {
     expect(setup.error.value).toBe("network down");
   });
 
+  // ⛔⛔ 后端 400 时把逐字段原因放在响应体 data.fields 里；HTTP 层只弹了外层 message，
+  // 抛给页面的仍是 axios 原文「Request failed with status code 400」。
+  // 现场看到的就是两句没有信息量的话，谁也定位不到是哪个输入框。这里锁住「翻成人话」。
+  it("surfaces per-field validation reasons instead of the raw axios status text", async () => {
+    const rejection = Object.assign(new Error("Request failed with status code 400"), {
+      response: {
+        status: 400,
+        data: {
+          code: 1,
+          message: "SIP 配置校验失败",
+          data: { fields: { advertiseIp: "必须填写具体 IPv4 地址（不能是 0.0.0.0 或 127.x 回环地址）" } }
+        }
+      }
+    });
+    const setup = useSipSetup(fakeApi({ save: vi.fn().mockRejectedValue(rejection) }));
+    setup.form.deploymentMode = "lan";
+    await expect(setup.save()).rejects.toThrow();
+    expect(setup.error.value).toContain("平台访问地址");
+    expect(setup.error.value).toContain("必须填写具体");
+    expect(setup.error.value).not.toContain("Request failed with status code");
+  });
+
+  it("falls back to the backend message when the rejection carries no field details", async () => {
+    const rejection = Object.assign(new Error("Request failed with status code 500"), {
+      response: { status: 500, data: { code: 1, message: "保存 SIP 配置失败", data: null } }
+    });
+    const setup = useSipSetup(fakeApi({ save: vi.fn().mockRejectedValue(rejection) }));
+    setup.form.deploymentMode = "lan";
+    await expect(setup.save()).rejects.toThrow();
+    expect(setup.error.value).toBe("保存 SIP 配置失败");
+  });
+
   it("exposes saving state so callers can suppress duplicate submits", async () => {
     type SaveResponse = Awaited<ReturnType<SipSetupApi["save"]>>;
     let resolveRequest!: (value: SaveResponse) => void;
