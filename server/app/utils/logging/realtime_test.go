@@ -167,12 +167,28 @@ func TestRealtimeConsoleIncludesSanitizedFieldsAndStack(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestRealtimeMessageRedactsSecretsAndURLQuery(t *testing.T) {
-	event, ok := buildRealtimeEvent("i", zapcore.Entry{Time: time.Now(), Level: zapcore.InfoLevel, Message: "authorization: Bearer abc token=xyz url=https://example.test/live?token=secret&x=1"}, []zap.Field{zap.String("event", "gb28181.play.started")}, false)
+// ⛔ 反向断言，别改回去：实时流**不再**对 message 正文做二次脱敏。
+// 落盘日志写的就是 entry.Message 原文，实时流多跑一遍正则会让「页面上看到的」
+// 和「日志文件里 grep 到的」不是同一条文本 —— 现场拿页面提示去搜文件永远搜不到。
+// 凭证本体仍由 sanitizeFields 按字段名拦截（见下一条用例）。
+func TestRealtimeMessageIsShownVerbatimLikeTheFileLog(t *testing.T) {
+	message := "手写登记失败 password=abc123 reason=SIP 401"
+	event, ok := buildRealtimeEvent("i", zapcore.Entry{Time: time.Now(), Level: zapcore.InfoLevel, Message: message}, []zap.Field{zap.String("event", "gb28181.register.failed")}, false)
 	require.True(t, ok)
-	require.NotContains(t, event.Message, "abc")
-	require.NotContains(t, event.Message, "secret")
-	require.Contains(t, event.Message, "[REDACTED]")
+	require.Equal(t, message, event.Message)
+}
+
+func TestRealtimeConsoleSkipsPerRequestPermissionCheck(t *testing.T) {
+	entry := zapcore.Entry{Time: time.Now(), Level: zapcore.DebugLevel}
+	_, ok := buildRealtimeEvent("i", entry, []zap.Field{zap.String("event", "casbin.permission.check")}, false)
+	require.False(t, ok, "逐请求的权限检查流水不进实时流")
+
+	// 拒绝与出错是排障要看的那两条，必须留下。
+	for _, event := range []string{"casbin.permission.denied", "casbin.permission.check_failed"} {
+		actual, ok := buildRealtimeEvent("i", entry, []zap.Field{zap.String("event", event)}, false)
+		require.True(t, ok, event)
+		require.Equal(t, event, actual.Event)
+	}
 }
 
 func TestRealtimeHubKeepsInstanceWithoutSnapshot(t *testing.T) {

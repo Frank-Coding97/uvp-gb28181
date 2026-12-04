@@ -154,7 +154,12 @@ func (h *EventHub) Publish(e RealtimeEvent) {
 	for _, value := range []*string{&e.Level, &e.Module, &e.Event, &e.Stage, &e.Outcome, &e.RequestID, &e.OperationID, &e.CorrelationID, &e.DeviceID, &e.ChannelID, &e.NodeID, &e.StreamID, &e.CallID, &e.ReasonCode} {
 		*value = clipRealtimeValue(*value)
 	}
-	e.Message = redactRealtimeMessage(e.Message)
+	// ⛔ 这里**不再**对 message 做二次脱敏（2026-12-04 按现场要求去掉）。
+	//   原因：落盘日志（file / stdout）本来就是 entry.Message 原样写到磁盘的，
+	//   只有实时流这一路额外跑了一遍正则，于是「页面上看到的」和「日志文件里
+	//   grep 到的」不是同一条文本 —— 现场拿页面上的提示去 grep 文件永远搜不到，
+	//   这比泄露更耽误事。凭证本体由 sanitizeFields 在写入口按**字段名**拦截
+	//   （password / token / secret 等仍是 [REDACTED]），message 正文放行。
 	var cut bool
 	e.Message, cut = clipJSON(e.Message, maxRealtimeMessage)
 	e.Truncated = e.Truncated || cut
@@ -284,21 +289,8 @@ func clipRealtimeValue(value string) string {
 }
 
 var (
-	realtimeSecretPattern = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*(?:bearer\s+)?|bearer\s+|(?:token|access_token|secret|password|cookie|hook[_-]?key|zlm[_-]?secret)\s*[:=]\s*)([^\s,;]+)`)
-	realtimeURLPattern    = regexp.MustCompile(`https?://[^\s]+`)
+	realtimeURLPattern = regexp.MustCompile(`https?://[^\s]+`)
 )
-
-func redactRealtimeMessage(message string) string {
-	message = realtimeSecretPattern.ReplaceAllString(message, `$1=[REDACTED]`)
-	return realtimeURLPattern.ReplaceAllStringFunc(message, func(raw string) string {
-		trailing := ""
-		for len(raw) > 0 && strings.ContainsRune(".,);]}", rune(raw[len(raw)-1])) {
-			trailing = string(raw[len(raw)-1]) + trailing
-			raw = raw[:len(raw)-1]
-		}
-		return redactRealtimeURL(raw) + trailing
-	})
-}
 
 func buildRealtimeEvent(instance string, entry zapcore.Entry, fields []zap.Field, suppressRoutineAccess bool) (RealtimeEvent, bool) {
 	if suppressRoutineAccess && isRoutineAccessLog(entry) {
@@ -312,6 +304,15 @@ func buildRealtimeEvent(instance string, entry zapcore.Entry, fields []zap.Field
 	if event == "" {
 		event = "legacy.log"
 		m.Fields["event"] = event
+	}
+	// 逐请求的权限检查流水不进实时流：它**每个请求一条**、内容彼此等价，
+	// 只会把 2000 条的环形缓冲冲干净（现场导出的 117 行里 52 行是它，
+	// 另有 43 行是同一个重复告警 —— 真正要看的那条被这两种噪声埋掉，
+	// 这就是「出了问题在实时日志里定位不出来」的主因）。
+	// 落盘日志照旧全量保留；授权**拒绝**和**检查出错**各有自己的事件
+	// （casbin.permission.denied / check_failed），那两条不受影响。
+	if event == "casbin.permission.check" {
+		return RealtimeEvent{}, false
 	}
 	module := entry.LoggerName
 	outcome := ""
@@ -337,7 +338,7 @@ func buildRealtimeEvent(instance string, entry zapcore.Entry, fields []zap.Field
 	if outcomeValue == "" {
 		outcomeValue = outcome
 	}
-	return RealtimeEvent{InstanceID: instance, OccurredAt: occurred, ObservedAt: time.Now(), Level: entry.Level.String(), Module: clipRealtimeValue(module), Event: clipRealtimeValue(event), Stage: clipRealtimeValue(stageValue), Outcome: clipRealtimeValue(outcomeValue), RequestID: clipRealtimeValue(realtimeStringAny(m.Fields, "request_id", "requestId")), OperationID: clipRealtimeValue(realtimeStringAny(m.Fields, "operation_id", "operationId")), CorrelationID: clipRealtimeValue(realtimeStringAny(m.Fields, "correlation_id", "correlationId")), DeviceID: clipRealtimeValue(realtimeStringAny(m.Fields, "device_id", "deviceId")), ChannelID: clipRealtimeValue(realtimeStringAny(m.Fields, "channel_id", "channelId")), NodeID: clipRealtimeValue(realtimeStringAny(m.Fields, "node_id", "nodeId")), StreamID: clipRealtimeValue(realtimeStringAny(m.Fields, "stream_id", "streamId", "stream")), CallID: clipRealtimeValue(realtimeStringAny(m.Fields, "call_id", "callId")), ReasonCode: clipRealtimeValue(realtimeStringAny(m.Fields, "reason_code", "reasonCode")), DurationMs: realtimeDuration(m.Fields), Message: redactRealtimeMessage(entry.Message), Fields: m.Fields, Stack: entry.Stack}, true
+	return RealtimeEvent{InstanceID: instance, OccurredAt: occurred, ObservedAt: time.Now(), Level: entry.Level.String(), Module: clipRealtimeValue(module), Event: clipRealtimeValue(event), Stage: clipRealtimeValue(stageValue), Outcome: clipRealtimeValue(outcomeValue), RequestID: clipRealtimeValue(realtimeStringAny(m.Fields, "request_id", "requestId")), OperationID: clipRealtimeValue(realtimeStringAny(m.Fields, "operation_id", "operationId")), CorrelationID: clipRealtimeValue(realtimeStringAny(m.Fields, "correlation_id", "correlationId")), DeviceID: clipRealtimeValue(realtimeStringAny(m.Fields, "device_id", "deviceId")), ChannelID: clipRealtimeValue(realtimeStringAny(m.Fields, "channel_id", "channelId")), NodeID: clipRealtimeValue(realtimeStringAny(m.Fields, "node_id", "nodeId")), StreamID: clipRealtimeValue(realtimeStringAny(m.Fields, "stream_id", "streamId", "stream")), CallID: clipRealtimeValue(realtimeStringAny(m.Fields, "call_id", "callId")), ReasonCode: clipRealtimeValue(realtimeStringAny(m.Fields, "reason_code", "reasonCode")), DurationMs: realtimeDuration(m.Fields), Message: entry.Message, Fields: m.Fields, Stack: entry.Stack}, true
 }
 
 func redactRealtimeURL(raw string) string {
