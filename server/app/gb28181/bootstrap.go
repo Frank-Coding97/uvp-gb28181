@@ -1160,12 +1160,26 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 	var playAuthorization *playauth.AuthorizationService
 	// The same UAC owns this worker through ShutdownPlaybackIntents. Do not
 	// create a second runner/stop owner or cancel it when assembly returns.
+	// ⛔ 这个回调是**每秒一次**的巡检结果，不是一次操作的结果。未结清往往持续几小时甚至
+	//    几天（等设备应答、等旧进程退出），直接 Error 就是每秒一条：现场 36 分钟攒了
+	//    1718 条同文本 ERROR，占该日志全部事件的三分之一，把真故障全淹了。
+	//    走 Repeats：首次一条、之后每分钟一条（带 suppressed_count）、恢复一条。
+	playbackRecoveryRepeat := logging.RepeatKey{Component: "gb28181", Event: playbackRecoveryIncompleteEvent}
 	if _, err := srv.UAC().StartPlaybackRecovery(context.Background(),
 		playauth.NewDeviceCleanupStore(deviceDB), deviceIntents, deviceOperations,
 		func(_ uac.PlaybackRecoveryTick, err error) {
-			if err != nil {
-				app.ZapLog.Error("持久回放恢复尚未完成", zap.String("event", "gb28181.lifecycle.playback_recovery_incomplete"), zap.Error(err))
+			repeats := appLogRepeats()
+			if err == nil {
+				if repeats != nil {
+					repeats.Recovered(playbackRecoveryRepeat)
+				}
+				return
 			}
+			if repeats != nil {
+				repeats.Fail(playbackRecoveryRepeat, err)
+				return
+			}
+			app.ZapLog.Error("持久回放恢复尚未完成", zap.String("event", playbackRecoveryIncompleteEvent), zap.Error(err))
 		}); err != nil {
 		return fmt.Errorf("装配持久回放恢复失败: %w", err)
 	}
