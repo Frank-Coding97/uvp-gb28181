@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 	"uvplatform.com/uvp-gb28181/app/global/app"
@@ -75,6 +76,23 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 			fields = append(fields, zap.String("reason_code", "failure_not_logged"))
 		}
 		access := logger.Named("access")
+		// SSE 长连接不能用 slow_request 判：它本来就要开到用户离开页面为止。
+		// 补上超时豁免之后，一条正常的流能跑几十分钟甚至几小时 —— 按 1 秒阈值
+		// 打 WARN 等于把「一切都正常」写成满屏告警，真慢请求反而淹没了。
+		//
+		// 所以正常收尾按 Info + `sse_closed` 记。注意 access 模块的默认级别是
+		// **warn**（logging/config.go:28）⇒ 默认配置下这条根本不输出，日志干净；
+		// 现场要追"这条流开了多久"时把 logs.modules.access 调到 info 就有。
+		// 失败（>=4xx）仍按 Warn，不能因为"它是 SSE"就把异常一起静音。
+		if isEventStreamResponse(c.Writer) {
+			fields = append(fields, zap.String("reason_code", "sse_closed"))
+			if status >= http.StatusBadRequest {
+				access.Warn("HTTP request completed", fields...)
+				return
+			}
+			access.Info("HTTP request completed", fields...)
+			return
+		}
 		switch {
 		case status >= http.StatusInternalServerError:
 			access.Error("HTTP request completed", fields...)
@@ -87,6 +105,14 @@ func RequestLogging(root *zap.Logger) gin.HandlerFunc {
 			return
 		}
 	}
+}
+
+// isEventStreamResponse 判断这次响应是不是 SSE。
+//
+// ⛔ 只能看响应头，不能看路径：告警那条 SSE 与「列表查询」共用同一条路由
+// （`?stream=1` 分流），路径区分不出来。
+func isEventStreamResponse(w gin.ResponseWriter) bool {
+	return strings.Contains(w.Header().Get("Content-Type"), "text/event-stream")
 }
 
 // CustomRecovery captures the original panic stack before returning to access
