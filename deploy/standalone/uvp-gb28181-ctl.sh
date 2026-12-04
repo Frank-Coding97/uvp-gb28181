@@ -2255,6 +2255,156 @@ resolve_nginx_worker() {
   return 1
 }
 
+# --------------------------------------- nginx 静态目录可达性（阶段 1）----
+# ⛔⛔ 背景（2026-12-04 客户现场，Ubuntu 24）：包解压在 /root/work/uvp/... 下，
+#   而 /root 默认 drwx------，nginx 的 worker 却是 nobody:nogroup ⇒ **连路径都
+#   穿不过**，浏览器打开只有 403 白页（logs/nginx-error.log 满屏
+#   `stat(.../resource/public/) failed (13: Permission denied)`）。
+#   最坑的是 status 只验「进程在跑 + 端口在听」⇒ 全绿却打不开，客户只能看到 403。
+#   ⇒ 阶段 1 就验「worker 身份到底看不看得见首页」，能修的就地修。
+# ⛔ 与 check_updater_trusted_paths 同一个口径：**自己的地盘自己修，别人的只报**。
+#   「自己的」= 出问题那层的属主是 root（我们也是 root）。安装根一旦落在
+#   /home/<某人> 下，绝不去改别人的家目录 —— 那是比"装不上"严重得多的事故。
+# ⛔ 只加 other 的 **x**（穿越），绝不加 r（列目录），改完在启动输出里明说改了什么。
+
+# nginx_worker_run 以 nginx 运行账号执行一条命令。
+# 返回 0=命令成功；1=命令失败（正是要判的"看不见"）；2=无法降权（判不了）。
+# ⛔ 不用 `sudo -u`：绿色包目标机不保证装 sudo；setpriv/runuser 均为 util-linux 自带。
+nginx_worker_run() {
+  local pair u uid gid
+  pair="$(resolve_nginx_worker 2>/dev/null || true)"
+  [ -n "$pair" ] || return 1
+  read -r u _ <<<"$pair" || true
+  [ -n "$u" ] || return 1
+  uid="$(id -u "$u" 2>/dev/null || true)"
+  [ -n "$uid" ] || return 1
+  # worker 本身就是 root 时不存在"看不见"，不必降权（也不该降）。
+  if [ "$uid" = "0" ]; then "$@"; return $?; fi
+  gid="$(id -g "$u" 2>/dev/null || true)"
+  if command -v setpriv >/dev/null 2>&1; then
+    # ⛔ 先带 --clear-groups（等同 worker 的真实附加组环境）。CentOS 7 的
+    #   util-linux 2.23 没有这个开关 ⇒ 退一步只降 uid/gid。
+    if setpriv --reuid="$uid" --regid="${gid:-$uid}" --clear-groups "$@" 2>/dev/null; then
+      return 0
+    fi
+    if setpriv --reuid="$uid" --regid="${gid:-$uid}" "$@" 2>/dev/null; then
+      return 0
+    fi
+    return 1
+  fi
+  if command -v runuser >/dev/null 2>&1; then
+    runuser -u "$u" -- "$@" 2>/dev/null && return 0
+    return 1
+  fi
+  return 2
+}
+
+# nginx_first_untraversable <目录>：从 / 逐层往下，打印第一个 worker 穿不过的目录。
+# 返回 0=找到了（已打印）；1=每层都能穿；3=判不了（本机无法降权）。
+nginx_first_untraversable() {
+  local target="$1" rest acc="" part rc
+  rest="${target#/}"
+  while [ -n "$rest" ]; do
+    part="${rest%%/*}"
+    if [ "$part" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+    [ -n "$part" ] || continue
+    acc="$acc/$part"
+    rc=0
+    nginx_worker_run test -x "$acc" || rc=$?
+    case "$rc" in
+      0) ;;
+      2) return 3 ;;
+      *) printf '%s' "$acc"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+ensure_nginx_can_serve() {
+  local idx="$ACTIVE_ROOT/resource/public/index.html"
+  local tmpdir="$ROOT/nginx-temp"
+  local pair u rc layer owner tries=0 fixed_layers="|"
+
+  # 非 root 时没有"降权到 worker 再看一眼"的能力，硬判只会把一过性失败当成
+  # 权限不足 ⇒ 误 chmod / 误 fail。绿色包的正常部署都是 root，直接跳过。
+  [ "$(id -u)" = "0" ] || return 0
+  pair="$(resolve_nginx_worker 2>/dev/null || true)"
+  [ -n "$pair" ] || return 0
+  read -r u _ <<<"$pair" || true
+  [ -n "$u" ] || return 0
+
+  # ① 产物在不在 —— 这是另一类故障，别和权限混在一起报（两者都表现成 403）。
+  if [ ! -f "$idx" ]; then
+    det "前端页面缺失：${idx}"
+    det "原因：安装包解压不完整，或 current 指向的版本里没有前端产物。"
+    det "修法：重新完整解压安装包；升级过的先执行 ./uvp-gb28181-ctl.sh rollback。"
+    fail "前端静态文件不存在（nginx 会对所有页面请求回 403）"
+  fi
+
+  # ② 读得到就过；读不到就逐层找断点，把"我们自己的"那几层放开（只加 x）。
+  while [ "$tries" -lt 10 ]; do
+    rc=0
+    nginx_worker_run test -r "$idx" || rc=$?
+    [ "$rc" = "0" ] && break
+    if [ "$rc" = "2" ]; then
+      det "⚠️ 本机缺少 setpriv/runuser，无法以 ${u} 身份验证页面可读性，已跳过这项检查"
+      return 0
+    fi
+    layer="$(nginx_first_untraversable "$ACTIVE_ROOT/resource/public" || true)"
+    if [ -z "$layer" ]; then
+      # 路径全通 ⇒ 只剩文件自己的权限位（tar 还原成 0600 之类）。
+      if chmod o+r "$idx" 2>/dev/null; then
+        det "已放开前端文件读权限（${idx}）"
+      fi
+      tries=$((tries + 1))
+      continue
+    fi
+    # 同一层修过还是不通 ⇒ 不是权限位的问题（ACL / chattr / 只读挂载），别再循环。
+    case "$fixed_layers" in
+      *"|${layer}|"*) break ;;
+    esac
+    owner="$(stat -c '%u' "$layer" 2>/dev/null || stat -f '%u' "$layer" 2>/dev/null || true)"
+    # 属主不是 root（如 /home/<某人>）= 别人的目录，不动手，交给下面报错。
+    [ "$owner" = "0" ] || break
+    if chmod o+x "$layer" 2>/dev/null; then
+      det "已为 nginx 放开目录穿越权限（${layer}）：只加 x 位，未放开目录浏览"
+    fi
+    fixed_layers="${fixed_layers}${layer}|"
+    tries=$((tries + 1))
+  done
+
+  rc=0
+  nginx_worker_run test -r "$idx" || rc=$?
+  if [ "$rc" != "0" ]; then
+    layer="$(nginx_first_untraversable "$ACTIVE_ROOT/resource/public" || true)"
+    det "原因：nginx 以 ${u} 身份运行，但读不到前端页面。"
+    if [ -n "$layer" ]; then
+      det "      卡在目录：${layer}（该层对其他人没有 x 位，worker 穿不过去）"
+      det "      修法：chmod o+x ${layer}，然后重新执行本脚本。"
+    else
+      det "      路径可穿越，但文件本身不可读：${idx}"
+      det "      修法：chmod o+r ${idx}，然后重新执行本脚本。"
+    fi
+    if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ]; then
+      det "      ⚠️ 本机 SELinux=Enforcing：上面改完仍 403 就是文件标签问题，执行"
+      det "         chcon -R -t httpd_sys_content_t ${ACTIVE_ROOT}/resource/public"
+    fi
+    fail "nginx 运行账号读不到前端页面（网页会一直 403，但 status 仍报「运行中」）"
+  fi
+
+  ok "前端页面对 nginx 运行账号可读（${u}）"
+
+  # ③ 抓拍/录像上传经 nginx-temp 落盘，worker 必须进得去。首次启动时它还没建
+  #   （render_nginx_conf 才创建），所以只在已存在时验，不因此报错。
+  if [ -d "$tmpdir" ]; then
+    rc=0
+    nginx_worker_run test -x "$tmpdir" || rc=$?
+    if [ "$rc" != "0" ] && chmod o+x "$tmpdir" 2>/dev/null; then
+      det "已放开 nginx 临时目录穿越权限（${tmpdir}）：抓拍/录像上传依赖它"
+    fi
+  fi
+}
+
 # render_nginx_conf 从模板生成实际配置：把 @ROOT@ / @BACKEND_PORT@ / 端口
 # 替换成真实值。
 #
@@ -3098,6 +3248,11 @@ case "${1:-start}" in
     #   config/，任一层对同组/其他人可写就起不来。放在阶段 3 才炸的话，
     #   用户白等一轮建表（114 张表 · 315 个索引），报错还只有一句英文。
     check_updater_trusted_paths
+    # ⛔⛔ nginx 的 worker 是 nobody，而安装根完全可能落在 /root（或任何 700 的
+    #   上级目录）下 ⇒ 进程起得来、端口也在听，但**任何页面请求都是 403**
+    #   （2026-12-04 客户现场，status 全绿）。与上面同一个理由：放在阶段 1，
+    #   能就地修的（自己的目录）直接修好，别让客户最后只看见一个 403 白页。
+    ensure_nginx_can_serve
 
     log "阶段 2/3 · 初始化数据与配置"
     # ⛔ 必须先建库再起 Redis/后端：后端启动时会立刻查库，
