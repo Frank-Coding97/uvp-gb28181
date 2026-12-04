@@ -1043,6 +1043,15 @@ function keepaliveIntervalText(seconds?: number) {
   return s === 0 ? `${m} 分钟` : `${m} 分 ${s} 秒`;
 }
 /**
+ * 能不能「返回设备列表」。
+ *
+ * ⛔ 判据是**快照**，不是 `deviceIdFilter`：从左侧设备树直接点进通道时也会带设备筛选，
+ *   但那时没有可恢复的列表现场（页码、关键词、目录展开全都丢了），给个「返回」反而会
+ *   把人送到一个意料之外的视图。只有双击下钻这条路才存了快照。
+ */
+const canReturnToDeviceList = computed(() => assetKind.value === "channel" && Boolean(deviceListReturnSnapshot.value));
+
+/**
  * 进入「某台设备的通道」之前统一做两件事：记住设备列表现场、清掉列表残留的搜索/状态筛选。
  *
  * ⛔ 卡片/表格入口和左侧设备树入口必须共用这一份 —— 只给卡片入口留快照，两条路的表现就不一样：
@@ -1117,6 +1126,23 @@ async function returnToDeviceList() {
   selectedRowKeys.value = [...snapshot.selectedRowKeys];
   await Promise.all([refreshMainData(), refreshStats()]);
 }
+
+/**
+ * Esc 返回设备列表（和浏览器/网盘那套「退一层」的肌肉记忆对齐）。
+ *
+ * ⛔ 三种情况必须让路，否则「按 Esc 收弹窗 / 退出输入法」会顺手把人踢回列表：
+ *   焦点在输入框（用户是在放弃这次输入）、有弹窗或抽屉开着（它们自己吃 Esc）、
+ *   地图选点中（那边 Esc 是「取消选点」）。
+ */
+function handleBackKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape" || !canReturnToDeviceList.value) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest("input, textarea, [contenteditable='true']")) return;
+  if (document.querySelector(".arco-modal, .arco-drawer")) return;
+  if (mapCenterPicking.value) return;
+  void returnToDeviceList();
+}
+
 function deviceSummary(device: DeviceVO): DirectoryDevice {
   return {
     id: device.id,
@@ -3743,6 +3769,8 @@ onMounted(async () => {
   window.addEventListener("keydown", focusKeyword);
   // 选点态的 Enter/Esc：作用是"确认/放弃挑好的点"，和上面那个 `keydown` 不冲突（各管各的标志位）。
   window.addEventListener("keydown", handleMapCenterPickKeydown);
+  // Esc 退一层：只在「双击下钻进来的通道视图」里生效，内部自己判条件。
+  window.addEventListener("keydown", handleBackKeydown);
   if (returnSnapshot?.selectedDeviceId && navigationMode.value === "device" && canViewDevices.value) {
     try {
       const restored = await getDevice(returnSnapshot.selectedDeviceId);
@@ -3777,6 +3805,7 @@ onUnmounted(() => {
   closeCatalogRefreshProgress();
   window.removeEventListener("keydown", focusKeyword);
   window.removeEventListener("keydown", handleMapCenterPickKeydown);
+  window.removeEventListener("keydown", handleBackKeydown);
   cancelKeywordSearch();
   stopAutoRefresh();
   if (ringAnimFrame !== null) cancelAnimationFrame(ringAnimFrame);
@@ -3998,6 +4027,13 @@ onUnmounted(() => {
             </p>
           </div>
           <div v-if="selectedDevice" class="device-context-actions" role="group" aria-label="设备操作">
+            <!-- 双击下钻进来才有「回去」可言。放在操作组第一格而不是标题左边：
+                 窄屏下整组会换行并整体缩进，多插一个独立元素会把这套对齐顶歪。 -->
+            <a-tooltip v-if="canReturnToDeviceList" content="返回设备列表（Esc）" position="bottom">
+              <a-button size="small" class="device-action tone-back" data-testid="device-back-btn" @click="returnToDeviceList"
+                ><ArrowLeft :size="14" />返回设备列表</a-button
+              >
+            </a-tooltip>
             <a-button size="small" class="device-action tone-view" @click="openDevice(selectedDevice)"
               ><Eye :size="14" />设备详情</a-button
             >
@@ -4084,8 +4120,8 @@ onUnmounted(() => {
         <div v-if="hintVisible && canViewDevices" class="dblclick-hint">
           <Info :size="14" class="dblclick-hint__icon" aria-hidden="true" />
           <p>
-            双击<b>设备卡片</b>进入它的通道，双击<b>通道</b>直接播放
-            <span class="dblclick-hint__aside">比先点按钮再选快一步</span>
+            双击<b>设备列表</b>或<b>卡片</b>的空白处进入通道，双击<b>通道</b>的空白处直接播放
+            <span class="dblclick-hint__aside">比逐行找按钮快一步</span>
           </p>
           <button class="dblclick-hint__close" type="button" aria-label="关闭提示" @click="dismissHint">
             <X :size="12" />
@@ -5944,6 +5980,13 @@ onUnmounted(() => {
   align-items: center;
   min-width: 0;
   padding: 8px 0 16px;
+}
+
+/*
+ * 「返回设备列表」用中性的次级色：它是导航、不是操作，别和「设备详情」抢注意力。
+ */
+.device-context-actions :deep(.device-action.tone-back) {
+  --action-color: var(--uvp-text-secondary);
 }
 .workspace-context-icon {
   display: grid;

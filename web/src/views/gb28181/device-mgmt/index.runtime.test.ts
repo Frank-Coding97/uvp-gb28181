@@ -817,7 +817,14 @@ describe("device-mgmt round-2 修复回归", () => {
     await wrapper.get('[data-testid="select-device-a"]').trigger("click");
     await flushPromises();
     const actions = wrapper.get(".device-context-actions");
-    expect(actions.findAll(".device-action").map(button => button.text())).toEqual(["设备详情", "刷新目录", "运行监控", "更多"]);
+    // 首项是「返回设备列表」：从树/卡片/表格进到某台设备的通道时都会留快照，所以它常驻在第一格。
+    expect(actions.findAll(".device-action").map(button => button.text())).toEqual([
+      "返回设备列表",
+      "设备详情",
+      "刷新目录",
+      "运行监控",
+      "更多"
+    ]);
     expect(actions.find('[aria-label="设备更多操作"]').exists()).toBe(true);
     expect(actions.findAll("button:not(.device-action)").map(button => button.text())).toEqual([
       "订阅管理",

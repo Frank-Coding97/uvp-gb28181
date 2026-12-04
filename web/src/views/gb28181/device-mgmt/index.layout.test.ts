@@ -429,10 +429,10 @@ describe("双击操作提示（替换原 8 步新手引导）", () => {
     expect(source).not.toContain("data-guide");
   });
 
-  it("一条提示讲清两个双击动作", () => {
+  it("一条提示讲清两个双击动作（列表和卡片都算，点在空白处）", () => {
     expect(hasMarkup(source, 'class="dblclick-hint"')).toBe(true);
-    expect(source).toContain("双击<b>设备卡片</b>进入它的通道");
-    expect(source).toContain("双击<b>通道</b>直接播放");
+    expect(source).toContain("双击<b>设备列表</b>或<b>卡片</b>的空白处进入通道");
+    expect(source).toContain("双击<b>通道</b>的空白处直接播放");
   });
 
   it("能关掉，也能从工具栏叫回来", () => {
@@ -444,5 +444,25 @@ describe("双击操作提示（替换原 8 步新手引导）", () => {
 
   it("地图视角不显示（那里没有卡片可双击）", () => {
     expect(source).toContain(".content-pane.content-pane-map > .dblclick-hint");
+  });
+});
+
+describe("从通道回到设备列表", () => {
+  // 老板 2026-12-04：双击进了通道以后不好回去 —— 原来只有筛选行里那个「所属设备」chip，
+  // 长得像筛选项，没人认得是返回。改成标题旁一个显式按钮 + Esc。
+  it("下钻后给一个显式返回按钮，并且只在有快照时出现", () => {
+    expect(source).toContain('data-testid="device-back-btn"');
+    expect(source).toContain("返回设备列表");
+    // ⛔ 判据必须是快照：只有双击下钻才存得下可恢复的现场
+    expect(source).toMatch(/canReturnToDeviceList = computed\(\(\) =>[^)]*deviceListReturnSnapshot\.value/);
+  });
+
+  it("Esc 也能退回，但要让路给输入框、弹窗和地图选点", () => {
+    expect(source).toContain("handleBackKeydown");
+    expect(source).toContain('window.addEventListener("keydown", handleBackKeydown)');
+    expect(source).toContain('window.removeEventListener("keydown", handleBackKeydown)');
+    for (const guard of ["input, textarea, [contenteditable='true']", ".arco-modal, .arco-drawer", "mapCenterPicking.value"]) {
+      expect(source, `Esc 缺守卫：${guard}`).toContain(guard);
+    }
   });
 });
