@@ -496,6 +496,14 @@ describe("通道页双击空白返回设备列表", () => {
     expect(source).not.toContain('".arco-table"');
   });
 
+  it("第二下 mousedown 要吃掉默认行为，否则返回后留下整卡选中", () => {
+    expect(source).toContain('@mousedown="onContentMousedown"');
+    expect(source).toContain("function onContentMousedown");
+    // ⛔ 只挡第二下：第一下还要负责搜索框失焦、拖滚动条
+    expect(source).toContain("if (event.detail < 2 || !canReturnToDeviceList.value");
+    expect(source).toContain("event.preventDefault();");
+  });
+
   it("提示条在通道页改口，告诉用户双击空白能回去", () => {
     expect(source).toContain("再双击空白处回到设备列表");
   });

@@ -3207,13 +3207,32 @@ const DBLCLICK_SPACE_EXCLUDE = [
  * ⛔ 只在有快照时生效：设备列表页双击空白本来什么都不做，不能让它变成一个「会飞的返回」。
  * ⛔ **不要**排除整个 `.arco-table`：表格行末之后的留白恰恰是这一页最顺手的「桌面」，
  *   而行/单元格本身已经被 `tr` 挡住了。
+ * ⛔ 返回前先清选区：双击的默认「选词」动作可能已经选好一段文字，DOM 一换就挂在新卡片上，
+ *   看着像整张卡被选中了（实测确实如此）。真正治本的是下面那个 mousedown 拦截。
  */
 function onContentDblclick(event: MouseEvent) {
   if (!canReturnToDeviceList.value || isInteractiveDblclick(event)) return;
   const target = event.target;
   if (!(target instanceof Element)) return;
   if (target.closest(DBLCLICK_SPACE_EXCLUDE)) return;
+  window.getSelection()?.removeAllRanges();
   void returnToDeviceList();
+}
+
+/**
+ * 空白处「双击的第二下」按下时吃掉默认行为：那一下正是浏览器触发「选词」的时机。
+ *
+ * ⛔ 只挡第二下（`event.detail >= 2`）：第一下要留给浏览器正常做事 —— 点空白让搜索框失焦、
+ *   拖动表格滚动条，都靠它。全挡会把这两件事一起废掉。
+ * ⛔ 为什么要挡：双击返回会立刻把 DOM 换成设备列表，浏览器的选词随后落到新卡片的文本上，
+ *   留一整块蓝色高亮，像「卡片被选中了」。
+ * ⛔ `isInteractiveDblclick` 在这里判断的是「事件落在了按钮/链接/输入框上」，与事件类型无关。
+ */
+function onContentMousedown(event: MouseEvent) {
+  if (event.detail < 2 || !canReturnToDeviceList.value || isInteractiveDblclick(event)) return;
+  const target = event.target;
+  if (!(target instanceof Element) || target.closest(DBLCLICK_SPACE_EXCLUDE)) return;
+  event.preventDefault();
 }
 
 const deleting = ref(false);
@@ -4026,7 +4045,12 @@ onUnmounted(() => {
         />
       </aside>
 
-      <main class="content-pane" :class="{ 'content-pane-map': viewMode === 'map' }" @dblclick="onContentDblclick">
+      <main
+        class="content-pane"
+        :class="{ 'content-pane-map': viewMode === 'map' }"
+        @mousedown="onContentMousedown"
+        @dblclick="onContentDblclick"
+      >
         <header v-if="selectedDeviceContext" class="channel-workspace-header has-device">
           <div class="workspace-context-icon">
             <component :is="deviceTypeIcon(selectedDeviceContext.deviceType)" :size="22" aria-hidden="true" />

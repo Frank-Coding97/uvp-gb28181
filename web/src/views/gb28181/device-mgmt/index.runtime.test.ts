@@ -1051,6 +1051,44 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
+  it("双击空白只挡第二下 mousedown，避免返回后留下整卡选中", async () => {
+    // 老板实测：双击空白返回时，浏览器的「双击选词」落到换好的新列表上，整张卡片被选中。
+    // 契约：第一下不动（失焦、拖滚动条靠它），第二下吃掉默认行为，卡片上的第二下也不动（可选中复制）。
+    api.listDevices.mockResolvedValue(
+      okList(1, [
+        {
+          id: 31,
+          deviceId: "34020000002000000031",
+          name: "园区 NVR",
+          online: true,
+          status: 1,
+          channelCount: 1,
+          channelOnlineCount: 1
+        }
+      ])
+    );
+    api.listChannels.mockResolvedValue(okList(1, [{ ...coordinatedChannel, deviceId: "34020000002000000031" }]));
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.get("article.device-summary-card").trigger("dblclick");
+    await flushPromises();
+
+    const pane = wrapper.get(".content-pane").element;
+    const first = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 1 });
+    pane.dispatchEvent(first);
+    expect(first.defaultPrevented, "第一下不能被吃：搜索框失焦要靠它").toBe(false);
+
+    const second = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2 });
+    pane.dispatchEvent(second);
+    expect(second.defaultPrevented, "第二下要吃掉：它是原生选词的触发点").toBe(true);
+
+    const card = wrapper.get("article.channel-summary-card").element;
+    const onCard = new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2 });
+    card.dispatchEvent(onCard);
+    expect(onCard.defaultPrevented, "卡片上不挡：用户可能想双击选字复制").toBe(false);
+    wrapper.unmount();
+  });
+
   it("双击通道卡片只播放，不会顺手把用户退回设备列表", async () => {
     // ⛔ 这条守的是冒泡：卡片 handler 一执行快照就有了，同一次双击再冒到 content-pane，
     //   返回判据立刻成立 —— 不排除卡片就会「刚点播放就退回列表」。
