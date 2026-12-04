@@ -688,13 +688,21 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   display: none;
 }
 
-/* 换成同一台相机（无斜杠），红色描边，靠透明度闪动 = 正在录 */
+/*
+ * 换成同一台相机（没有斜杠），红色描边，靠透明度闪动 = 正在录。
+ *
+ * ⛔ 别自己画 SVG：手画的相机和库那张图标（摄像机：机身 + 镜头 + 侧边取景口）形状对不上，
+ *   一录一停两个图标来回换，看着就是两块不同的东西（老板原话「容器引起撕裂感」）。
+ *   ⇒ 直接把**库自己那张录制图标**导成 `assets/img/player-record.png` 当遮罩，
+ *   形状与静止时 1:1 一致，颜色由 `background-color` 给。
+ */
 .play-window .player :deep(.easyplayer-record-stop)::before {
   width: 16px;
   height: 16px;
   content: "";
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f87171' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z'/%3E%3Ccircle cx='12' cy='13' r='4'/%3E%3C/svg%3E")
-    center / 16px 16px no-repeat;
+  background-color: #f87171;
+  mask: url("../../../assets/img/player-record.png") center / 16px 16px no-repeat;
+  mask: url("../../../assets/img/player-record.png") center / 16px 16px no-repeat;
   animation: uvp-record-pulse 1.2s ease-in-out infinite;
 }
 
