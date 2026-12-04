@@ -85,6 +85,29 @@ print_banner() {
   return 0
 }
 
+# append_log_boundary <path> <tag>
+#
+# ⛔⛔ 所有「把常驻进程 stdout 写进日志文件」的地方都必须用追加（>>）+ 这一行边界，
+#   不能再写单箭头 `>`。单箭头在**每次启动时把历史整个截断**：现场重启一次，
+#   上一次为什么起不来就永久查不到了。实测：11:18 的 SIP 保存失败，11:22 重启后
+#   从 backend.log 彻底消失（只有应用自己的 app/*.log 里还剩一份，没人知道去那看）。
+#   客户的原话是「出了问题日志里根本没有记录」，其中有一半就是这么丢的。
+# 超过 20MB 先滚动一份 .1：这些文件是进程 stdout 的副本，不像 app/*.log 有轮转。
+append_log_boundary() {
+  local path="${1:-}" tag="${2:-启动}" size
+  [ -n "$path" ] || return 0
+  if [ -f "$path" ]; then
+    size="$(wc -c <"$path" 2>/dev/null | tr -d ' ' || echo 0)"
+    case "$size" in
+      '' | *[!0-9]*) size=0 ;;
+    esac
+    if [ "${size}" -gt 20971520 ]; then
+      mv -f "$path" "${path}.1" 2>/dev/null || true
+    fi
+  fi
+  printf '\n===== %s %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$tag" >>"$path" 2>/dev/null || true
+}
+
 # detect_lan_ip 取本机**对外物理网卡**的 IPv4，用于给出"别的电脑能访问"的地址。
 #
 # ⛔ 不用 `hostname -I | awk '{print $1}'`：它会把 docker0 / virbr0 排在前面
@@ -701,7 +724,8 @@ start_updater() {
     fi
   fi
   rm -f "$UPDATER_SOCKET"
-  ( "$UPDATER_BIN" serve --socket "$UPDATER_SOCKET" --state "$UPDATER_STATE" --registration "$UPDATER_REGISTRATION" >"$LOGS/updater.log" 2>&1 & echo $! > "$UPDATER_PID_FILE" ) >/dev/null 2>&1
+  append_log_boundary "$LOGS/updater.log" "升级助手启动"
+  ( "$UPDATER_BIN" serve --socket "$UPDATER_SOCKET" --state "$UPDATER_STATE" --registration "$UPDATER_REGISTRATION" >>"$LOGS/updater.log" 2>&1 & echo $! > "$UPDATER_PID_FILE" ) >/dev/null 2>&1
   for _ in $(seq 1 30); do
     if [ -S "$UPDATER_SOCKET" ]; then
       # ⛔ 这里必须有一行成功提示：阶段 3 的另外四个组件都有自己的 ✓，
@@ -1874,11 +1898,13 @@ start_firewall_agent() {
 
   # ⛔ 不重置 nft 表：代理自己按 DetectNftConfig 对齐（删表重建在它内部做）。
   # ⛔ 日志独立一份：它和 backend.log 混在一起时，排障会互相干扰。
+  # ⛔ 追加而非截断：重启后要能看到「上一次代理为什么没起来」。
+  append_log_boundary "$FIREWALL_AGENT_LOG" "防火墙代理启动"
   "$FIREWALL_AGENT_BIN" \
     --socket "$FIREWALL_AGENT_SOCKET" \
     --sip-port "$SIP_PORT" \
     --allowlist "$FIREWALL_AGENT_ALLOWLIST" \
-    >"$FIREWALL_AGENT_LOG" 2>&1 </dev/null &
+    >>"$FIREWALL_AGENT_LOG" 2>&1 </dev/null &
   echo $! > "$FIREWALL_AGENT_PID_FILE"
 
   for _ in $(seq 1 50); do
@@ -1967,6 +1993,8 @@ start_redis() {
 
   # ⛔ AOF 必须开：默认快照策略下，Redis 被 kill -9 时最多丢 1 分钟数据。
   #   平台的登录态、字典缓存都在里面，重启丢数据 = 用户要重新登录且功能异常。
+  # ⛔ 追加而非截断：Redis 起不来时，上一次的退出原因就在这个文件里。
+  append_log_boundary "$REDIS_LOG" "Redis 启动"
   "$REDIS_BIN" \
     --port "$REDIS_PORT" \
     --bind "$REDIS_BIND" \
@@ -1976,7 +2004,7 @@ start_redis() {
     --save '' \
     --daemonize no \
     --protected-mode yes \
-    >"$REDIS_LOG" 2>&1 &
+    >>"$REDIS_LOG" 2>&1 &
   echo $! > "$REDIS_PID_FILE"
 
   # ⛔ 用轮询而不是 sleep：慢机器上固定 sleep 3s 可能不够，
@@ -2065,9 +2093,16 @@ start_backend() {
   #   而 ctl 这边明明显示代理启动成功。
   export UVP_GB28181_FIREWALL_SOCKET="$FIREWALL_AGENT_SOCKET"
 
+  # ⛔⛔ 追加，不是截断：单箭头 `>` 会在每次 start 时把历史清掉（详见 append_log_boundary）。
+  local backend_log_ver=""
+  if [ -f "$ACTIVE_ROOT/version.json" ]; then
+    backend_log_ver="$(grep -m1 '"version"' "$ACTIVE_ROOT/version.json" 2>/dev/null | cut -d'"' -f4 || true)"
+  fi
+  append_log_boundary "$BACKEND_LOG" "后端启动（版本 ${backend_log_ver:-未知}）"
+
   # ⛔ 绝不能关掉子 shell 的 stdio：`uvp-gb28181-ctl.sh start | tail` 这类用法会永远挂住
   #   （孤儿子 shell 攥着管道的写端），看起来像「启动卡死」。实测挂过 10 分钟以上。
-  ( "$SERVER_BIN" >"$BACKEND_LOG" 2>&1 </dev/null & echo $! > "$BACKEND_PID_FILE" ) >/dev/null 2>&1
+  ( "$SERVER_BIN" >>"$BACKEND_LOG" 2>&1 </dev/null & echo $! > "$BACKEND_PID_FILE" ) >/dev/null 2>&1
 
   for _ in $(seq 1 150); do
     if backend_healthy; then
@@ -2916,9 +2951,11 @@ start_zlm() {
   #   副本万一没建起来（模板缺失等），退回发布目录那份，别让 ZLM 起不来。
   local zlm_ini="$ZLM_INI"
   [ -f "$zlm_ini" ] || zlm_ini="$ZLM_INI_PKG"
+  # ⛔ 追加而非截断：ZLM 起不来时，原因（端口占用/配置文件错）就在这里。
+  append_log_boundary "$ZLM_LOG" "ZLMediaKit 启动"
   ( cd "$ZLM_DIR" && LD_LIBRARY_PATH="$ZLM_DIR/lib" \
       "$ZLM_BIN" -c "$zlm_ini" -l 0 --log-dir "$ZLM_NATIVE_LOG_DIR/" \
-        ${zlm_ssl[@]+"${zlm_ssl[@]}"} >"$ZLM_LOG" 2>&1 </dev/null &
+        ${zlm_ssl[@]+"${zlm_ssl[@]}"} >>"$ZLM_LOG" 2>&1 </dev/null &
     echo $! > "$ZLM_PID_FILE" ) >/dev/null 2>&1
 
   for _ in $(seq 1 100); do
