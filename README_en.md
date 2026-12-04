@@ -31,7 +31,17 @@
 
 **UVP-GB28181 is an MIT-licensed GB/T 28181 video access and management platform**: a Go backend handles SIP signaling and business logic, ZLMediaKit handles media, and a Vue 3 console handles operations and playback. It supports GB/T 28181-2016 and -2022, covering device registration, live streaming, recording playback, PTZ control, voice intercom, cascading, and link troubleshooting. Current version **v1.1.33**; the single source of version truth is [`VERSION`](VERSION) at the repo root.
 
-> The live demo is a public shared instance whose data is reset regularly. **Do not enter real devices, real credentials, or any sensitive information.** Demo: <https://gb28181.uvplatform.com>
+## Live demo
+
+No need to deploy first — try it directly: the demo environment is open and covers device registration, live streaming, recording playback, PTZ control, and other core features.
+
+| Item | Value |
+| --- | --- |
+| URL | <https://gb28181.uvplatform.com> |
+| Username | `admin` |
+| Password | `Uvp28181@2026!!!` |
+
+> ⚠️ The live demo is a public shared instance whose data is reset regularly. **Do not enter real devices, real credentials, or any sensitive information.**
 
 <p align="center">
   <img src="docs/screenshots/dashboard-dark.jpg" alt="UVP-GB28181 console dashboard: live SIP traffic, playback success rate, device and channel online rates, protocol transaction breakdown" width="100%">
