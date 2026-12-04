@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 
@@ -44,13 +45,37 @@ func isUploadRequestPath(path string) bool {
 	return path == "/api/system/upgrade/import" || path == "/api/system/upgrade/import/"
 }
 
+// realtimeStreamPaths 是**全部** SSE 端点的白名单（唯一真源）。
+//
+// ⛔⛔ 每新增一条 SSE 路由都必须登记进来，否则连接每 handler_timeout(30s) 被服务端
+// 主动关一次：SSE 的处理循环都是 `for { select { case <-ctx.Done(): return ... } }`，
+// context 到期就等于正常收尾 —— 不报错、不告警，前端 EventSource 4 秒后自动重连，
+// 从浏览器看"一切正常"，实际在丢事件。2026-12-04 现场就是靠日志里**整齐的
+// 30000ms + http_status=200** 才认出来的（见 `topics/http-sse-timeout.md`）。
+//
+// ⛔ 告警那条只能整条放行：`/api/gb28181/alarms` 是 SSE 与「列表查询」共用的**同一条
+// 路由**（靠 `?stream=1` 分流，为的是不动 casbin 策略，见 alarm.go 的注释），中间件
+// 这里只看 URL.Path、看不到查询参数。代价是普通告警分页查询也失去 30 秒上限 ——
+// 可接受：单表 count+分页在毫秒级；而不放行的代价是实时弹窗漏报（alarmpopup
+// 纯广播无重放，断连期间的报警永久丢失）。
+var realtimeStreamPaths = map[string]struct{}{
+	"/api/gb28181/logs/stream":          {},
+	"/api/gb28181/alarms":               {},
+	"/api/gb28181/sip/dashboard/stream": {},
+	"/api/gb28181/sip-traces/stream":    {},
+	"/api/gb28181/security/stream":      {},
+}
+
 func isRealtimeRequestPath(path string) bool {
-	switch path {
-	case "/api/gb28181/logs/stream", "/api/gb28181/logs/stream/":
+	if _, ok := realtimeStreamPaths[path]; ok {
 		return true
-	default:
-		return false
 	}
+	// 容忍尾部斜杠（gin 默认重定向，但 RedirectTrailingSlash 关掉时原样到达）。
+	if trimmed := strings.TrimSuffix(path, "/"); trimmed != path {
+		_, ok := realtimeStreamPaths[trimmed]
+		return ok
+	}
+	return false
 }
 
 func setRequestIODeadline(writer http.ResponseWriter, deadline time.Time) {
