@@ -1386,8 +1386,14 @@ func (s *Scheduler) persistAttemptOutcome(ctx context.Context, attempt gbmodels.
 				UpdateColumn("lease_until", timing.deadline).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&gbmodels.GbPTZOperation{}).Where("id = ? AND attempt = ?", operation.ID, attempt.AttemptNo).
-				Updates(map[string]interface{}{"dispatch_started_at": timing.startedAt, "transport_deadline_at": timing.transportDeadline, "next_attempt_at": timing.nextAttempt}).Error; err != nil {
+			// ⛔ 这次写的三个字段都是「什么时候再发一次」的调度计划，必须带 status
+			//   守卫。发送与应答是并发的：设备可能在我们拿到结果之前就回了 200/4xx，
+			//   应答侧已经把这行推到 accepted/rejected 等终态并把 next_attempt_at 清成
+			//   NULL；这里若无条件写回，终态行上就留下一个永远不会被 claimDue 消费、
+			//   却会被设备清理证据（ptzSendersSettled）判成「还要重发」的残留值。
+			//   实测 2026-11-28 的两条这种行把一台设备的清理水位卡了 8 天：
+			//   该设备此后所有媒体操作 fail-closed，回放恢复每轮报未完成。
+			if err := persistDispatchSchedule(tx, operation.ID, attempt.AttemptNo, timing); err != nil {
 				return err
 			}
 			currentAttempt.LeaseUntil = timing.deadline
@@ -1535,6 +1541,30 @@ func updateLateAttempt(tx *gorm.DB, attemptID uint, result uac.TrackedMessageRes
 	}
 	_, err := updateAttemptFromStatus(tx, attemptID, gbmodels.PTZOperationAttemptDispatching, updates)
 	return err
+}
+
+// persistDispatchSchedule 写回「下一次什么时候再发」的调度计划。
+//
+// ⛔ 只有仍可能被 claimDue 领走的状态才写（queued/sent，外加恢复路径重排的 unknown）。
+// send 与「设备应答」是两条并发路径：应答可能先一步把业务行推到 accepted/rejected
+// 等终态并把 next_attempt_at 清成 NULL，这时再无条件写回，就会在终态行上留下一个
+// claimDue 永远不会消费、但设备清理证据（playauth.ptzSendersSettled）会判成
+// 「还要重发」的残留值 —— 后果是该设备 cleanup_completed_epoch 永远追不上
+// access_epoch，媒体操作全部 fail-closed。
+func persistDispatchSchedule(tx *gorm.DB, operationID uint, attemptNo int, timing *schedulerSendTiming) error {
+	if timing == nil || operationID == 0 || attemptNo <= 0 {
+		return nil
+	}
+	return tx.Model(&gbmodels.GbPTZOperation{}).
+		Where("id = ? AND attempt = ?", operationID, attemptNo).
+		Where("status IN ?", []gbmodels.PTZOperationStatus{
+			gbmodels.PTZOperationQueued, gbmodels.PTZOperationSent, gbmodels.PTZOperationUnknown,
+		}).
+		Updates(map[string]interface{}{
+			"dispatch_started_at":   timing.startedAt,
+			"transport_deadline_at": timing.transportDeadline,
+			"next_attempt_at":       timing.nextAttempt,
+		}).Error
 }
 
 func persistScheduledOutboundMetadata(tx *gorm.DB, operationID uint, result uac.TrackedMessageResult, observedAt time.Time, sent bool) error {
