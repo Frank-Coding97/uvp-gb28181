@@ -435,11 +435,14 @@ describe("双击操作提示（替换原 8 步新手引导）", () => {
     expect(source).toContain("双击<b>通道</b>的空白处直接播放");
   });
 
-  it("能关掉，也能从工具栏叫回来", () => {
+  it("关掉后不再自动出现，也不留「召回」开关（老板要求去掉工具栏问号）", () => {
     expect(source).toContain("dismissHint");
-    expect(source).toContain("toggleHint");
     expect(source).toContain("DBLCLICK_HINT_STORAGE_KEY");
     expect(hasRuleBlock(source, ".dblclick-hint__close:hover")).toBe(true);
+    // ⛔ 问号叫回来的入口已删除：关掉 = 以后都不出现，想再看只能清 localStorage
+    expect(source).not.toContain("toggleHint");
+    expect(source).not.toContain("device-hint-trigger");
+    expect(source).not.toContain("guide-trigger");
   });
 
   it("地图视角不显示（那里没有卡片可双击）", () => {

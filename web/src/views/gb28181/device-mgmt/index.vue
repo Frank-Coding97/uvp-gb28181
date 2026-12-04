@@ -36,8 +36,7 @@ import {
   Camera,
   Bell,
   ChevronLeft,
-  ChevronRight,
-  CircleQuestionMark
+  ChevronRight
 } from "@lucide/vue";
 import { startPlay, stopPlay, type PlayResult } from "@/api/gb28181";
 import { listZLMNodes, type ZLMNode } from "@/api/gb28181-zlm";
@@ -604,10 +603,6 @@ function dismissHint() {
   }
 }
 
-/** 工具栏上的问号：随时能把提示调回来看看（不写存储，下次刷新仍按上次的关闭状态）。 */
-function toggleHint() {
-  hintVisible.value = !hintVisible.value;
-}
 /**
  * 「设备状态」「存储卡」两页的读权限。
  * ⛔ 与 ptz 控制分开：这两个接口读的是 `gb28181:ptz:view`（见 routes.go 里
@@ -3976,20 +3971,6 @@ onUnmounted(() => {
                 :style="{ width: '118px' }"
                 :options="DEVICE_TYPE_FILTER_OPTIONS"
               />
-              <!-- 「操作提示」开关。放成图标按钮而不是带文字的按钮：工具栏控件已经很密，
-                   再加一个 84px 的文字按钮就会在 1366 宽上把搜索框挤到换行。 -->
-              <a-tooltip :content="hintVisible ? '隐藏操作提示' : '显示操作提示：双击能少点好几下'" position="bottom">
-                <button
-                  class="btn-ghost guide-trigger"
-                  type="button"
-                  data-testid="device-hint-trigger"
-                  :aria-label="hintVisible ? '隐藏操作提示' : '显示操作提示'"
-                  :aria-pressed="hintVisible"
-                  @click="toggleHint"
-                >
-                  <CircleQuestionMark :size="15" />
-                </button>
-              </a-tooltip>
               <button
                 :disabled="!canViewDevices"
                 class="btn-ghost refresh-control uvp-page-action-btn uvp-refresh-btn"
@@ -6691,26 +6672,6 @@ onUnmounted(() => {
   min-width: 118px;
 }
 
-/* ⛔ 排除挂了体系语义类的按钮（刷新 / 取消 / 新建）：几何归 `uvp-buttons.scss` 的三档，
-   这里只负责「使用引导」这类没有语义类的图标键。 */
-.toolbar-actions > .btn-ghost:where(:not(.uvp-refresh-btn, .uvp-btn-neutral, .uvp-create-btn)) {
-  flex: 0 0 auto;
-  min-width: 84px;
-  height: 40px;
-  border-radius: 8px;
-}
-
-/* 「使用引导」图标按钮：正方形。⛔ 不要去改上面那条 `min-width: 84px` ——
-   刷新按钮还指着它；这里靠多一个 `.guide-trigger` 类提高特异性来收窄。 */
-.toolbar-actions > .btn-ghost.guide-trigger {
-  width: 40px;
-  min-width: 40px;
-  padding: 0;
-  color: var(--uvp-text-tertiary);
-}
-.toolbar-actions > .btn-ghost.guide-trigger:hover {
-  color: var(--uvp-brand);
-}
 .filter-chips {
   display: flex;
   flex-wrap: wrap;
