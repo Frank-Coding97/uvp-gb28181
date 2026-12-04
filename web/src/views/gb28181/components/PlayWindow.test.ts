@@ -164,20 +164,22 @@ describe("PlayWindow playback embedding", () => {
   /**
    * 库里录制中会换成「带斜杠相机」的停止图标，产品要的是按钮亮起的选中态。
    * 契约：录制中**录制按钮保持显示**并带 `is-recording`，再点它 = 停止。
+   *
+   * ⛔ 假播放器**必须**在 `play()` 里才铺控制栏，不能写在构造函数里 —— 真实库的控制栏是懒创建
+   * （换流还会整块重建）。第一版就是构造时去查 `.easyplayer-record`，查不到直接 return，
+   * 连 `recording` 事件都没订上，于是「配置改了但按钮还是那个斜杠相机」。
    */
   it("录制中把录制按钮置为选中态，再点一次就是停止", async () => {
     const listeners: Record<string, (value?: unknown) => void> = {};
     const instances: Array<{ recording: boolean }> = [];
     class FakeEasyPlayer {
       recording = false;
+      private readonly root: HTMLElement;
       on = vi.fn((event: string, callback: (value?: unknown) => void) => {
         listeners[event] = callback;
       });
-      play = vi.fn();
-      destroy = vi.fn();
-      constructor(element: HTMLElement) {
-        instances.push(this as unknown as { recording: boolean });
-        element.innerHTML = `
+      play = vi.fn(() => {
+        this.root.innerHTML = `
           <div class="easyplayer-controls">
             <div class="easyplayer-controls-item easyplayer-record">
               <i class="easyplayer-icon easyplayer-icon-record"></i>
@@ -187,6 +189,12 @@ describe("PlayWindow playback embedding", () => {
               <i class="easyplayer-icon easyplayer-icon-recordStop"></i>
             </div>
           </div>`;
+      });
+      destroy = vi.fn();
+      constructor(element: HTMLElement) {
+        // 构造时容器是空的（模拟库的懒创建）：控制栏要等 play() 之后才铺出来
+        this.root = element;
+        instances.push(this as unknown as { recording: boolean });
       }
     }
     (globalThis as { EasyPlayerPro?: unknown }).EasyPlayerPro = FakeEasyPlayer;
@@ -195,6 +203,10 @@ describe("PlayWindow playback embedding", () => {
     await flushPromises();
 
     const host = wrapper.get(".player");
+    expect(listeners.recording).toBeTypeOf("function");
+
+    // 开始录制：库先把状态置 true，再抛事件
+    instances[0].recording = true;
     listeners.recording?.(true);
     await wrapper.vm.$nextTick();
     expect(host.classes()).toContain("is-recording");

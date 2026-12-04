@@ -176,8 +176,8 @@ async function destroy(): Promise<void> {
   stopFirstFrame = undefined;
   stopSizePolling();
   clearRecordHint();
-  unbindRecordState?.();
-  unbindRecordState = undefined;
+  recordBinding?.dispose();
+  recordBinding = undefined;
   videoSize.value = null;
   smoothness.value?.dispose();
   smoothness.value = null;
@@ -229,7 +229,7 @@ function showRecordHint(text: string) {
   }, 5000);
 }
 
-let unbindRecordState: (() => void) | undefined;
+let recordBinding: { reset: () => void; dispose: () => void } | undefined;
 
 /**
  * 录制按钮的「选中态」。
@@ -237,28 +237,85 @@ let unbindRecordState: (() => void) | undefined;
  * ⛔ 库里开始录制后会把 `.easyplayer-record` 隐藏、换成 `.easyplayer-record-stop`
  *   —— 那是个带斜杠的相机图标，看着像「禁止录制」，产品要的不是这个。
  *   这里改成「同一个按钮亮起 = 正在录」：
- *   - CSS 把 `.easyplayer-record` 强制显示并上选中态、把 `.easyplayer-record-stop` 藏掉；
+ *   - CSS 把 `.easyplayer-record-stop` 永远藏掉、`.easyplayer-record` 永远显示（不依赖 JS）；
+ *   - 录制中在容器上加 `is-recording`，用红色选中态表示「正在录」；
  *   - 于是停止就必须自己接管这次点击 —— 库里录制中点 `.easyplayer-record` 只会再设一遍
  *     `recording = true`（setter 里有 `!this.recording` 守卫），等于空操作。
+ *
+ * ⛔⛔ 两个坑（第一版都踩了，表现为「配置改了但按钮还是那个斜杠相机」）：
+ *   1. **不能在绑定那一刻就去查按钮**：EasyPlayer 的控制栏是懒创建 + 换流/换协议时整块重建
+ *      （`PlayerSmoothness` 要靠轮询才挂得上徽标，同一个原因）。查不到就直接 return，
+ *      等于连 `recording` 事件都没订上。
+ *   2. **点击不能绑在按钮上、也不能等冒泡**：库给 `.easyplayer-record` 的 handler 里第一句就是
+ *      `stopPropagation()`，冒泡到容器的监听永远收不到；按钮元素被重建后旧监听也随之失效。
+ *      ⇒ 监听挂在**容器**上、用**捕获阶段**，录制中直接在库里那一手之前拦掉。
  */
-function bindRecordState(instance: any, host: HTMLElement): () => void {
-  const record = host.querySelector<HTMLElement>(".easyplayer-controls .easyplayer-record");
-  if (!record) return () => undefined;
-  const onClick = () => {
-    if (!instance.recording) return;
-    instance.recording = false;
-  };
-  record.addEventListener("click", onClick);
-  instance.on?.("recording", (value: unknown) => {
-    const active = Boolean(value);
+function bindRecordState(instance: any, host: HTMLElement): { reset: () => void; dispose: () => void } {
+  let active = false;
+  let frame = 0;
+
+  const recordEl = () => host.querySelector<HTMLElement>(".easyplayer-controls .easyplayer-record");
+
+  /** 按当前状态刷新容器类名与按钮提示；控制栏被重建时也靠它把提示补回去。 */
+  const render = () => {
     host.classList.toggle("is-recording", active);
-    const title = record.querySelector(".icon-title");
+    const title = recordEl()?.querySelector(".icon-title");
     if (title) title.textContent = active ? "停止录制" : "录制";
-  });
-  return () => {
-    record.removeEventListener("click", onClick);
+  };
+
+  /** 库切完 DOM 之后再补一次，避免读到重建前的旧按钮。 */
+  const scheduleRender = () => {
+    if (frame) return;
+    frame = window.requestAnimationFrame(() => {
+      frame = 0;
+      render();
+    });
+  };
+
+  const onRecording = (value?: unknown) => {
+    active = typeof value === "boolean" ? value : Boolean(instance?.recording);
+    render();
+    scheduleRender();
+  };
+
+  const onClickCapture = (event: Event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest?.(".easyplayer-record")) return;
+    // 未录制：放行，让库自己开始录
+    if (!instance.recording) return;
+    // 录制中：拦掉库的 handler，否则它会把 recording 再设回 true（等于重新开录）
+    event.stopPropagation();
+    event.preventDefault();
+    instance.recording = false;
+    onRecording(false);
+  };
+
+  instance.on?.("recording", onRecording);
+  host.addEventListener("click", onClickCapture, true);
+
+  // 控制栏是懒创建/整块重建的：盯住容器子树，DOM 一换就把提示文字补回去
+  // （只看结构变化，不看 style/class —— 进度条每帧都在改行内宽度，跟这里无关）
+  let observer: MutationObserver | undefined;
+  if (typeof MutationObserver !== "undefined") {
+    observer = new MutationObserver(scheduleRender);
+    observer.observe(host, { childList: true, subtree: true });
+  }
+
+  render();
+
+  const reset = () => {
+    active = false;
+    render();
+  };
+
+  const dispose = () => {
+    host.removeEventListener("click", onClickCapture, true);
+    observer?.disconnect();
+    if (frame) cancelAnimationFrame(frame);
     host.classList.remove("is-recording");
   };
+
+  return { reset, dispose };
 }
 
 async function play(u: string, token: number) {
@@ -278,6 +335,8 @@ async function play(u: string, token: number) {
     if (!u) return;
     try {
       const instance = player.value;
+      // 换流时库会静默丢掉录制器：按钮上残留的「录制中」得自己清掉，否则红点会一直亮
+      recordBinding?.reset();
       const pending = instance.play(u);
       startFirstFrameDetection(instance, u, token);
       await pending;
@@ -389,7 +448,7 @@ async function play(u: string, token: number) {
     }
 
     if (containerRef.value) {
-      unbindRecordState = bindRecordState(p, containerRef.value);
+      recordBinding = bindRecordState(p, containerRef.value);
     }
 
     if (!u) return;
@@ -691,16 +750,42 @@ defineExpose({ stop: destroy, getSmoothness, getVideoSize, refreshVideoSize: rea
   }
 }
 
-/* 录制中：保留录制按钮并置成「选中态」，不换库自带那个形似「禁止录制」的停止图标 */
-.play-window .player.is-recording :deep(.easyplayer-record) {
+/*
+ * 录制按钮：只留一个按钮，录制中亮起。
+ *
+ * ⛔ 库用**行内** `style.display` 在两个按钮之间切（录制中把 `.easyplayer-record` 设 none、
+ *   `.easyplayer-record-stop` 设 flex），这里必须 `!important` 才压得住行内样式。
+ * ⛔ 两条规则的显隐**不能**挂在 `is-recording` 上：JS 没跑到（按钮懒创建、或状态没同步过来）
+ *   的那一刻就会露出那个「带斜杠相机」的停止图标。显隐交给 CSS 恒定，选中态才由类名控制。
+ */
+.play-window .player :deep(.easyplayer-record) {
   display: flex !important;
+}
+
+.play-window .player :deep(.easyplayer-record-stop) {
+  display: none !important;
+}
+
+/* 录制中：同一个按钮亮起 = 正在录 */
+.play-window .player.is-recording :deep(.easyplayer-record) {
   background: rgb(239 68 68 / 26%);
   border-radius: 6px;
   box-shadow: inset 0 0 0 1px rgb(248 113 113 / 55%);
 }
 
-.play-window .player.is-recording :deep(.easyplayer-record-stop) {
-  display: none !important;
+.play-window .player.is-recording :deep(.easyplayer-icon-record) {
+  animation: uvp-record-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes uvp-record-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
 }
 
 /* 录制失败提示：只说明「这一路录不了」，压在最上方淡底，不遮挡画面主体。 */
