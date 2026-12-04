@@ -1018,6 +1018,70 @@ describe("device-mgmt round-2 修复回归", () => {
     wrapper.unmount();
   });
 
+  it("双击通道页空白处回到设备列表（和双击卡片进入对称）", async () => {
+    api.listDevices.mockResolvedValue(
+      okList(1, [
+        {
+          id: 31,
+          deviceId: "34020000002000000031",
+          name: "园区 NVR",
+          online: true,
+          status: 1,
+          channelCount: 1,
+          channelOnlineCount: 1
+        }
+      ])
+    );
+    api.listChannels.mockResolvedValue(okList(1, [{ ...coordinatedChannel, deviceId: "34020000002000000031" }]));
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.get("article.device-summary-card").trigger("dblclick");
+    await flushPromises();
+    expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+    expect(wrapper.find('[aria-label="返回设备列表"]').exists()).toBe(true);
+
+    // 页内留白：这里用 content-pane 自身，等价于卡片网格之外的那层底
+    await wrapper.get(".content-pane").trigger("dblclick");
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(500);
+    await flushPromises();
+
+    expect(wrapper.get('[data-asset-kind="device"]').classes()).toContain("active");
+    expect(wrapper.find("article.channel-summary-card").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("双击通道卡片只播放，不会顺手把用户退回设备列表", async () => {
+    // ⛔ 这条守的是冒泡：卡片 handler 一执行快照就有了，同一次双击再冒到 content-pane，
+    //   返回判据立刻成立 —— 不排除卡片就会「刚点播放就退回列表」。
+    user.account.permissions = ["gb28181:device:view", "gb28181:play:start"];
+    api.listDevices.mockResolvedValue(
+      okList(1, [
+        {
+          id: 31,
+          deviceId: "34020000002000000031",
+          name: "园区 NVR",
+          online: true,
+          status: 1,
+          channelCount: 1,
+          channelOnlineCount: 1
+        }
+      ])
+    );
+    api.listChannels.mockResolvedValue(okList(1, [{ ...coordinatedChannel, deviceId: "34020000002000000031" }]));
+    const wrapper = mountPage();
+    await flushPromises();
+    await wrapper.get("article.device-summary-card").trigger("dblclick");
+    await flushPromises();
+
+    await wrapper.get("article.channel-summary-card").trigger("dblclick");
+    await flushPromises();
+
+    expect(playbackConsoleMock.open).toHaveBeenCalled();
+    expect(wrapper.get('[data-asset-kind="channel"]').classes()).toContain("active");
+    wrapper.unmount();
+  });
+
   it("clearing channel filters after device drilldown returns to the original device page", async () => {
     api.listDevices.mockResolvedValue(
       okList(150, [{ id: 31, deviceId: "34020000002000000031", name: "园区 NVR", online: true }])

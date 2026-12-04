@@ -466,3 +466,34 @@ describe("从通道回到设备列表", () => {
     }
   });
 });
+
+describe("通道页双击空白返回设备列表", () => {
+  // 老板 2026-12-04：进来的手势是「双击空白」，出去也照这个来，别逼人回标题栏找按钮。
+  it("页内空白双击绑到返回处理，且只在有快照时认", () => {
+    expect(source).toContain('@dblclick="onContentDblclick"');
+    expect(source).toContain("function onContentDblclick");
+    expect(source).toContain("if (!canReturnToDeviceList.value || isInteractiveDblclick(event)) return;");
+  });
+
+  it("排除行/卡片/标题/筛选/分页/地图，剩下才是空白", () => {
+    for (const selector of [
+      "tr",
+      ".device-summary-card",
+      ".channel-summary-card",
+      ".channel-workspace-header",
+      ".filter-chips",
+      ".dblclick-hint",
+      ".batch-bar",
+      ".arco-pagination",
+      ".map-view"
+    ]) {
+      expect(source, `双击空白缺排除项：${selector}`).toContain(`"${selector}"`);
+    }
+    // ⛔ 表格内部不能整体排除：行末之后的留白是最顺手的「桌面」
+    expect(source).not.toContain('".arco-table"');
+  });
+
+  it("提示条在通道页改口，告诉用户双击空白能回去", () => {
+    expect(source).toContain("再双击空白处回到设备列表");
+  });
+});

@@ -3183,6 +3183,44 @@ function onChannelDblclick(record: ChannelVO, event: MouseEvent) {
   if (!isInteractiveDblclick(event)) playChannel(record);
 }
 
+/**
+ * 通道页里「双击空白」的作用范围。
+ *
+ * ⛔ 排除通道行/卡片：那里双击是「播放」，不排除的话同一次双击冒泡上来会既开播放器又退回列表
+ *   （卡片 handler 刚把快照写进去，`canReturnToDeviceList` 立刻变 true，正好被这一层捕获）。
+ * ⛔ 排除标题区/筛选行/提示条：那些地方有可复制文本（设备 ID、地址），双击选字的用户
+ *   不该被一脚踢回列表。
+ * ⛔ 排除分页条与地图：分页条上处处是按钮、留白极窄；地图双击有自己的语义（缩放）。
+ */
+const DBLCLICK_SPACE_EXCLUDE = [
+  "tr",
+  ".device-summary-card",
+  ".channel-summary-card",
+  ".channel-workspace-header",
+  ".filter-chips",
+  ".dblclick-hint",
+  ".batch-bar",
+  ".arco-pagination",
+  ".card-pagination",
+  ".map-view",
+  ".arco-table-th"
+].join(", ");
+
+/**
+ * 通道页双击空白处 = 返回设备列表（与「双击卡片进通道」对称：进来怎么进、出去怎么出）。
+ *
+ * ⛔ 只在有快照时生效：设备列表页双击空白本来什么都不做，不能让它变成一个「会飞的返回」。
+ * ⛔ **不要**排除整个 `.arco-table`：表格行末之后的留白恰恰是这一页最顺手的「桌面」，
+ *   而行/单元格本身已经被 `tr` 挡住了。
+ */
+function onContentDblclick(event: MouseEvent) {
+  if (!canReturnToDeviceList.value || isInteractiveDblclick(event)) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest(DBLCLICK_SPACE_EXCLUDE)) return;
+  void returnToDeviceList();
+}
+
 const deleting = ref(false);
 const refreshingCatalog = reactive<Record<number, boolean>>({});
 const catalogRefreshVisible = ref(false);
@@ -4007,7 +4045,7 @@ onUnmounted(() => {
         />
       </aside>
 
-      <main class="content-pane" :class="{ 'content-pane-map': viewMode === 'map' }">
+      <main class="content-pane" :class="{ 'content-pane-map': viewMode === 'map' }" @dblclick="onContentDblclick">
         <header v-if="selectedDeviceContext" class="channel-workspace-header has-device">
           <div class="workspace-context-icon">
             <component :is="deviceTypeIcon(selectedDeviceContext.deviceType)" :size="22" aria-hidden="true" />
@@ -4029,7 +4067,7 @@ onUnmounted(() => {
           <div v-if="selectedDevice" class="device-context-actions" role="group" aria-label="设备操作">
             <!-- 双击下钻进来才有「回去」可言。放在操作组第一格而不是标题左边：
                  窄屏下整组会换行并整体缩进，多插一个独立元素会把这套对齐顶歪。 -->
-            <a-tooltip v-if="canReturnToDeviceList" content="返回设备列表（Esc）" position="bottom">
+            <a-tooltip v-if="canReturnToDeviceList" content="返回设备列表（Esc，或双击页内空白处）" position="bottom">
               <a-button size="small" class="device-action tone-back" data-testid="device-back-btn" @click="returnToDeviceList"
                 ><ArrowLeft :size="14" />返回设备列表</a-button
               >
@@ -4121,7 +4159,9 @@ onUnmounted(() => {
           <Info :size="14" class="dblclick-hint__icon" aria-hidden="true" />
           <p>
             双击<b>设备列表</b>或<b>卡片</b>的空白处进入通道，双击<b>通道</b>的空白处直接播放
-            <span class="dblclick-hint__aside">比逐行找按钮快一步</span>
+            <!-- 提示条在通道页也跟着变：同一个「双击空白」在这里是往回走，不写明没人敢试。 -->
+            <span v-if="canReturnToDeviceList" class="dblclick-hint__aside">再双击空白处回到设备列表</span>
+            <span v-else class="dblclick-hint__aside">比逐行找按钮快一步</span>
           </p>
           <button class="dblclick-hint__close" type="button" aria-label="关闭提示" @click="dismissHint">
             <X :size="12" />
