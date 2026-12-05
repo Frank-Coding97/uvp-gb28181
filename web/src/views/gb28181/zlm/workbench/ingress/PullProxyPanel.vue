@@ -45,6 +45,13 @@ const noneReaderOptions = [
 
 const canManage = computed(() => hasPermission("gb28181:zlm:proxy:manage"));
 
+const statusOptions = [
+  { label: "全部状态", value: "all" },
+  { label: "在线", value: "online" },
+  { label: "离线", value: "offline" },
+  { label: "已停用", value: "disabled" }
+];
+
 const filters = reactive<{ keyword: string; nodeId: number | undefined; status: PullProxyListQuery["status"] }>({
   keyword: "",
   nodeId: undefined,
@@ -339,36 +346,29 @@ function changePageSize(size: number) {
 
 <template>
   <section class="pull-proxy-panel">
-    <div class="pull-proxy-panel__filters">
-      <a-input v-model="filters.keyword" placeholder="搜索流 ID 或拉流地址" allow-clear class="pull-proxy-panel__keyword" />
-      <a-select
-        v-model="filters.nodeId"
-        placeholder="全部节点"
-        allow-clear
-        :options="nodeOptions"
-        class="pull-proxy-panel__node"
-      />
-      <a-select
-        v-model="filters.status"
-        :options="[
-          { label: '全部状态', value: 'all' },
-          { label: '在线', value: 'online' },
-          { label: '离线', value: 'offline' },
-          { label: '已停用', value: 'disabled' }
-        ]"
-        class="pull-proxy-panel__status"
-      />
-      <div class="pull-proxy-panel__actions">
-        <button type="button" class="uvp-refresh-btn" :disabled="loading" @click="refresh()">
-          <RefreshCw :size="14" :class="{ 'is-spinning': loading }" aria-hidden="true" />
+    <s-layout-search class="pull-proxy-search">
+      <template #fields>
+        <a-input
+          v-model="filters.keyword"
+          allow-clear
+          placeholder="搜索流 ID 或拉流地址"
+          style="width: 280px"
+          @press-enter="refresh(true)"
+        />
+        <a-select v-model="filters.nodeId" allow-clear placeholder="全部节点" style="width: 180px" :options="nodeOptions" />
+        <a-select v-model="filters.status" style="width: 150px" :options="statusOptions" />
+      </template>
+      <template #extra>
+        <a-button class="uvp-page-action-btn uvp-refresh-btn" :loading="loading" @click="refresh()">
+          <template #icon><RefreshCw :size="14" /></template>
           刷新
-        </button>
-        <a-button v-if="canManage" type="primary" @click="openCreate">
+        </a-button>
+        <a-button v-if="canManage" class="uvp-page-action-btn uvp-create-btn" type="primary" @click="openCreate">
           <template #icon><Plus :size="14" /></template>
           创建拉流代理
         </a-button>
-      </div>
-    </div>
+      </template>
+    </s-layout-search>
 
     <div v-if="loadError" class="pull-proxy-panel__error" role="alert">
       <span>{{ errorText }}</span>
@@ -464,86 +464,84 @@ function changePageSize(size: number) {
       :ok-loading="form.saving"
       @ok="submitForm"
     >
-      <div class="pull-proxy-form">
-        <div class="pull-proxy-form__field">
-          <label>拉流地址</label>
+      <a-form :model="form" layout="vertical" class="pull-proxy-form">
+        <a-form-item label="拉流地址">
           <a-input v-model="form.sourceUrl" placeholder="rtsp://用户名:密码@IP:554/..." :disabled="Boolean(form.editing)" />
-          <div v-if="!form.editing" class="pull-proxy-form__templates">
-            <span class="subtle">常用模板：</span>
-            <a-link v-for="template in sourceTemplates" :key="template.label" @click="applyTemplate(template.value)">
-              {{ template.label }}
-            </a-link>
-          </div>
-          <div v-else class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</div>
-          <div v-if="form.editing" class="subtle">
-            修改超时、传输模式、无人观看或音频/录制会重建代理，正在观看的播放器会短暂断开。
-          </div>
-        </div>
+          <template #extra>
+            <div v-if="!form.editing" class="pull-proxy-form__templates">
+              <span class="subtle">常用模板：</span>
+              <a-link v-for="template in sourceTemplates" :key="template.label" @click="applyTemplate(template.value)">
+                {{ template.label }}
+              </a-link>
+            </div>
+            <span v-else class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</span>
+          </template>
+        </a-form-item>
 
         <div class="pull-proxy-form__row">
-          <div class="pull-proxy-form__field">
-            <label>应用名</label>
+          <a-form-item label="应用名">
             <a-input model-value="pull" disabled />
-          </div>
-          <div class="pull-proxy-form__field">
-            <label>流 ID</label>
+          </a-form-item>
+          <a-form-item label="流 ID">
             <a-input :model-value="generatedStream" disabled />
-          </div>
+          </a-form-item>
         </div>
 
         <div class="pull-proxy-form__row">
-          <div class="pull-proxy-form__field">
-            <label>媒体节点</label>
+          <a-form-item label="媒体节点">
             <a-select v-model="form.nodeId" placeholder="选择节点" :options="nodeOptions" :disabled="Boolean(form.editing)" />
-          </div>
-          <div class="pull-proxy-form__field">
-            <label>超时时间（秒）</label>
+          </a-form-item>
+          <a-form-item label="超时时间（秒）">
             <a-input-number v-model="form.timeoutSec" :min="1" :max="60" />
-          </div>
+          </a-form-item>
         </div>
 
         <div class="pull-proxy-form__row">
-          <div class="pull-proxy-form__field">
-            <label>流传输模式</label>
+          <a-form-item label="流传输模式">
             <a-radio-group v-model="form.rtpType" type="button">
               <a-radio :value="0">TCP</a-radio>
               <a-radio :value="1">UDP</a-radio>
             </a-radio-group>
-          </div>
-          <div class="pull-proxy-form__field">
-            <label>断线重试</label>
+          </a-form-item>
+          <a-form-item label="断线重试">
             <a-input-number v-model="form.retryCount" :min="-1" :max="100" />
-            <div class="subtle">-1 表示无限重试</div>
-          </div>
+            <template #extra>
+              <span class="subtle">-1 表示无限重试</span>
+            </template>
+          </a-form-item>
         </div>
 
-        <div class="pull-proxy-form__field">
-          <label>无人观看的处理</label>
+        <a-form-item label="无人观看的处理">
           <a-radio-group v-model="form.noneReader" direction="vertical">
             <a-radio v-for="option in noneReaderOptions" :key="option.value" :value="option.value">
               {{ option.label }}
               <span class="subtle">— {{ option.hint }}</span>
             </a-radio>
           </a-radio-group>
-        </div>
+        </a-form-item>
 
         <div class="pull-proxy-form__row pull-proxy-form__row--three">
-          <div class="pull-proxy-form__field pull-proxy-form__switch">
-            <label>启用</label>
+          <a-form-item label="启用">
             <a-switch v-model="form.enabled" :disabled="Boolean(form.editing)" />
-            <div v-if="!form.editing" class="subtle">关闭则只保存配置</div>
-          </div>
-          <div class="pull-proxy-form__field pull-proxy-form__switch">
-            <label>开启音频</label>
+            <template #extra>
+              <span v-if="!form.editing" class="subtle">关闭则只保存配置</span>
+            </template>
+          </a-form-item>
+          <a-form-item label="开启音频">
             <a-switch v-model="form.enableAudio" />
-          </div>
-          <div class="pull-proxy-form__field pull-proxy-form__switch">
-            <label>开启录制</label>
+          </a-form-item>
+          <a-form-item label="开启录制">
             <a-switch v-model="form.enableMp4" />
-            <div class="subtle">ZLM 本地 MP4，非云端录像</div>
-          </div>
+            <template #extra>
+              <span class="subtle">ZLM 本地 MP4，非云端录像</span>
+            </template>
+          </a-form-item>
         </div>
-      </div>
+
+        <div v-if="form.editing" class="subtle">
+          修改超时、传输模式、无人观看或音频/录制会重建代理，正在观看的播放器会短暂断开。
+        </div>
+      </a-form>
     </a-modal>
 
     <!-- 播放地址 -->
@@ -603,31 +601,10 @@ function changePageSize(size: number) {
   height: 100%;
   min-height: 0;
 }
-.pull-proxy-panel__filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  padding: 10px 12px;
-  background: var(--zlm-card);
-  border: 1px solid var(--zlm-border);
-  border-radius: var(--zlm-radius-lg);
-}
-.pull-proxy-panel__keyword {
-  width: 240px;
-}
-.pull-proxy-panel__node {
-  width: 170px;
-}
-.pull-proxy-panel__status {
-  width: 130px;
-}
-.pull-proxy-panel__actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-left: auto;
-}
+
+/* 筛选栏一律用 s-layout-search（控件 40px 高、浅底、10px 圆角、聚焦蓝边都在组件里），
+   ⛔ 不要在这里再写控件尺寸/配色：页面级规则特异性 0,2,0 会压过组件，
+   一旦和 @media 里的 width:100% 叠加，筛选栏就会变成「一行一个控件」。 */
 .pull-proxy-panel__error {
   display: flex;
   gap: 12px;
@@ -652,19 +629,14 @@ function changePageSize(size: number) {
   font-size: var(--zlm-fs-caption);
   color: var(--zlm-text-3);
 }
-.is-spinning {
-  animation: pull-proxy-spin 0.8s linear infinite;
-}
 
-@keyframes pull-proxy-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+/* 弹窗表单用 a-form layout="vertical"（与节点、设备等页面同一套），
+   ⛔ 不要自写 label 字号/颜色：基准页的标签是 14px/620，自写会退成 12px/400。 */
 .pull-proxy-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: block;
+}
+.pull-proxy-form :deep(.arco-form-item) {
+  margin-bottom: 16px;
 }
 .pull-proxy-form__row {
   display: grid;
@@ -674,25 +646,29 @@ function changePageSize(size: number) {
 .pull-proxy-form__row--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.pull-proxy-form__field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.pull-proxy-form__field > label {
-  font-size: var(--zlm-fs-caption);
-  color: var(--zlm-text-3);
-}
-.pull-proxy-form__switch {
-  flex-flow: row wrap;
-  gap: 8px;
-  align-items: center;
-}
 .pull-proxy-form__templates {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   align-items: center;
+}
+
+/* 输入框沿用 ZLM 各页统一的「搜索控件」外观（白底 / #dce6f2 边框 / 10px 圆角），
+   与 NodeForm 同一套 token；不写会退成 Arco 默认的透明边框 + 9px 圆角。 */
+.pull-proxy-form :deep(.arco-input-wrapper),
+.pull-proxy-form :deep(.arco-input-password),
+.pull-proxy-form :deep(.arco-select-view) {
+  box-sizing: border-box;
+  background: var(--uvp-search-control-bg) !important;
+  border-color: var(--uvp-search-secondary-btn-border) !important;
+  border-radius: 10px !important;
+  box-shadow: var(--uvp-search-control-shadow) !important;
+}
+.pull-proxy-form :deep(.arco-input-wrapper:focus-within),
+.pull-proxy-form :deep(.arco-input-password:focus-within),
+.pull-proxy-form :deep(.arco-select-view-focus) {
+  border-color: var(--uvp-brand) !important;
+  box-shadow: var(--uvp-search-control-focus-shadow) !important;
 }
 .pull-proxy-address {
   display: flex;
@@ -733,14 +709,6 @@ function changePageSize(size: number) {
 @media (width <= 900px) {
   .pull-proxy-form__row {
     grid-template-columns: 1fr;
-  }
-  .pull-proxy-panel__keyword,
-  .pull-proxy-panel__node,
-  .pull-proxy-panel__status {
-    width: 100%;
-  }
-  .pull-proxy-panel__actions {
-    margin-left: 0;
   }
 }
 </style>
