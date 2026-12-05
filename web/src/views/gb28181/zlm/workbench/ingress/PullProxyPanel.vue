@@ -81,6 +81,11 @@ const retryPresets = [
   { label: "最多 20 次", value: 20 }
 ];
 
+const rtpTypeOptions = [
+  { label: "TCP", value: 0 },
+  { label: "UDP", value: 1 }
+];
+
 const canManage = computed(() => hasPermission("gb28181:zlm:proxy:manage"));
 
 const statusOptions = [
@@ -675,10 +680,7 @@ function changePageSize(size: number) {
 
         <div class="pull-proxy-form__row">
           <a-form-item label="流传输模式">
-            <a-radio-group v-model="form.rtpType" type="button">
-              <a-radio :value="0">TCP</a-radio>
-              <a-radio :value="1">UDP</a-radio>
-            </a-radio-group>
+            <a-select v-model="form.rtpType" :options="rtpTypeOptions" />
           </a-form-item>
           <a-form-item label="断线重试">
             <a-select v-model="form.retryCount" :options="retryOptions" />
