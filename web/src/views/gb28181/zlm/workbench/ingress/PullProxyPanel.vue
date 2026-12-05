@@ -562,17 +562,6 @@ function changePageSize(size: number) {
             <div class="subtle">{{ noneReaderText(record.noneReader) }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="启用" :width="80" align="center">
-          <template #cell="{ record }">
-            <a-switch
-              size="small"
-              :model-value="record.enabled"
-              :loading="isToggling(record.id, 'enabled')"
-              :disabled="!canManage || toggling !== null"
-              @change="toggleEnabled(record)"
-            />
-          </template>
-        </a-table-column>
         <a-table-column title="音频" :width="80" align="center">
           <template #cell="{ record }">
             <a-switch
@@ -592,6 +581,17 @@ function changePageSize(size: number) {
               :loading="isToggling(record.id, 'mp4')"
               :disabled="!canManage || toggling !== null"
               @change="toggleMedia(record, 'mp4')"
+            />
+          </template>
+        </a-table-column>
+        <a-table-column title="启用" :width="80" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.enabled"
+              :loading="isToggling(record.id, 'enabled')"
+              :disabled="!canManage || toggling !== null"
+              @change="toggleEnabled(record)"
             />
           </template>
         </a-table-column>
