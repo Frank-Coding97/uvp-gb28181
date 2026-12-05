@@ -12,11 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
-	cascademodel "uvplatform.com/uvp-gb28181/app/gb28181/cascade/model"
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/global/consts"
-	openapimodels "uvplatform.com/uvp-gb28181/app/openapi/models"
 	"uvplatform.com/uvp-gb28181/app/utils/response"
 )
 
@@ -85,31 +83,6 @@ func TestHomeSummaryRunsOnlyRequestedGroups(t *testing.T) {
 	require.NotContains(t, sections, "play")
 	require.NotContains(t, sections, "traffic")
 	require.NotContains(t, sections, "media")
-}
-
-func TestHomeSummaryServesOpsGroupWithoutMediaPermission(t *testing.T) {
-	app.Response = response.NewResponseHandler()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(
-		&models.GbZLMPullProxy{}, &models.GbZLMPushIngest{},
-		&cascademodel.GbCascadePlatform{}, &cascademodel.GbCascadeDeviceProjection{}, &cascademodel.GbCascadeChannelProjection{},
-		&openapimodels.Client{}, &openapimodels.Audit{},
-	))
-	controller := NewHomeDashboardController(func() *gorm.DB { return db })
-	controller.mediaRead = func(*gin.Context) bool { return false }
-	result := performDashboardRequest(dashboardSummaryRouter(controller), http.MethodGet, "/summary?groups=ops", nil)
-	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
-	sections := decodeDashboardSections(t, result.Body.Bytes())
-	require.Contains(t, sections, "proxies")
-	require.Contains(t, sections, "cascade")
-	require.Contains(t, sections, "openapi")
-	// 没有媒体读取权限时在线数不可得：必须是 partial，不能报成「全离线」。
-	require.Equal(t, "partial", sections["proxies"].Status)
-	require.Equal(t, "empty", sections["cascade"].Status)
-	require.Equal(t, "empty", sections["openapi"].Status)
-	require.NotContains(t, sections, "assets")
-	require.NotContains(t, sections, "sip")
 }
 
 func TestHomeSummaryKeepsHealthySectionWhenOtherRepositoriesFail(t *testing.T) {

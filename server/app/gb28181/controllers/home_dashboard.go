@@ -116,9 +116,6 @@ func (controller *HomeDashboardController) Summary(c *gin.Context) {
 	channelScope := datascope.VisibilityScope(scopeContext, "gb_channel.owner_dept_id", "gb_channel.device_id")
 	trafficScope := datascope.VisibilityScope(scopeContext, "traffic.owner_dept_id", "traffic.device_code")
 	playScope := datascope.VisibilityScope(scopeContext, "gb_device.owner_dept_id", "gb_device.device_id")
-	// ⛔ 在起 goroutine 之前就把权限判掉：gin.Context 不是并发安全的，
-	//    在 launch 的协程里再调 mediaRead(c) 属于跨协程读请求上下文。
-	mediaAllowed := controller.mediaRead(c)
 
 	if groups["assets"] {
 		launch("assets", func(ctx context.Context) any {
@@ -142,44 +139,6 @@ func (controller *HomeDashboardController) Summary(c *gin.Context) {
 		launch("traffic", func(ctx context.Context) any {
 			traffic, queryErr := assetService.TrafficSummary(ctx, now, trafficScope)
 			return homeSection(asOf, dashboard.Scope{Type: dashboard.ScopeUserVisible}, traffic, queryErr)
-		})
-	}
-
-	if groups["ops"] {
-		// ops = 推拉流 / 国标级联 / OpenAPI 三块汇总。
-		// 只在至少勾了其中一张卡时才被请求，所以能单独发一次而不是塞进 aggregate。
-		launch("proxies", func(ctx context.Context) any {
-			streams := make([]dashboard.ProxyStreamKey, 0)
-			available := false
-			if mediaAllowed {
-				controller.overviewMu.RLock()
-				overview := controller.overview
-				controller.overviewMu.RUnlock()
-				if overview != nil {
-					if raw, queryErr := overview.GetOverview(ctx); queryErr == nil {
-						available = true
-						for _, item := range raw.Streams {
-							streams = append(streams, dashboard.ProxyStreamKey{
-								NodeID:     item.NodeID,
-								App:        item.Media.App,
-								Stream:     item.Media.Stream,
-								Readers:    item.ReaderCount,
-								BytesSpeed: item.BytesSpeed,
-							})
-						}
-					}
-				}
-			}
-			summary, queryErr := dashboard.NewProxySummaryService(db).Summary(ctx, streams, available)
-			return proxySummarySection(asOf, summary, queryErr)
-		})
-		launch("cascade", func(ctx context.Context) any {
-			summary, queryErr := dashboard.NewCascadeSummaryService(db).Summary(ctx)
-			return cascadeSummarySection(asOf, summary, queryErr)
-		})
-		launch("openapi", func(ctx context.Context) any {
-			summary, queryErr := dashboard.NewOpenAPISummaryService(db, homeDashboardLocation).Summary(ctx)
-			return openapiSummarySection(asOf, summary, queryErr)
 		})
 	}
 
@@ -221,7 +180,7 @@ func parseHomeSummaryQuery(c *gin.Context) (map[string]bool, int64, error) {
 		groups = make(map[string]bool)
 		for _, value := range strings.Split(raw, ",") {
 			value = strings.TrimSpace(value)
-			if value != "realtime" && value != "assets" && value != "aggregate" && value != "ops" {
+			if value != "realtime" && value != "assets" && value != "aggregate" {
 				return nil, 0, fmt.Errorf("未知仪表盘分组 %q", value)
 			}
 			groups[value] = true
@@ -290,32 +249,6 @@ func overviewForNode(result management.OverviewResult, nodeID int64) management.
 func assetOnlineSection(asOf string, data dashboard.AssetOnlineSummary, err error) dashboard.SectionEnvelope[dashboard.AssetOnlineSummary] {
 	section := homeSection(asOf, dashboard.Scope{Type: dashboard.ScopeUserVisible}, data, err)
 	if err == nil && data.Devices.Total == 0 && data.Channels.Total == 0 {
-		section.Status = dashboard.StatusEmpty
-	}
-	return section
-}
-
-func proxySummarySection(asOf string, data dashboard.ProxySummary, err error) dashboard.SectionEnvelope[dashboard.ProxySummary] {
-	section := homeSection(asOf, dashboard.Scope{Type: dashboard.ScopePlatform}, data, err)
-	// 没拿到媒体总览时在线数是 0，但那是「不知道」不是「都不在线」：
-	// 降成 partial，前端据此把在线/观看者显示成「--」。
-	if err == nil && !data.RuntimeAvailable {
-		section.Status, section.Coverage = dashboard.StatusPartial, dashboard.CoveragePartial
-	}
-	return section
-}
-
-func cascadeSummarySection(asOf string, data dashboard.CascadeSummary, err error) dashboard.SectionEnvelope[dashboard.CascadeSummary] {
-	section := homeSection(asOf, dashboard.Scope{Type: dashboard.ScopePlatform}, data, err)
-	if err == nil && data.Total == 0 {
-		section.Status = dashboard.StatusEmpty
-	}
-	return section
-}
-
-func openapiSummarySection(asOf string, data dashboard.OpenAPISummary, err error) dashboard.SectionEnvelope[dashboard.OpenAPISummary] {
-	section := homeSection(asOf, dashboard.Scope{Type: dashboard.ScopePlatform}, data, err)
-	if err == nil && data.ClientsTotal == 0 && data.TodayCalls == 0 {
 		section.Status = dashboard.StatusEmpty
 	}
 	return section
