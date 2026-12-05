@@ -54,15 +54,19 @@ describe("static service config draft", () => {
     expect(staticServiceConfigLabels).not.toContain("是否使用设备来源IP作为回复IP");
     expect(staticServiceConfigLabels).not.toContain("缺少国标ID是否给所有上级发送消息");
     expect(staticServiceConfigLabels).not.toContain("设置notify缓存队列最大长度");
-    expect(playbackServiceConfigLabels).toHaveLength(9);
+    expect(playbackServiceConfigLabels).toHaveLength(10);
     expect(playbackServiceConfigLabels).not.toContain("推流是否录制");
-    expect(playbackServiceConfigLabels).not.toContain("推流鉴权");
+    // 「推流鉴权」原先在「参考实现有、我们不要」的清单里；2026-12-05 明确要求加上
+    // （默认开启，未登记的推流一律拒绝），所以改为「必须有」。
+    expect(playbackServiceConfigLabels).toContain("推流鉴权");
     expect(cascadeServiceConfigLabels).toEqual(["User-Agent", "平台名称", "厂商", "型号", "行政区划", "安装地址"]);
     expect(draft.playback.fixedAddressEnabled).toBe(true);
     expect(draft.playback.autoOnDemandEnabled).toBe(false);
     expect(draft.playback.authEnabled).toBe(false);
     expect(draft.playback.authBindClientIP).toBe(false);
     expect(draft.playback.authTTLSeconds).toBe(120);
+    // 推流鉴权默认开启：后端缺省即 true，前端初值必须一致，否则一进页面就显示「有改动」。
+    expect(draft.playback.pushAuthEnabled).toBe(true);
     expect(draft.playback).not.toHaveProperty("autoInvite");
     expect(draft.playback.playTimeoutMs).toBe(15000);
     expect(draft.playback.onDemandLive).toBe(true);

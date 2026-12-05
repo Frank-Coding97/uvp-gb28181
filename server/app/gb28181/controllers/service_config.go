@@ -178,6 +178,7 @@ type ServiceConfig struct {
 	PlaybackSettings                 gbconfig.PlaybackSettings              `json:"playbackSettings"`
 	FixedAddressPlayback             gbconfig.FixedAddressPlaybackSettings  `json:"fixedAddressPlayback"`
 	PlayAuth                         gbconfig.PlayAuthSettings              `json:"playAuth"`
+	PushAuth                         gbconfig.PushAuthSettings              `json:"pushAuth"`
 	VideoShare                       *VideoShareConfig                      `json:"videoShare,omitempty"`
 	RecordCacheTailToleranceSec      int                                    `json:"recordCacheTailToleranceSec"`
 	SIPLog                           SIPLogUpdateResult                     `json:"sipLog"`
@@ -187,6 +188,9 @@ type ServiceConfig struct {
 	// alarmPopupPresent 记录请求里是否带了 alarmPopup：老前端（或第三方聚合客户端）
 	// 不带这个键时，零值 false 会把「默认开启」的弹窗静默关掉，必须保留现值。
 	alarmPopupPresent bool
+	// pushAuthPresent 同理，且后果更重：漏判会让「默认开启」的推流鉴权被一次
+	// 不带该键的保存静默关成「任何人都能推」。
+	pushAuthPresent bool
 }
 
 // UnmarshalJSON remembers whether the optional compatibility field was sent.
@@ -206,6 +210,7 @@ func (s *ServiceConfig) UnmarshalJSON(data []byte) error {
 	_, s.recordCacheTailTolerancePresent = fields["recordCacheTailToleranceSec"]
 	_, s.videoSharePresent = fields["videoShare"]
 	_, s.alarmPopupPresent = fields["alarmPopup"]
+	_, s.pushAuthPresent = fields["pushAuth"]
 	return nil
 }
 
@@ -244,7 +249,7 @@ func (sc *ServiceConfigController) currentServiceConfig() ServiceConfig {
 		PTZDefaultSpeed: PTZDefaultSpeedConfig{Level: currentPTZDefaultSpeedLevel()}, DefaultChannelStreamTransport: DefaultChannelStreamTransportConfig{Transport: gbconfig.CurrentDefaultChannelStreamTransport()},
 		DefaultPlaybackProtocol: DefaultPlaybackProtocolConfig{Protocol: gbconfig.CurrentDefaultPlaybackProtocol()}, GlobalSubscriptions: GlobalSubscriptionConfig{Items: gbconfig.GlobalSubscriptionItems()},
 		DefaultChannelAudio: DefaultChannelAudioConfig{Enabled: gbconfig.DefaultChannelAudioEnabled()}, PlaybackSettings: gbconfig.CurrentPlaybackSettings(), FixedAddressPlayback: sc.fixedPlaybackSettings(),
-		PlayAuth: gbconfig.CurrentPlayAuthSettings(), VideoShare: currentVideoShareConfig(), RecordCacheTailToleranceSec: gbconfig.CurrentRecordCacheTailToleranceSec(), SIPLog: SIPLogUpdateResult{Enabled: gbconfig.SIPTraceEnabled(), Applied: sc.sipTraceApplied(gbconfig.SIPTraceEnabled())},
+		PlayAuth: gbconfig.CurrentPlayAuthSettings(), PushAuth: gbconfig.CurrentPushAuthSettings(), VideoShare: currentVideoShareConfig(), RecordCacheTailToleranceSec: gbconfig.CurrentRecordCacheTailToleranceSec(), SIPLog: SIPLogUpdateResult{Enabled: gbconfig.SIPTraceEnabled(), Applied: sc.sipTraceApplied(gbconfig.SIPTraceEnabled())},
 		Cascade: &cascade,
 	}
 }
@@ -280,6 +285,11 @@ func (sc *ServiceConfigController) UpdateServiceConfig(c *gin.Context) {
 	// 老客户端不带 alarmPopup 时保留现值，别让零值把默认开启的弹窗关掉。
 	if !request.alarmPopupPresent {
 		request.AlarmPopup = AlarmPopupConfig{Enabled: gbconfig.AlarmPopupEnabled()}
+	}
+	// 推流鉴权同理：不带这个键就保留现值，否则一次老前端保存会把「必须带密钥」
+	// 静默降级成「任何人都能推」。
+	if !request.pushAuthPresent {
+		request.PushAuth = gbconfig.CurrentPushAuthSettings()
 	}
 	if err := validateServiceConfig(request); err != nil {
 		sc.Fail(c, "保存国标服务配置失败："+err.Error(), err, http.StatusBadRequest)
@@ -404,6 +414,7 @@ func applyServiceConfig(v ServiceConfig) {
 	app.ConfigYml.Set(gbconfig.PlayAuthEnabledConfigKey, v.PlayAuth.Enabled)
 	app.ConfigYml.Set(gbconfig.PlayAuthBindClientIPConfigKey, v.PlayAuth.BindClientIP)
 	app.ConfigYml.Set(gbconfig.PlayAuthTTLSecondsConfigKey, v.PlayAuth.TTLSeconds)
+	app.ConfigYml.Set(gbconfig.PushAuthEnabledConfigKey, v.PushAuth.Enabled)
 	app.ConfigYml.Set(gbconfig.VideoShareDefaultEnabledConfigKey, v.VideoShare.DefaultEnabled)
 	app.ConfigYml.Set(gbconfig.VideoShareTTLSecondsConfigKey, v.VideoShare.TTLSeconds)
 	app.ConfigYml.Set(gbconfig.RecordCacheTailToleranceSecConfigKey, v.RecordCacheTailToleranceSec)

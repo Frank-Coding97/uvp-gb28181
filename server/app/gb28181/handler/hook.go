@@ -983,17 +983,41 @@ func (h *HookController) OnPublish(c *gin.Context) {
 
 // authorizePushIngest 校验推流接入的固定密钥，返回 true 表示放行。
 //
-// 放行口径刻意保守：没登记过的流、节点无法识别、鉴权器未装配，一律沿用
-// 「普通推流放行」的历史行为 —— 这个改动只收紧「已经登记过的流」，
-// 不能顺手把升级前就在推的第三方推流全挡掉。
+// 口径由「国标服务配置 → 推流鉴权」总开关决定：
+//   - 关闭：任何人都可以推，完全回到历史行为；
+//   - 开启：必须带对密钥才能推 —— 没登记过的流一律拒绝，登记过但密钥不对也拒绝。
+//
+// ⛔ 国标点播 / 回放的 rtp 推流必须豁免：它走的是平台自己的收流端口，
+//
+//	把它一起挡掉等于「打开推流鉴权后所有设备点播全挂」。
+//
+// ⛔ 对讲走 app=talk，在 OnPublish 里已单独分支，不会进到这里。
 func (h *HookController) authorizePushIngest(c *gin.Context, body onPublishBody) bool {
-	authorizer, resolver := h.pushIngestAuthorizer()
-	if authorizer == nil || resolver == nil || body.MediaServerID == "" {
+	if !gbconfig.PushAuthEnabled() {
 		return true
 	}
-	nodeID, ok := resolver.IDForUUID(body.MediaServerID)
-	if !ok {
+	if body.App == "rtp" {
 		return true
+	}
+	authorizer, _ := h.pushIngestAuthorizer()
+	if authorizer == nil {
+		// 开关开着却没有任何鉴权实现：这种部署本身不完整，按 fail-closed 拒绝并留痕，
+		// 否则「必须带密钥」会静默退化成「谁都能推」。
+		hookLog(c).Warn("推流鉴权已开启但鉴权器未装配,拒绝推流",
+			zap.String("event", "hook.on_publish.push_ingest_unavailable"),
+			zap.String("app", body.App), zap.String("stream", body.Stream))
+		hookDenied(c, "publish authorization unavailable")
+		return false
+	}
+	nodeID, ok := h.pushIngestNodeID(c, body.MediaServerID)
+	if !ok {
+		// 定位不到节点就无法判断这路流归谁，开启模式下不能猜着放行。
+		hookLog(c).Warn("推流鉴权无法定位媒体节点,拒绝推流",
+			zap.String("event", "hook.on_publish.push_ingest_unknown_node"),
+			zap.String("app", body.App), zap.String("stream", body.Stream),
+			zap.String("media_server_id", body.MediaServerID))
+		hookDenied(c, "unknown media server")
+		return false
 	}
 	params, err := url.ParseQuery(strings.TrimPrefix(body.Params, "?"))
 	if err != nil {
@@ -1008,13 +1032,37 @@ func (h *HookController) authorizePushIngest(c *gin.Context, body onPublishBody)
 		hookDenied(c, "publish authorization unavailable")
 		return false
 	}
-	if !configured || allowed {
+	// ⛔ 顺序不能反：AuthorizePublish 对「没登记过」返回 allowed=true（历史放行口径），
+	//    先判 allowed 会把未登记的推流直接放过去，等于开关没生效。
+	if !configured {
+		hookLog(c).Info("推流鉴权开启,拒绝未登记的推流", zap.String("event", "hook.on_publish.push_ingest_unregistered"),
+			zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream))
+		hookDenied(c, "publish requires registration")
+		return false
+	}
+	if allowed {
 		return true
 	}
 	hookLog(c).Info("推流接入密钥校验未通过", zap.String("event", "hook.on_publish.push_ingest_denied"),
 		zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream))
 	hookDenied(c, "publish key rejected")
 	return false
+}
+
+// pushIngestNodeID 解析 hook 载荷对应的本地节点。
+//
+// ⛔ 单节点部署不会装配 UUID→节点 的解析器（SetHookMultiNode 只在多节点分支调用），
+//
+//	此时必须回落到 hook 认证阶段已经验证过的节点身份，否则开启推流鉴权后
+//	单节点环境会把所有第三方推流都判成「定位不到节点」。
+func (h *HookController) pushIngestNodeID(c *gin.Context, mediaServerID string) (int64, bool) {
+	if nodeID, ok := h.hookNodeID(c, mediaServerID); ok {
+		return nodeID, true
+	}
+	if identity, ok := AuthenticatedHookNode(c); ok && identity.ID > 0 {
+		return identity.ID, true
+	}
+	return 0, false
 }
 
 func (h *HookController) talkDependencies() (NodeUUIDResolver, TalkPublishAuthorizer, TalkStreamObserver) {

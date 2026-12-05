@@ -1905,6 +1905,16 @@ export interface PlayAuthConfig {
   authConfigConflict?: boolean;
 }
 
+/**
+ * 推流鉴权总开关：管「谁能往平台推流」。
+ *
+ * 与 playAuth 方向相反（那个管「谁能看」）。开启后只有登记过并带对密钥的
+ * 第三方推流才被接受；国标点播的 rtp 流与对讲流不受影响。默认开启。
+ */
+export interface PushAuthConfig {
+  authEnabled: boolean;
+}
+
 export type GlobalSubscriptionItem = "catalog" | "mobile_position" | "alarm" | "ptz_precise_position";
 
 export interface GlobalSubscriptionConfig {
@@ -1951,6 +1961,7 @@ export interface ServiceConfigAggregate {
   playbackSettings: PlaybackSettingsConfig;
   fixedAddressPlayback: FixedAddressPlaybackConfig;
   playAuth: PlayAuthConfig;
+  pushAuth: PushAuthConfig;
   videoShare: { defaultEnabled: boolean; ttlSeconds: number };
   recordCacheTailToleranceSec: number;
   sipLog: SIPLogConfig;

@@ -113,6 +113,8 @@ const savedPlayAuth = reactive<PlayAuthConfig>({
   authBindClientIP: false,
   authTTLSeconds: 120
 });
+// 推流鉴权：管「谁能往平台推流」，与播放鉴权方向相反。默认开启。
+const savedPushAuthEnabled = ref(true);
 const playbackProtocolOptions = ref(playbackProtocolOptionsFromDictionary([]));
 const savedGlobalSubscriptionItems = ref<Array<"catalog" | "mobile_position" | "alarm" | "ptz_precise_position">>([]);
 const savedDefaultChannelAudioEnabled = ref(true);
@@ -185,6 +187,7 @@ const playAuthChanged = computed(
     draft.playback.authBindClientIP !== savedPlayAuth.authBindClientIP ||
     draft.playback.authTTLSeconds !== savedPlayAuth.authTTLSeconds
 );
+const pushAuthChanged = computed(() => draft.playback.pushAuthEnabled !== savedPushAuthEnabled.value);
 const globalSubscriptionChanged = computed(
   () => JSON.stringify(draft.globalSubscriptionItems) !== JSON.stringify(savedGlobalSubscriptionItems.value)
 );
@@ -241,6 +244,7 @@ const hasChanges = computed(
     defaultPlaybackProtocolChanged.value ||
     fixedAddressPlaybackChanged.value ||
     playAuthChanged.value ||
+    pushAuthChanged.value ||
     playbackSettingsChanged.value ||
     globalSubscriptionChanged.value ||
     defaultChannelAudioChanged.value ||
@@ -322,6 +326,18 @@ function restorePlayAuthDraft() {
   draft.playback.authTTLSeconds = normalized.authTTLSeconds;
 }
 
+// 推流鉴权：后端缺省即开启，所以「字段缺失」要按 true 处理，
+// ⛔ 别用 `?? false` —— 那会让老后端的一次读取把开关显示成关闭。
+function applyPushAuthConfig(config: { authEnabled?: boolean } | undefined) {
+  const enabled = config?.authEnabled ?? true;
+  draft.playback.pushAuthEnabled = enabled;
+  savedPushAuthEnabled.value = enabled;
+}
+
+function restorePushAuthDraft() {
+  draft.playback.pushAuthEnabled = savedPushAuthEnabled.value;
+}
+
 async function loadPlaybackProtocolOptions() {
   try {
     const response = await getDictItemsByDictCodeAPI(PLAYBACK_PROTOCOL_DICT_CODE);
@@ -347,6 +363,7 @@ function resetDraft() {
   draft.playback.defaultProtocol = savedDefaultPlaybackProtocol.value;
   restoreFixedAddressPlaybackDraft();
   restorePlayAuthDraft();
+  restorePushAuthDraft();
   restorePlaybackSettingsDraft();
   draft.globalSubscriptionItems = [...savedGlobalSubscriptionItems.value];
   draft.defaultChannelAudioEnabled = savedDefaultChannelAudioEnabled.value;
@@ -432,6 +449,7 @@ async function saveConfig() {
         authBindClientIP: draft.playback.authBindClientIP,
         authTTLSeconds: draft.playback.authTTLSeconds
       },
+      pushAuth: { authEnabled: draft.playback.pushAuthEnabled },
       videoShare: {
         defaultEnabled: draft.videoShare.defaultEnabled,
         ttlSeconds: videoShareTTLSeconds.value!
@@ -468,6 +486,7 @@ async function saveConfig() {
     applyPlaybackSettings(v.playbackSettings);
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
     applyPlayAuthConfig(v.playAuth);
+    applyPushAuthConfig(v.pushAuth);
     draft.sipLogEnabled = v.sipLog.enabled;
     sipLogApplied.value = v.sipLog.applied ?? true;
     savedPositionHistoryEnabled.value = v.positionHistory.enabled;
@@ -496,6 +515,7 @@ async function saveConfig() {
   } catch (error: any) {
     restoreFixedAddressPlaybackDraft();
     restorePlayAuthDraft();
+    restorePushAuthDraft();
     restorePlaybackSettingsDraft();
     Message.error(error?.message || "保存国标服务配置失败");
     // 节点模式可能已在其他页面修改，仅刷新这组配置，保留其他未保存草稿。
@@ -584,6 +604,7 @@ async function loadServiceConfig() {
     applyPlaybackSettings(v.playbackSettings);
     applyFixedAddressPlaybackConfig(v.fixedAddressPlayback);
     applyPlayAuthConfig(v.playAuth);
+    applyPushAuthConfig(v.pushAuth);
     positionHistoryReady.value = true;
     sdpExtensionReady.value = true;
     ptzDefaultSpeedReady.value = true;
@@ -1185,6 +1206,21 @@ onMounted(async () => {
                   />
                   <template v-if="!playAuthTTLValid" #extra>
                     <span>请输入 60-3600 之间的整数</span>
+                  </template>
+                </a-form-item>
+              </a-col>
+              <a-col :span="isMobile ? 24 : 12">
+                <a-form-item
+                  field="pushAuthEnabled"
+                  label="推流鉴权"
+                  tooltip="开启后只有登记过、并带对密钥的第三方推流才被接受；没登记过的推流一律拒绝。国标点播与对讲不受影响。关闭后任何人都可以往平台推流。"
+                >
+                  <a-switch v-model="draft.playback.pushAuthEnabled" />
+                  <template #extra>
+                    <span v-if="draft.playback.pushAuthEnabled">
+                      未登记的推流会被拒绝，新增第三方推流请先在「接入管理 → 推流接入」登记。
+                    </span>
+                    <span v-else> 任何人都可以推流，平台不校验密钥。 </span>
                   </template>
                 </a-form-item>
               </a-col>

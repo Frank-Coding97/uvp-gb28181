@@ -53,6 +53,9 @@ func newTalkHookEngine(h *handler.HookController) *gin.Engine {
 }
 
 func TestTalkOnPublishAuthorizesOnlyTalkApp(t *testing.T) {
+	// 这条用例只验证「talk 分支不被普通 app 触发」，推流鉴权显式关闭：
+	// 它默认开启后，普通推流会因为「未登记」被拒，断言就变成「恰好 200」而失去意义。
+	setHookPushAuth(t, false)
 	authorizer := &fakeTalkPublishAuthorizer{allowed: true}
 	h := handler.NewHookController(stream.NewNotifier())
 	h.SetTalk(recordMP4Resolver{"node-1": 11}, authorizer, nil)

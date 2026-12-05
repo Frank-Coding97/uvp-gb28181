@@ -46,6 +46,7 @@ const (
 	PlayAuthTTLSecondsConfigKey               = "gb28181.play.auth.ttl_seconds"
 	PlayAuthActiveKeyConfigKey                = "gb28181.play.auth.active_key"
 	PlayAuthPreviousKeyConfigKey              = "gb28181.play.auth.previous_key"
+	PushAuthEnabledConfigKey                  = "gb28181.push.auth.enabled"
 	VideoShareDefaultEnabledConfigKey         = "gb28181.video_share.default_enabled"
 	VideoShareTTLSecondsConfigKey             = "gb28181.video_share.ttl_seconds"
 	GlobalSubscriptionItemsConfigKey          = "gb28181.subscribe.global_items"
@@ -99,6 +100,10 @@ const (
 	DefaultPlayAuthTTLSeconds = 120
 	MinPlayAuthTTLSeconds     = 60
 	MaxPlayAuthTTLSeconds     = 3600
+
+	// DefaultPushAuthEnabled 推流鉴权默认开启：只有登记过、并带对密钥的第三方推流才被接受。
+	// 需要兼容升级前就在推的未登记流时，由管理员在「国标服务配置」里显式关闭。
+	DefaultPushAuthEnabled = true
 )
 
 var supportedGlobalSubscriptionItems = []string{"catalog", "mobile_position", "alarm", "ptz_precise_position"}
@@ -279,6 +284,34 @@ func playAuthTTLSecondsFrom(c valueSource) int {
 
 func CurrentPlayAuthSettings() PlayAuthSettings {
 	return PlayAuthSettingsFrom(app.ConfigYml)
+}
+
+// PushAuthSettings 是「推流鉴权」总开关。
+//
+// 与 PlayAuthSettings 方向相反：播放鉴权管「谁能看」，推流鉴权管「谁能推」。
+// 它只管第三方推流；国标点播的 rtp 流与对讲流各有自己的鉴权路径，不受它影响。
+type PushAuthSettings struct {
+	Enabled bool `json:"authEnabled"`
+}
+
+// PushAuthSettingsFrom 缺省即开启。
+//
+// ⛔ 「键不存在」和「键=false」必须分开：前者是升级前的配置，要按安全默认开启；
+// 后者是管理员显式关闭。用零值兜底会把两者混成一个 false，等于默认不设防。
+func PushAuthSettingsFrom(c valueSource) PushAuthSettings {
+	if c == nil || c.Get(PushAuthEnabledConfigKey) == nil {
+		return PushAuthSettings{Enabled: DefaultPushAuthEnabled}
+	}
+	return PushAuthSettings{Enabled: c.GetBool(PushAuthEnabledConfigKey)}
+}
+
+func CurrentPushAuthSettings() PushAuthSettings {
+	return PushAuthSettingsFrom(app.ConfigYml)
+}
+
+// PushAuthEnabled 是 hook 侧的轻量读取：每次 on_publish 都会调用，这里不做任何 I/O。
+func PushAuthEnabled() bool {
+	return PushAuthSettingsFrom(app.ConfigYml).Enabled
 }
 
 func ValidatePlayAuthSettings(settings PlayAuthSettings, fixed FixedAddressPlaybackSettings) error {

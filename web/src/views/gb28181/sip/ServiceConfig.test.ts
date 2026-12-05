@@ -387,7 +387,7 @@ describe("ServiceConfig edit mode", () => {
     await flushPromises();
 
     // 设备接入入口由平台统一管理，不属于用户可配置项。
-    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(35);
+    expect(wrapper.findAll("[data-tooltip]")).toHaveLength(36);
     expect(wrapper.find("[data-field='deviceTimeSync']").attributes("data-tooltip")).toContain("默认关闭");
     expect(wrapper.find("[data-field='saveMobilePositionHistory']").attributes("data-tooltip")).toBe(
       "关闭后仍更新设备和通道的最新位置，不再新增轨迹点。"
@@ -409,6 +409,24 @@ describe("ServiceConfig edit mode", () => {
     await flushPromises();
 
     expect(api.updateServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ recordCacheTailToleranceSec: 5 }));
+  });
+
+  it("saves the push authorization switch with the aggregate", async () => {
+    const wrapper = mountPage();
+    await flushPromises();
+
+    // 默认开启（后端缺省即 true），先确认页面初值没有被当成 false。
+    const field = wrapper.find("[data-field='pushAuthEnabled']");
+    expect(field.text()).toContain("true");
+
+    await field.find("button").trigger("click");
+    const save = wrapper.findAll("button").find(button => button.text().includes("保存配置"))!;
+    await save.trigger("click");
+    await flushPromises();
+
+    // ⛔ 必须显式带上 pushAuth：不带的话后端按「保留现值」处理，
+    //    用户的关闭操作会被静默吞掉。
+    expect(api.updateServiceConfig).toHaveBeenLastCalledWith(expect.objectContaining({ pushAuth: { authEnabled: false } }));
   });
 
   it("does not submit removed device access fields with the aggregate save", async () => {

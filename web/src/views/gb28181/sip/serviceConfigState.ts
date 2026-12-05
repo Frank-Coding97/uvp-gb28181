@@ -33,6 +33,8 @@ export interface StaticServiceConfigDraft {
     authEnabled: boolean;
     authBindClientIP: boolean;
     authTTLSeconds: number;
+    /** 推流鉴权：管「谁能往平台推流」，与播放鉴权方向相反。默认开启。 */
+    pushAuthEnabled: boolean;
     playTimeoutMs: number;
     cloudRecordingEnabled: boolean;
     onDemandLive: boolean;
@@ -68,6 +70,7 @@ export const playbackServiceConfigLabels = [
   "播放鉴权",
   "绑定客户端 IP",
   "凭证有效期（秒）",
+  "推流鉴权",
   "点播超时时间（毫秒）",
   "云端录像",
   "按需直播"
@@ -130,6 +133,8 @@ export function createStaticServiceConfigDraft(): StaticServiceConfigDraft {
       authEnabled: false,
       authBindClientIP: false,
       authTTLSeconds: 120,
+      // 推流鉴权默认开启：与后端 gb28181.push.auth.enabled 的缺省值一致。
+      pushAuthEnabled: true,
       playTimeoutMs: 15000,
       cloudRecordingEnabled: false,
       onDemandLive: true
