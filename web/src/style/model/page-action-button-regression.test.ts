@@ -17,9 +17,7 @@ const pageActionSources = [
   "src/views/gb28181/sip-log-v2/index.vue",
   "src/views/gb28181/zlm/components/NodeConfigPanel.vue",
   "src/views/gb28181/zlm/components/ZLMNodeContextBar.vue",
-  "src/views/gb28181/zlm/workbench/ingress/FFmpegPanel.vue",
   "src/views/gb28181/zlm/workbench/ingress/ProxyPanel.vue",
-  "src/views/gb28181/zlm/workbench/ingress/RTPPanel.vue",
   "src/views/gb28181/zlm/workbench/monitoring/NetworkSessionPanel.vue",
   "src/views/gb28181/zlm/workbench/monitoring/StreamPanel.vue",
   "src/views/gb28181/zlm/workbench/nodes/NodeListPanel.vue"
@@ -30,9 +28,7 @@ const createActionSources = [
   "src/views/gb28181/device-mgmt/index.vue",
   "src/views/gb28181/recording-schedules/RecordingPlansPanel.vue",
   "src/views/gb28181/security/preview.vue",
-  "src/views/gb28181/zlm/workbench/ingress/FFmpegPanel.vue",
   "src/views/gb28181/zlm/workbench/ingress/ProxyPanel.vue",
-  "src/views/gb28181/zlm/workbench/ingress/RTPPanel.vue",
   "src/views/gb28181/zlm/workbench/nodes/NodeListPanel.vue"
 ];
 

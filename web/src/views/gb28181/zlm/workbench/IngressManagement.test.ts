@@ -9,20 +9,21 @@ describe("ingress workbench composition", () => {
     const source = readFileSync(resolve(root, "workbench/IngressManagement.vue"), "utf8");
 
     expect(source).toContain("ProxyPanel");
-    expect(source).toContain("FFmpegPanel");
-    expect(source).toContain("RTPPanel");
+    expect(source).toContain("PullProxyPanel");
+    expect(source).toContain("PushIngestPanel");
+    // FFmpeg 源与 RTP 服务已下线（模板从未登记、转码跑不通、也不落库），
+    // 接入管理只保留拉流 / 推流 / 转发三条路径。
+    expect(source).not.toContain("FFmpegPanel");
+    expect(source).not.toContain("RTPPanel");
     expect(source).toContain(':active="active"');
     expect(source).toContain(':scope="workspace.scope.value"');
   });
 
-  it("keeps the old pages as compatibility shells", () => {
-    const pages = ["ProxyManagement.vue", "FFmpegSources.vue", "RTPServices.vue"];
-    for (const page of pages) {
-      const source = readFileSync(resolve(root, page), "utf8");
-      expect(source, page).toContain("LegacyIngressShell");
-      expect(source, page).toContain("Panel");
-      expect(source, page).not.toContain("listZLMNodes");
-      expect(source, page).not.toContain("useZLMRuntimePolling");
-    }
+  it("keeps the old page as a compatibility shell", () => {
+    const source = readFileSync(resolve(root, "ProxyManagement.vue"), "utf8");
+    expect(source).toContain("LegacyIngressShell");
+    expect(source).toContain("Panel");
+    expect(source).not.toContain("listZLMNodes");
+    expect(source).not.toContain("useZLMRuntimePolling");
   });
 });

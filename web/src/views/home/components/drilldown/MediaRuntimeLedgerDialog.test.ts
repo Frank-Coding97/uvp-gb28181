@@ -134,23 +134,16 @@ describe("MediaRuntimeLedgerDialog", () => {
       resolve(process.cwd(), "src/views/home/components/drilldown/MediaRuntimeLedgerDialog.vue"),
       "utf8"
     );
-    for (const label of [
-      'title="设备"',
-      'title="通道"',
-      "流 ID",
-      "协议",
-      "观看者",
-      "实时码率",
-      "在线时长",
-      "停止点播",
-      "强制结束"
-    ]) {
+    for (const label of ['title="设备"', 'title="通道"', "流 ID", "协议", "观看者", "实时码率", "在线时长", "停止点播"]) {
       expect(source).toContain(label);
     }
     expect(source).toContain("<a-table");
     expect(source).toContain("stopPlay");
-    expect(source).toContain("preflightCloseZLMRTPServer");
-    expect(source).toContain("forceCloseZLMRTPServer");
+    // RTP 服务已下线（2026-12-05）：台账不再提供「强制结束」（它调的就是 RTP 关闭接口），
+    // 卡住的流改在「流与会话」页关流。
+    expect(source).not.toContain("preflightCloseZLMRTPServer");
+    expect(source).not.toContain("forceCloseZLMRTPServer");
+    expect(source).not.toContain("强制结束");
     expect(source).not.toContain("listZLMStreamViewers");
     expect(source).toContain("ZLMSessionKickDialog");
     expect(source).not.toContain("media-ledger-list");
@@ -168,7 +161,6 @@ describe("MediaRuntimeLedgerDialog", () => {
     expect(source).toContain('class="uvp-table-action uvp-table-action--delete"');
     expect(source).not.toContain('<template #icon><Users :size="13" /></template>');
     expect(source).toContain('<template #icon><CircleStop :size="13" /></template>');
-    expect(source).toContain('<template #icon><ShieldAlert :size="13" /></template>');
     expect(source).toContain('<template #icon><LogOut :size="13" /></template>');
     expect(source).toContain("showPageSize: true");
     expect(source).toContain("const pageSize = 10;");

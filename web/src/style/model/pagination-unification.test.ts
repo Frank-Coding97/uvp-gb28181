@@ -54,17 +54,7 @@ const PAGINATION_OUTSIDE_CARD: Array<{ file: string; cardClass: string; barClass
     barClass: "log-pagination"
   },
   {
-    file: "views/gb28181/zlm/workbench/ingress/FFmpegPanel.vue",
-    cardClass: "data-panel",
-    barClass: "ingress-pagination"
-  },
-  {
     file: "views/gb28181/zlm/workbench/ingress/ProxyPanel.vue",
-    cardClass: "data-panel",
-    barClass: "ingress-pagination"
-  },
-  {
-    file: "views/gb28181/zlm/workbench/ingress/RTPPanel.vue",
     cardClass: "data-panel",
     barClass: "ingress-pagination"
   }
@@ -268,7 +258,8 @@ describe("分页统一：分页条必须在带边框卡片之外", () => {
   });
 
   it("扫描到的目标文件仍然真实存在且挂了类名（防止清单失效后静默通过）", () => {
-    expect(PAGINATION_OUTSIDE_CARD.length).toBeGreaterThanOrEqual(7);
+    // 2026-12-05：FFmpeg 源与 RTP 服务下线，清单从 7 条降到 5 条。
+    expect(PAGINATION_OUTSIDE_CARD.length).toBeGreaterThanOrEqual(5);
     for (const { file, barClass } of PAGINATION_OUTSIDE_CARD) {
       expect(read(file), file).toContain(`${barClass} uvp-pagination-bar`);
     }

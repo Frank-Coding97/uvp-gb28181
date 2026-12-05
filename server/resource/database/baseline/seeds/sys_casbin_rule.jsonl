@@ -145,14 +145,12 @@
 {"id": 8371, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/setup/config", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8372, "ptype": "p", "v0": "role_1", "v1": "/api/sysJobResults/delete", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 8373, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/streams/close/batch", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
-{"id": 8374, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/rtp-servers/force-close", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8375, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/snapshot-sessions", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8376, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/directory/tree", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8377, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/ptz/presets/:presetId", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 8378, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/position-history", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8379, "ptype": "p", "v0": "role_1", "v1": "/api/sysMenu/import", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8380, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/cascade/platforms/:id/shares", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
-{"id": 8381, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/rtp-servers", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8382, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/overview", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8383, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/device/:id/reboot", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8384, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/home/drilldown/traffic", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
@@ -200,7 +198,6 @@
 {"id": 8426, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/recordings/runtime/stop", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8427, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/preallocation-mode", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8428, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-traffic/coverage", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
-{"id": 8429, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/rtp-servers/close", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8430, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/timeline", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8431, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/dashboard/snapshot", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8432, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/openapi-clients", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
@@ -225,7 +222,6 @@
 {"id": 8451, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/sdp-extension", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8452, "ptype": "p", "v0": "role_1", "v1": "/api/sysLoginLog/unlock", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8453, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/talk-sessions/:sessionId", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
-{"id": 8454, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/rtp-servers", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8455, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8456, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/mounts", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8457, "ptype": "p", "v0": "role_1", "v1": "/api/sysRole/edit", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
@@ -238,7 +234,6 @@
 {"id": 8464, "ptype": "p", "v0": "role_1", "v1": "/api/plugins/example/add", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8465, "ptype": "p", "v0": "role_1", "v1": "/api/sysJobs/executors", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8466, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/proxies/push", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
-{"id": 8467, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 8468, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip-traces/sessions/:callId/messages", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8469, "ptype": "p", "v0": "role_1", "v1": "/api/sysLoginLog/delete", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 8470, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/proxies/pull/:key", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
@@ -347,13 +342,11 @@
 {"id": 8573, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/security/policy", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8574, "ptype": "p", "v0": "role_1", "v1": "/api/codegen/preview", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8575, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/default-playback-protocol", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
-{"id": 8576, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/ffmpeg-sources", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8577, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/channel/:id/download-sessions", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8578, "ptype": "p", "v0": "role_1", "v1": "/api/users/uploadAvatar", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8579, "ptype": "p", "v0": "role_1", "v1": "/api/users/edit", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8580, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/custom-groups/:id", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 8581, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/proxies/pull/:key/preflight", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
-{"id": 8582, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/ffmpeg-sources", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8583, "ptype": "p", "v0": "role_1", "v1": "/api/sysJobs/:id", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8584, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/online-on-heartbeat", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8585, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/playback-schemes/:id/layout", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
@@ -368,7 +361,6 @@
 {"id": 8594, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/playback-schemes", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8595, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/cascade/platforms/:id", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8596, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/recording-plans/channels/:channelId/recording-mode", "v2": "PATCH", "v3": "*", "v4": "", "v5": ""}
-{"id": 8597, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key/preflight", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8598, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/alarms/clear-all", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8599, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip/service-config/ignore-channel-offline-status-notify", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8600, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-mgmt/custom-groups/:id/move", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
@@ -394,7 +386,6 @@
 {"id": 8620, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/sip-traces/sessions", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8621, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/device-traffic/viewers", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8622, "ptype": "p", "v0": "role_1", "v1": "/api/sysOnlineUser/list", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
-{"id": 8623, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/nodes/:id/rtp-servers/close/preflight", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 8624, "ptype": "p", "v0": "role_1", "v1": "/api/sysDictItem/getByDictId/:dictId", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
 {"id": 8625, "ptype": "p", "v0": "role_1", "v1": "/api/users/updateAccount", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 8626, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/cloud-recordings/files", "v2": "GET", "v3": "*", "v4": "", "v5": ""}

@@ -127,8 +127,6 @@ describe("media workbench large DTO boundaries", () => {
       "monitoring/StreamPanel.vue",
       "monitoring/NetworkSessionPanel.vue",
       "ingress/ProxyPanel.vue",
-      "ingress/FFmpegPanel.vue",
-      "ingress/RTPPanel.vue",
       "../../cloud-recordings/RecordingWorkspacePanel.vue"
     ];
     for (const file of files) {

@@ -1,20 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { CircleStop, LogOut, Network, Radio, RotateCcw, Search, ShieldAlert, Users, Video } from "lucide-vue-next";
+import { CircleStop, LogOut, Network, Radio, RotateCcw, Search, Users, Video } from "lucide-vue-next";
 import { stopPlay } from "@/api/gb28181";
-import { forceCloseZLMRTPServer, preflightCloseZLMRTPServer, type ZLMRTPServerCloseRequest } from "@/api/gb28181-zlm-ingress";
 import {
   listZLMNetworkSessions,
   type ZLMMediaIdentity,
   type ZLMNetworkSession,
   type ZLMNetworkSessionQuery,
-  type ZLMOwnershipPreflight,
   type ZLMStreamViewer
 } from "@/api/gb28181-zlm-runtime";
 import { hasPermission } from "@/hooks/usePermission";
 import SNumberField from "@/components/s-number-field/index.vue";
-import ZLMDangerActionDialog from "@/views/gb28181/zlm/components/ZLMDangerActionDialog.vue";
 import { formatZLMByteRate, formatZLMDuration, zlmErrorPresentation } from "@/views/gb28181/zlm/components/zlmFormatters";
 import ZLMSessionKickDialog from "@/views/gb28181/zlm/ZLMSessionKickDialog.vue";
 import type { MediaBusinessStream, MediaRuntimeLedger, MediaRuntimeLedgerKind } from "../../dashboardDrilldownState";
@@ -53,11 +50,6 @@ const emit = defineEmits<{ close: []; kind: [value: MediaRuntimeLedgerKind]; ref
 const query = ref("");
 const stopTarget = ref<MediaBusinessStream | null>(null);
 const stopping = ref(false);
-const forceTarget = ref<MediaBusinessStream | null>(null);
-const forcePreview = ref<ZLMOwnershipPreflight | null>(null);
-const forceLoading = ref(false);
-const forceError = ref("");
-const forceBusy = ref(false);
 const expandedViewerKeys = ref<string[]>([]);
 const kickVisible = ref(false);
 const kickTarget = ref<ZLMStreamViewer | null>(null);
@@ -174,15 +166,7 @@ const viewerPagination = computed(() => ({
   showPageSize: true,
   pageSizeOptions: [10, 20, 50, 100]
 }));
-const canForce = computed(() => hasPermission("gb28181:zlm:rtp:force-close"));
 const canKick = computed(() => hasPermission("gb28181:zlm:session:kick"));
-const forceImpacts = computed(
-  () =>
-    (forcePreview.value?.snapshot.impacts
-      ?.map(impact => impact.reason || impact.owner || [impact.resourceType, impact.resourceKey].filter(Boolean).join(" / "))
-      .filter(Boolean) as string[]) ?? []
-);
-
 watch(
   () => [props.kind, props.visible],
   () => {
@@ -206,9 +190,6 @@ watch(
 
 function closeSecondaryDialogs() {
   stopTarget.value = null;
-  forceTarget.value = null;
-  forcePreview.value = null;
-  forceError.value = "";
   kickVisible.value = false;
   kickTarget.value = null;
 }
@@ -231,9 +212,6 @@ const streamIndex = computed(() => {
 function recordingText(row: MediaBusinessStream) {
   return row.recordingMp4 ? "MP4" : "未录制";
 }
-function rtpRequest(row: MediaBusinessStream): ZLMRTPServerCloseRequest {
-  return { nodeId: row.nodeId, vhost: row.vhost, app: row.app, stream: row.streamId };
-}
 /** 会话类型文案：字典 `zlm_session_type` 驱动（兜底见 `zlmSessionType.ts`）。 */
 const networkSessionTypeLabel = useZLMSessionTypeLabel();
 
@@ -251,62 +229,6 @@ async function confirmStop() {
     Message.error(zlmErrorPresentation(error).label);
   } finally {
     stopping.value = false;
-  }
-}
-
-async function openForce(row: MediaBusinessStream) {
-  if (!canForce.value) return;
-  forceTarget.value = row;
-  forcePreview.value = null;
-  forceError.value = "";
-  forceLoading.value = true;
-  try {
-    const response = await preflightCloseZLMRTPServer(row.nodeId, rtpRequest(row));
-    if (response.code !== 0 || !response.data) throw new Error(response.message || "强制结束预检失败");
-    if (!response.data.snapshot.presenceKnown || !response.data.snapshot.present)
-      throw new Error("后端未确认该业务流仍有 RTP 接收服务，未执行强制结束");
-    forcePreview.value = response.data;
-  } catch (error) {
-    forceError.value = zlmErrorPresentation(error).label;
-  } finally {
-    forceLoading.value = false;
-  }
-}
-
-function closeForce() {
-  if (forceBusy.value) return;
-  forceTarget.value = null;
-  forcePreview.value = null;
-  forceError.value = "";
-}
-
-async function confirmForce(payload: { nodeId: number; targetKey: string; fingerprint: string; reason: string }) {
-  const target = forceTarget.value;
-  const preview = forcePreview.value;
-  if (
-    !target ||
-    !preview ||
-    payload.nodeId !== target.nodeId ||
-    payload.targetKey !== target.key ||
-    payload.fingerprint !== preview.fingerprint
-  ) {
-    Message.error("业务流快照已变化，未执行强制结束");
-    closeForce();
-    return;
-  }
-  forceBusy.value = true;
-  try {
-    const response = await forceCloseZLMRTPServer(target.nodeId, rtpRequest(target), payload.reason);
-    if (response.code !== 0 || !response.data || (!response.data.released && !response.data.alreadyReleased))
-      throw new Error(response.message || "后端未确认业务流已结束");
-    forceTarget.value = null;
-    forcePreview.value = null;
-    Message.success(response.data.alreadyReleased ? "业务流已结束" : "业务流已强制结束");
-    emit("refresh");
-  } catch (error) {
-    Message.error(zlmErrorPresentation(error).label);
-  } finally {
-    forceBusy.value = false;
   }
 }
 
@@ -544,13 +466,6 @@ function changeNetworkPageSize(value: number) {
                 <a-link class="uvp-table-action" status="warning" :disabled="!record.channelId" @click="stopTarget = record"
                   ><template #icon><CircleStop :size="13" /></template><span>停止点播</span></a-link
                 >
-                <a-link
-                  :disabled="!canForce"
-                  class="uvp-table-action uvp-table-action--delete"
-                  status="danger"
-                  @click="openForce(record)"
-                  ><template #icon><ShieldAlert :size="13" /></template><span>强制结束</span></a-link
-                >
               </div></template
             ></a-table-column
           >
@@ -705,43 +620,6 @@ function changeNetworkPageSize(value: number) {
       </footer>
     </div>
   </a-modal>
-
-  <ZLMDangerActionDialog
-    v-if="forceTarget && forcePreview"
-    :visible="true"
-    :node-id="forceTarget.nodeId"
-    :node-name="forceTarget.nodeName"
-    :target-key="forceTarget.key"
-    :target-label="`${forceTarget.app}/${forceTarget.streamId}`"
-    :fingerprint="forcePreview.fingerprint"
-    :impacts="forceImpacts"
-    :confirm-phrase="`强制结束 ${forceTarget.streamId}`"
-    :require-reason="true"
-    :context-bound="false"
-    action-label="强制结束"
-    :busy="forceBusy"
-    @confirm="confirmForce"
-    @stale="closeForce"
-    @update:visible="
-      value => {
-        if (!value) closeForce();
-      }
-    "
-  />
-  <a-modal
-    v-else
-    :visible="!!forceTarget"
-    modal-class="uvp-system-dialog"
-    title="强制结束预检"
-    :width="540"
-    :footer="false"
-    :mask-closable="false"
-    @cancel="closeForce"
-    ><div class="preflight-state">
-      <a-spin v-if="forceLoading" /><strong>{{ forceLoading ? "正在核对 RTP 接收服务和业务持有…" : forceError }}</strong
-      ><a-button v-if="!forceLoading" @click="closeForce" class="uvp-btn-neutral">关闭</a-button>
-    </div></a-modal
-  >
 
   <ZLMSessionKickDialog
     v-model:visible="kickVisible"
@@ -954,16 +832,6 @@ function changeNetworkPageSize(value: number) {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-}
-.preflight-state {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: center;
-  justify-content: center;
-  min-height: 170px;
-  color: var(--uvp-text-secondary);
-  text-align: center;
 }
 
 @media (width <=720px) {

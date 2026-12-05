@@ -27,7 +27,6 @@ type zlmManagementCoreRuntime struct {
 	ledger          *gbzlmrepo.ManagedResourceRepo
 	restart         *gbzlmsvc.RestartCoordinator
 	overview        *gbzlmmanagement.OverviewSampler
-	ffmpegTemplates gbzlmmanagement.FFmpegTemplateRegistry
 	// pullProxies 是「接入管理」的拉流代理业务面，同时供 hook 的
 	// 无人观看判定与按需重建使用。
 	pullProxies *gbzlmmanagement.PullProxyManager
@@ -108,10 +107,6 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 		registry: zlmRegistry, executor: executor,
 		runtime: runtime, ledger: ledger, restart: restart, overview: overview,
 		pullProxies: pullProxies, pushIngests: pushIngests,
-		// No production allow-list source exists yet. An explicit empty set
-		// keeps FFmpeg listing available while create rejects every template
-		// instead of accepting arbitrary command text.
-		ffmpegTemplates: gbzlmmanagement.NewFFmpegTemplateSet(),
 	}
 	nodeService.SetNodeImpactProvider(gbzlmmanagement.NewRuntimeNodeImpactProvider(
 		gbzlmmanagement.NewExecutorNodeImpactSnapshotReader(executor),
@@ -236,34 +231,8 @@ func newZLMManagementBundle(core *zlmManagementCoreRuntime, business zlmManageme
 
 	if core.ledger != nil {
 		proxyExecutor := gbzlmmanagement.NewNodeProxyExecutor(core.executor)
-		ingressCapabilities := gbzlmmanagement.NewIngressCapabilityReader(core.runtime)
 		bundle.Proxies = gbzlmmanagement.NewProxyService(gbzlmmanagement.ProxyDependencies{
 			Executor: proxyExecutor, Ledger: core.ledger, Ownership: ownership, Capability: core.runtime,
-		})
-
-		managedOnly := []gbzlmmanagement.OwnershipSource{
-			gbzlmmanagement.NewManagedResourceOwnershipAdapter(core.ledger),
-		}
-		ffmpegClient := gbzlmmanagement.NewFFmpegNodeClientAdapter(core.executor)
-		ffmpegOwnership := gbzlmmanagement.NewOwnershipResolver(gbzlmmanagement.OwnershipDependencies{
-			Presence: gbzlmmanagement.NewFFmpegPresenceReader(ffmpegClient), Sources: managedOnly,
-		})
-		templates := core.ffmpegTemplates
-		if templates == nil {
-			templates = gbzlmmanagement.NewFFmpegTemplateSet()
-		}
-		bundle.FFmpeg = gbzlmmanagement.NewFFmpegService(gbzlmmanagement.FFmpegDependencies{
-			Client: ffmpegClient, Templates: templates, Ledger: core.ledger, Ownership: ffmpegOwnership,
-			Capability: ingressCapabilities,
-		})
-
-		rtpClient := gbzlmmanagement.NewNodeRTPClientAdapter(core.executor)
-		rtpOwnership := gbzlmmanagement.NewOwnershipResolver(gbzlmmanagement.OwnershipDependencies{
-			Presence: gbzlmmanagement.NewRTPPresenceReader(rtpClient), Sources: managedOnly,
-		})
-		bundle.RTP = gbzlmmanagement.NewRTPService(gbzlmmanagement.RTPDependencies{
-			Client: rtpClient, Ledger: core.ledger, Ownership: rtpOwnership,
-			Capability: ingressCapabilities,
 		})
 	}
 

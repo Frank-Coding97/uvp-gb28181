@@ -146,7 +146,7 @@ describe("system dialog skin coverage", () => {
     expect(modals.length).toBeGreaterThan(50);
     // 点名一颗已知成员：扫描器要是哪天切错段落（比如被注释/字符串带偏），这条立刻红
     expect(modals.some(({ path }) => path.endsWith("cascade/BusinessGroupManager.vue"))).toBe(true);
-    expect(modals.some(({ path }) => path.endsWith("zlm/workbench/ingress/RTPPanel.vue"))).toBe(true);
+    expect(modals.some(({ path }) => path.endsWith("zlm/workbench/ingress/PullProxyPanel.vue"))).toBe(true);
   });
 
   // 逐个文件单独一条用例：标题能直接指出"是谁漏了"，而不是一句"X 处不符"。

@@ -5,9 +5,7 @@ import { describe, expect, it } from "vitest";
 const panelCases = [
   ["workbench/monitoring/StreamPanel.vue", "watch([() => props.scope, () => props.nodeId]"],
   ["workbench/monitoring/NetworkSessionPanel.vue", "watch([() => props.scope, () => props.nodeId]"],
-  ["workbench/ingress/ProxyPanel.vue", "watch([nodeId, () => props.active]"],
-  ["workbench/ingress/FFmpegPanel.vue", "watch([nodeId, () => props.active]"],
-  ["workbench/ingress/RTPPanel.vue", "watch([nodeId, () => props.active]"]
+  ["workbench/ingress/ProxyPanel.vue", "watch([nodeId, () => props.active]"]
 ] as const;
 
 const directMonitoringShells = ["StreamManagement.vue", "SessionManagement.vue"];

@@ -3208,8 +3208,6 @@ INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at
 (407, '查看拉流代理详情', '/api/gb28181/zlm/nodes/:id/proxies/pull/:key', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (408, '查看流转发列表', '/api/gb28181/zlm/nodes/:id/proxies/push', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (409, '查看流转发详情', '/api/gb28181/zlm/nodes/:id/proxies/push/:key', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(410, '查看 FFmpeg 源列表', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(411, '查看 RTP 服务列表', '/api/gb28181/zlm/nodes/:id/rtp-servers', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (412, '查询录制运行状态', '/api/gb28181/zlm/nodes/:id/recordings/runtime/status', 'GET', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (413, '新增媒体节点', '/api/gb28181/zlm/nodes', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (414, '更新媒体节点', '/api/gb28181/zlm/nodes/:id', 'PUT', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
@@ -3232,13 +3230,6 @@ INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at
 (431, '新增流转发', '/api/gb28181/zlm/nodes/:id/proxies/push', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (432, '流转发预检', '/api/gb28181/zlm/nodes/:id/proxies/push/:key/preflight', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (433, '删除流转发', '/api/gb28181/zlm/nodes/:id/proxies/push/:key', 'DELETE', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(434, '新增 FFmpeg 源', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(435, 'FFmpeg 源预检', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key/preflight', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(436, '删除 FFmpeg 源', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key', 'DELETE', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(437, '新增 RTP 服务', '/api/gb28181/zlm/nodes/:id/rtp-servers', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(438, '关闭 RTP 服务预检', '/api/gb28181/zlm/nodes/:id/rtp-servers/close/preflight', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(439, '关闭 RTP 服务', '/api/gb28181/zlm/nodes/:id/rtp-servers/close', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(440, '强制关闭 RTP 服务', '/api/gb28181/zlm/nodes/:id/rtp-servers/force-close', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (441, '开始录制预检', '/api/gb28181/zlm/nodes/:id/recordings/runtime/start/preflight', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (442, '开始录制', '/api/gb28181/zlm/nodes/:id/recordings/runtime/start', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (443, '停止录制预检', '/api/gb28181/zlm/nodes/:id/recordings/runtime/stop/preflight', 'POST', '流媒体管理', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
@@ -3355,9 +3346,7 @@ INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at
 (590, '读取目标跟踪已下发指令', '/api/gb28181/device-mgmt/channel/:id/target-track', 'GET', '设备控制', '2026-09-21 12:13:15.000000', '2026-09-21 12:13:15.000000', NULL, 1),
 (591, '下发目标跟踪', '/api/gb28181/device-mgmt/channel/:id/target-track', 'POST', '设备控制', '2026-09-21 12:13:15.000000', '2026-09-21 12:13:15.000000', NULL, 1),
 (593, '查询播放日志', '/api/gb28181/play/lifecycles', 'GET', '播放日志', '2026-09-21 20:34:45.000000', '2026-09-21 20:34:45.000000', NULL, 1),
-(594, '查询播放日志详情', '/api/gb28181/play/lifecycles/:lifecycleId', 'GET', '播放日志', '2026-09-21 20:34:45.000000', '2026-09-21 20:34:45.000000', NULL, 1);
-
-INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at`, `updated_at`, `deleted_at`, `created_by`) VALUES
+(594, '查询播放日志详情', '/api/gb28181/play/lifecycles/:lifecycleId', 'GET', '播放日志', '2026-09-21 20:34:45.000000', '2026-09-21 20:34:45.000000', NULL, 1),
 (595, '上报播放客户端事实', '/api/gb28181/play/lifecycles/:lifecycleId/client-events', 'POST', '播放日志', '2026-09-21 20:34:45.000000', '2026-09-21 20:34:45.000000', NULL, 1),
 (596, '查看 OpenAPI 分组能力目录', '/api/gb28181/openapi-clients/capabilities/catalog', 'GET', 'GB28181 OpenAPI 客户端', '2026-09-22 10:41:25.000000', '2026-09-22 10:41:25.000000', NULL, 1),
 (597, '查询设备列表', '/api/gb28181/device/list', 'GET', '设备管理', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
@@ -3366,7 +3355,9 @@ INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at
 (600, '查询SIP会话统计', '/api/gb28181/sip-traces/sessions/stats', 'GET', '日志中心', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
 (601, '订阅SIP报文实时流', '/api/gb28181/sip-traces/stream', 'GET', '日志中心', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
 (602, '读取通道默认流传输方式', '/api/gb28181/sip/service-config/default-channel-stream-transport', 'GET', '国标服务配置', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
-(603, '读取SDP扩展开关', '/api/gb28181/sip/service-config/sdp-extension', 'GET', '国标服务配置', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
+(603, '读取SDP扩展开关', '/api/gb28181/sip/service-config/sdp-extension', 'GET', '国标服务配置', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1);
+
+INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at`, `updated_at`, `deleted_at`, `created_by`) VALUES
 (604, '获取API分组清单', '/api/sysApi/groups', 'GET', '接口管理', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
 (605, '手动推送目录到上级平台', '/api/gb28181/cascade/platforms/:id/push-catalog', 'POST', '国标级联', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
 (606, '控制通道雨刷', '/api/gb28181/device-mgmt/channel/:id/ptz/wiper', 'POST', '设备控制', '2026-09-23 18:00:00.000000', '2026-09-23 18:00:00.000000', NULL, 1),
@@ -3597,14 +3588,12 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8371, 'p', 'role_1', '/api/gb28181/sip/setup/config', 'PUT', '*', '', ''),
 (8372, 'p', 'role_1', '/api/sysJobResults/delete', 'DELETE', '*', '', ''),
 (8373, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/streams/close/batch', 'POST', '*', '', ''),
-(8374, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/rtp-servers/force-close', 'POST', '*', '', ''),
 (8375, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/snapshot-sessions', 'POST', '*', '', ''),
 (8376, 'p', 'role_1', '/api/gb28181/device-mgmt/directory/tree', 'GET', '*', '', ''),
 (8377, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/ptz/presets/:presetId', 'DELETE', '*', '', ''),
 (8378, 'p', 'role_1', '/api/gb28181/sip/service-config/position-history', 'PUT', '*', '', ''),
 (8379, 'p', 'role_1', '/api/sysMenu/import', 'POST', '*', '', ''),
 (8380, 'p', 'role_1', '/api/gb28181/cascade/platforms/:id/shares', 'GET', '*', '', ''),
-(8381, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/rtp-servers', 'POST', '*', '', ''),
 (8382, 'p', 'role_1', '/api/gb28181/zlm/overview', 'GET', '*', '', ''),
 (8383, 'p', 'role_1', '/api/gb28181/device-mgmt/device/:id/reboot', 'POST', '*', '', ''),
 (8384, 'p', 'role_1', '/api/gb28181/home/drilldown/traffic', 'GET', '*', '', ''),
@@ -3649,12 +3638,11 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8423, 'p', 'role_1', '/api/users/delete', 'DELETE', '*', '', ''),
 (8424, 'p', 'role_1', '/api/sysDictItem/edit', 'PUT', '*', '', ''),
 (8425, 'p', 'role_1', '/api/gb28181/zlm/nodes', 'GET', '*', '', ''),
-(8426, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/recordings/runtime/stop', 'POST', '*', '', '');
+(8426, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/recordings/runtime/stop', 'POST', '*', '', ''),
+(8427, 'p', 'role_1', '/api/gb28181/sip/service-config/preallocation-mode', 'GET', '*', '', ''),
+(8428, 'p', 'role_1', '/api/gb28181/device-traffic/coverage', 'GET', '*', '', '');
 
 INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`) VALUES
-(8427, 'p', 'role_1', '/api/gb28181/sip/service-config/preallocation-mode', 'GET', '*', '', ''),
-(8428, 'p', 'role_1', '/api/gb28181/device-traffic/coverage', 'GET', '*', '', ''),
-(8429, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/rtp-servers/close', 'POST', '*', '', ''),
 (8430, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/timeline', 'GET', '*', '', ''),
 (8431, 'p', 'role_1', '/api/gb28181/sip/dashboard/snapshot', 'GET', '*', '', ''),
 (8432, 'p', 'role_1', '/api/gb28181/openapi-clients', 'GET', '*', '', ''),
@@ -3679,7 +3667,6 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8451, 'p', 'role_1', '/api/gb28181/sip/service-config/sdp-extension', 'PUT', '*', '', ''),
 (8452, 'p', 'role_1', '/api/sysLoginLog/unlock', 'POST', '*', '', ''),
 (8453, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/talk-sessions/:sessionId', 'GET', '*', '', ''),
-(8454, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/rtp-servers', 'GET', '*', '', ''),
 (8455, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id', 'GET', '*', '', ''),
 (8456, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/mounts', 'GET', '*', '', ''),
 (8457, 'p', 'role_1', '/api/sysRole/edit', 'PUT', '*', '', ''),
@@ -3692,7 +3679,6 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8464, 'p', 'role_1', '/api/plugins/example/add', 'POST', '*', '', ''),
 (8465, 'p', 'role_1', '/api/sysJobs/executors', 'GET', '*', '', ''),
 (8466, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/proxies/push', 'POST', '*', '', ''),
-(8467, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key', 'DELETE', '*', '', ''),
 (8468, 'p', 'role_1', '/api/gb28181/sip-traces/sessions/:callId/messages', 'GET', '*', '', ''),
 (8469, 'p', 'role_1', '/api/sysLoginLog/delete', 'DELETE', '*', '', ''),
 (8470, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/proxies/pull/:key', 'DELETE', '*', '', ''),
@@ -3801,13 +3787,11 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8573, 'p', 'role_1', '/api/gb28181/security/policy', 'PUT', '*', '', ''),
 (8574, 'p', 'role_1', '/api/codegen/preview', 'GET', '*', '', ''),
 (8575, 'p', 'role_1', '/api/gb28181/sip/service-config/default-playback-protocol', 'PUT', '*', '', ''),
-(8576, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources', 'GET', '*', '', ''),
 (8577, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/download-sessions', 'POST', '*', '', ''),
 (8578, 'p', 'role_1', '/api/users/uploadAvatar', 'POST', '*', '', ''),
 (8579, 'p', 'role_1', '/api/users/edit', 'PUT', '*', '', ''),
 (8580, 'p', 'role_1', '/api/gb28181/device-mgmt/custom-groups/:id', 'DELETE', '*', '', ''),
 (8581, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/proxies/pull/:key/preflight', 'POST', '*', '', ''),
-(8582, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources', 'POST', '*', '', ''),
 (8583, 'p', 'role_1', '/api/sysJobs/:id', 'GET', '*', '', ''),
 (8584, 'p', 'role_1', '/api/gb28181/sip/service-config/online-on-heartbeat', 'PUT', '*', '', ''),
 (8585, 'p', 'role_1', '/api/gb28181/playback-schemes/:id/layout', 'PUT', '*', '', ''),
@@ -3822,7 +3806,6 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8594, 'p', 'role_1', '/api/gb28181/playback-schemes', 'POST', '*', '', ''),
 (8595, 'p', 'role_1', '/api/gb28181/cascade/platforms/:id', 'PUT', '*', '', ''),
 (8596, 'p', 'role_1', '/api/gb28181/recording-plans/channels/:channelId/recording-mode', 'PATCH', '*', '', ''),
-(8597, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/ffmpeg-sources/:key/preflight', 'POST', '*', '', ''),
 (8598, 'p', 'role_1', '/api/gb28181/alarms/clear-all', 'POST', '*', '', ''),
 (8599, 'p', 'role_1', '/api/gb28181/sip/service-config/ignore-channel-offline-status-notify', 'PUT', '*', '', ''),
 (8600, 'p', 'role_1', '/api/gb28181/device-mgmt/custom-groups/:id/move', 'POST', '*', '', ''),
@@ -3848,12 +3831,9 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8620, 'p', 'role_1', '/api/gb28181/sip-traces/sessions', 'GET', '*', '', ''),
 (8621, 'p', 'role_1', '/api/gb28181/device-traffic/viewers', 'GET', '*', '', ''),
 (8622, 'p', 'role_1', '/api/sysOnlineUser/list', 'GET', '*', '', ''),
-(8623, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/rtp-servers/close/preflight', 'POST', '*', '', ''),
 (8624, 'p', 'role_1', '/api/sysDictItem/getByDictId/:dictId', 'GET', '*', '', ''),
 (8625, 'p', 'role_1', '/api/users/updateAccount', 'PUT', '*', '', ''),
-(8626, 'p', 'role_1', '/api/gb28181/cloud-recordings/files', 'GET', '*', '', '');
-
-INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`) VALUES
+(8626, 'p', 'role_1', '/api/gb28181/cloud-recordings/files', 'GET', '*', '', ''),
 (8627, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id', 'PATCH', '*', '', ''),
 (8628, 'p', 'role_1', '/api/gb28181/sip/service-config/ignore-channel-offline-status-notify', 'GET', '*', '', ''),
 (8629, 'p', 'role_1', '/api/gb28181/sip/service-config/default-channel-stream-transport', 'PUT', '*', '', ''),
@@ -3862,7 +3842,9 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (8632, 'p', 'role_1', '/api/gb28181/openapi-clients/capabilities', 'GET', '*', '', ''),
 (8633, 'p', 'role_1', '/api/sysRole/add', 'POST', '*', '', ''),
 (8634, 'p', 'role_1', '/api/sysJobs/delete', 'DELETE', '*', '', ''),
-(8635, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/streams/close/preflight', 'POST', '*', '', ''),
+(8635, 'p', 'role_1', '/api/gb28181/zlm/nodes/:id/streams/close/preflight', 'POST', '*', '', '');
+
+INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`) VALUES
 (8636, 'p', 'role_1', '/api/gb28181/play/:streamId/monitor', 'GET', '*', '', ''),
 (8637, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/ptz/cruise-tracks/:trackId', 'GET', '*', '', ''),
 (8638, 'p', 'role_1', '/api/gb28181/device-mgmt/channel/:id/video-params', 'GET', '*', '', ''),
@@ -7751,9 +7733,6 @@ INSERT INTO `sys_menu` (`id`, `parent_id`, `path`, `name`, `redirect`, `componen
 (140416, 140427, '', '', NULL, '', '强制关闭流', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:stream:force-close', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140417, 140427, '', '', NULL, '', '踢除会话', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:session:kick', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140418, 140428, '', '', NULL, '', '管理代理', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:proxy:manage', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(140419, 140428, '', '', NULL, '', '管理 FFmpeg 源', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:ffmpeg:manage', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(140420, 140428, '', '', NULL, '', '管理 RTP 服务', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:rtp:manage', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
-(140421, 140428, '', '', NULL, '', '强制关闭 RTP 服务', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:rtp:force-close', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140422, 140373, '', '', NULL, '', '手工录制控制', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:recording:control', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140423, 140373, '', '', NULL, '', '强制停止录制', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:recording:force-stop', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
 (140424, 140430, '', '', NULL, '', '更新服务配置', 0, 0, 0, 0, 0, '', 0, '', '', 0, 3, 0, 'gb28181:zlm:config:update', '2026-08-30 08:46:24.000000', '2026-08-30 08:46:24.000000', NULL, 1),
@@ -7829,12 +7808,12 @@ INSERT INTO `sys_menu` (`id`, `parent_id`, `path`, `name`, `redirect`, `componen
 (140507, 0, '/log-center', 'LogCenter', NULL, NULL, '日志中心', 0, 0, 0, 1, 0, '', 0, '', 'lucide:FileClock', 170, 1, 0, '', '2026-09-17 14:40:02.000000', '2026-09-17 14:40:02.000000', NULL, NULL),
 (140508, 140358, '', 'GbDeviceStorageCardFormat', NULL, '', '格式化存储卡', 0, 1, 0, 0, 0, '', 0, '', '', 1, 3, 0, 'gb28181:device:format_sd', '2026-09-20 17:12:58.000000', '2026-09-20 17:12:58.000000', NULL, 1),
 (140509, 0, '/gb28181/snapshot-library', 'snapshot-library', NULL, 'gb28181/snapshot-library/index', '图像库', 0, 0, 0, 0, 0, '', 0, '', 'lucide:Images', 90, 2, 0, 'gb28181:snapshot:view', '2026-09-20 17:19:27.000000', '2026-11-04 19:14:43.000000', NULL, 1),
-(140510, 140507, '/gb28181/playback-log', 'gb28181-playback-log', NULL, 'gb28181/playback-log/index', '播放日志', 0, 0, 0, 0, 0, '', 0, '', 'lucide:FileClock', 60, 2, 0, 'gb28181:play-log:view', '2026-09-21 20:34:45.000000', '2026-10-06 15:09:52.000000', NULL, 1);
-
-INSERT INTO `sys_menu` (`id`, `parent_id`, `path`, `name`, `redirect`, `component`, `title`, `is_full`, `hide`, `disable`, `keep_alive`, `affix`, `link`, `iframe`, `svg_icon`, `icon`, `sort`, `type`, `is_link`, `permission`, `created_at`, `updated_at`, `deleted_at`, `created_by`) VALUES
+(140510, 140507, '/gb28181/playback-log', 'gb28181-playback-log', NULL, 'gb28181/playback-log/index', '播放日志', 0, 0, 0, 0, 0, '', 0, '', 'lucide:FileClock', 60, 2, 0, 'gb28181:play-log:view', '2026-09-21 20:34:45.000000', '2026-10-06 15:09:52.000000', NULL, 1),
 (140511, 140358, '', 'GbFirmwareRepositoryManage', NULL, '', '管理固件仓库', 0, 0, 0, 0, 0, '', 0, '', '', 2, 3, 0, 'gb28181:firmware-repository:manage', '2026-10-02 15:44:25.000000', '2026-10-02 15:44:25.000000', NULL, 1),
 (140600, 0, '/gb28181/firmware-repo/index', 'firmware-repository-list', '', 'gb28181/firmware-repo/index', '固件仓库', 0, 0, 0, 0, 0, '', 0, '', 'lucide:Box', 150, 2, 0, '', '2026-10-02 16:55:55.000000', '2026-10-03 10:11:54.000000', NULL, 1),
-(140601, 140600, '', '', '', '', '上传', 0, 0, 0, 0, 0, '', 0, '', '', 1, 3, 0, 'gb28181:firmware-repository:upload', '2026-10-02 16:56:06.000000', '2026-10-02 16:56:06.000000', NULL, 1),
+(140601, 140600, '', '', '', '', '上传', 0, 0, 0, 0, 0, '', 0, '', '', 1, 3, 0, 'gb28181:firmware-repository:upload', '2026-10-02 16:56:06.000000', '2026-10-02 16:56:06.000000', NULL, 1);
+
+INSERT INTO `sys_menu` (`id`, `parent_id`, `path`, `name`, `redirect`, `component`, `title`, `is_full`, `hide`, `disable`, `keep_alive`, `affix`, `link`, `iframe`, `svg_icon`, `icon`, `sort`, `type`, `is_link`, `permission`, `created_at`, `updated_at`, `deleted_at`, `created_by`) VALUES
 (140602, 140600, '', '', '', '', '删除', 0, 0, 0, 0, 0, '', 0, '', '', 2, 3, 0, 'gb28181:firmware-repository:delete', '2026-10-02 16:56:06.000000', '2026-10-02 16:56:06.000000', NULL, 1),
 (140603, 140600, '', '', '', '', '下载', 0, 0, 0, 0, 0, '', 0, '', '', 3, 3, 0, 'gb28181:firmware-repository:download', '2026-10-02 16:56:06.000000', '2026-10-02 16:56:06.000000', NULL, 1),
 (140610, 140700, '/gb28181/record-cache', 'gb28181-record-cache', '', 'gb28181/record-cache/index', '录像缓存', 0, 0, 0, 0, 0, '', 0, '', 'lucide:HardDriveDownload', 30, 2, 0, 'gb28181:record-cache:view', '2026-10-03 16:06:05.000000', '2026-10-03 16:06:05.000000', NULL, 1),
@@ -8164,13 +8143,6 @@ INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140418, 694),
 (140418, 695),
 (140418, 696),
-(140419, 434),
-(140419, 435),
-(140419, 436),
-(140420, 437),
-(140420, 438),
-(140420, 439),
-(140421, 440),
 (140422, 441),
 (140422, 442),
 (140422, 443),
@@ -8197,8 +8169,6 @@ INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140428, 407),
 (140428, 408),
 (140428, 409),
-(140428, 410),
-(140428, 411),
 (140428, 692),
 (140430, 394),
 (140430, 395),
@@ -8253,9 +8223,7 @@ INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140452, 493),
 (140452, 597),
 (140452, 598),
-(140452, 599);
-
-INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
+(140452, 599),
 (140452, 608),
 (140452, 609),
 (140452, 611),
@@ -8264,7 +8232,9 @@ INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140452, 680),
 (140452, 681),
 (140453, 465),
-(140454, 529),
+(140454, 529);
+
+INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140455, 393),
 (140455, 494),
 (140455, 495),

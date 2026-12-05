@@ -4,7 +4,6 @@ import type { BaseResult } from "./types";
 import type {
   ZLMMediaIdentity,
   ZLMOwnershipImpact,
-  ZLMOwnershipPreflight,
   ZLMOwnershipStatus,
   ZLMOwnershipTarget,
   ZLMPage,
@@ -106,90 +105,6 @@ export interface ZLMProxyDeleteResult {
   tombstoned: boolean;
 }
 
-export interface ZLMFFmpegSourceCreateRequest {
-  templateKey: string;
-  srcUrl: string;
-  dstUrl: string;
-  timeoutMs: number;
-  enableHls: boolean;
-  enableMp4: boolean;
-}
-
-export interface ZLMFFmpegURLView {
-  summary: string;
-  fingerprint: string;
-}
-
-export interface ZLMFFmpegSource {
-  nodeId: number;
-  key: string;
-  templateKey: string;
-  srcUrl: ZLMFFmpegURLView;
-  dstUrl: ZLMFFmpegURLView;
-  createdBy?: number;
-  managed: boolean;
-}
-
-export interface ZLMFFmpegSourcePage extends ZLMPage<ZLMFFmpegSource> {
-  capability: ZLMCapabilityState;
-  templates: string[];
-}
-
-export interface ZLMFFmpegDeleteResult {
-  nodeId: number;
-  key: string;
-  released: boolean;
-  alreadyReleased: boolean;
-  idempotent: boolean;
-}
-
-export interface ZLMRTPServerCreateRequest {
-  vhost: string;
-  app: string;
-  stream: string;
-  port: number;
-  tcpMode: number;
-  ssrc?: string;
-  onlyTrack: number;
-  localIp?: string;
-  reuse: boolean;
-}
-
-export interface ZLMRTPServerCloseRequest {
-  nodeId: number;
-  vhost: string;
-  app: string;
-  stream: string;
-}
-
-export interface ZLMRTPServer {
-  nodeId: number;
-  key: string;
-  vhost: string;
-  app: string;
-  stream: string;
-  ssrc: string;
-  port: number;
-  tcpMode: number;
-  onlyTrack: number;
-  released: boolean;
-  managed: boolean;
-  createdBy?: number;
-}
-
-export interface ZLMRTPServerPage extends ZLMPage<ZLMRTPServer> {
-  capability: ZLMCapabilityState;
-}
-
-export interface ZLMRTPServerCloseResult {
-  nodeId: number;
-  stream: string;
-  released: boolean;
-  alreadyReleased: boolean;
-  idempotent: boolean;
-  hit: boolean;
-}
-
 function pageOptions(page: ZLMPageQuery, signal?: AbortSignal) {
   const params = Object.fromEntries(Object.entries(page).filter(([, value]) => value !== undefined && value !== null));
   const options: { params?: Record<string, unknown>; signal?: AbortSignal } = {};
@@ -271,50 +186,3 @@ export const deleteZLMPushProxy = (nodeId: number, key: string, request: ZLMProx
     baseUrlApi(`gb28181/zlm/nodes/${nodeId}/proxies/push/${encodedKey(key)}`),
     { data: proxyDeleteBody(nodeId, key, request) }
   );
-
-export const listZLMFFmpegSources = (nodeId: number, page: ZLMPageQuery = {}, signal?: AbortSignal) =>
-  http.request<BaseResult<ZLMFFmpegSourcePage>>(
-    "get",
-    baseUrlApi(`gb28181/zlm/nodes/${nodeId}/ffmpeg-sources`),
-    pageOptions(page, signal)
-  );
-
-export const createZLMFFmpegSource = (nodeId: number, request: ZLMFFmpegSourceCreateRequest) =>
-  http.request<BaseResult<ZLMFFmpegSource>>("post", baseUrlApi(`gb28181/zlm/nodes/${nodeId}/ffmpeg-sources`), { data: request });
-
-export const preflightDeleteZLMFFmpegSource = (nodeId: number, key: string) =>
-  http.request<BaseResult<ZLMOwnershipPreflight>>(
-    "post",
-    baseUrlApi(`gb28181/zlm/nodes/${nodeId}/ffmpeg-sources/${encodedKey(key)}/preflight`)
-  );
-
-export const deleteZLMFFmpegSource = (nodeId: number, key: string) =>
-  http.request<BaseResult<ZLMFFmpegDeleteResult>>(
-    "delete",
-    baseUrlApi(`gb28181/zlm/nodes/${nodeId}/ffmpeg-sources/${encodedKey(key)}`)
-  );
-
-export const listZLMRTPServers = (nodeId: number, page: ZLMPageQuery = {}, signal?: AbortSignal) =>
-  http.request<BaseResult<ZLMRTPServerPage>>(
-    "get",
-    baseUrlApi(`gb28181/zlm/nodes/${nodeId}/rtp-servers`),
-    pageOptions(page, signal)
-  );
-
-export const createZLMRTPServer = (nodeId: number, request: ZLMRTPServerCreateRequest) =>
-  http.request<BaseResult<ZLMRTPServer>>("post", baseUrlApi(`gb28181/zlm/nodes/${nodeId}/rtp-servers`), { data: request });
-
-export const preflightCloseZLMRTPServer = (nodeId: number, request: ZLMRTPServerCloseRequest) =>
-  http.request<BaseResult<ZLMOwnershipPreflight>>("post", baseUrlApi(`gb28181/zlm/nodes/${nodeId}/rtp-servers/close/preflight`), {
-    data: { ...request, nodeId }
-  });
-
-export const closeZLMRTPServer = (nodeId: number, request: ZLMRTPServerCloseRequest) =>
-  http.request<BaseResult<ZLMRTPServerCloseResult>>("post", baseUrlApi(`gb28181/zlm/nodes/${nodeId}/rtp-servers/close`), {
-    data: { ...request, nodeId }
-  });
-
-export const forceCloseZLMRTPServer = (nodeId: number, request: ZLMRTPServerCloseRequest, reason: string) =>
-  http.request<BaseResult<ZLMRTPServerCloseResult>>("post", baseUrlApi(`gb28181/zlm/nodes/${nodeId}/rtp-servers/force-close`), {
-    data: { ...request, nodeId, reason }
-  });

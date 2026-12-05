@@ -1289,17 +1289,6 @@ func registerZLMManagementRoutes(zlm *gin.RouterGroup) {
 	zlm.POST("/nodes/:id/proxies/push/:key/preflight", func(c *gin.Context) { currentZLMManagementController().PreviewDeletePushProxy(c) })
 	zlm.DELETE("/nodes/:id/proxies/push/:key", func(c *gin.Context) { currentZLMManagementController().DeletePushProxy(c) })
 
-	zlm.GET("/nodes/:id/ffmpeg-sources", func(c *gin.Context) { currentZLMManagementController().FFmpegSources(c) })
-	zlm.POST("/nodes/:id/ffmpeg-sources", func(c *gin.Context) { currentZLMManagementController().CreateFFmpegSource(c) })
-	zlm.POST("/nodes/:id/ffmpeg-sources/:key/preflight", func(c *gin.Context) { currentZLMManagementController().PreflightDeleteFFmpegSource(c) })
-	zlm.DELETE("/nodes/:id/ffmpeg-sources/:key", func(c *gin.Context) { currentZLMManagementController().DeleteFFmpegSource(c) })
-
-	zlm.GET("/nodes/:id/rtp-servers", func(c *gin.Context) { currentZLMManagementController().RTPServers(c) })
-	zlm.POST("/nodes/:id/rtp-servers", func(c *gin.Context) { currentZLMManagementController().CreateRTPServer(c) })
-	zlm.POST("/nodes/:id/rtp-servers/close/preflight", func(c *gin.Context) { currentZLMManagementController().PreflightCloseRTPServer(c) })
-	zlm.POST("/nodes/:id/rtp-servers/close", func(c *gin.Context) { currentZLMManagementController().CloseRTPServer(c) })
-	zlm.POST("/nodes/:id/rtp-servers/force-close", func(c *gin.Context) { currentZLMManagementController().ForceCloseRTPServer(c) })
-
 	zlm.GET("/nodes/:id/recordings/runtime/status", func(c *gin.Context) { currentZLMManagementController().RecordingStatus(c) })
 	zlm.POST("/nodes/:id/recordings/runtime/start/preflight", func(c *gin.Context) { currentZLMManagementController().PreflightRecording(c) })
 	zlm.POST("/nodes/:id/recordings/runtime/start", func(c *gin.Context) { currentZLMManagementController().StartRecording(c) })

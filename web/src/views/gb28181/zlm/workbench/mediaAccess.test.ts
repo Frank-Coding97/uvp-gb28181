@@ -10,7 +10,7 @@ describe("media workbench access contract", () => {
 
     const ingress = resolveMediaWorkspaceAccess(["/media/ingress"]);
     expect(ingress.workspacePaths).toEqual(["/media/ingress"]);
-    expect(ingress.viewsByWorkspace["/media/ingress"]).toEqual(["pull", "ingest", "push", "ffmpeg", "rtp"]);
+    expect(ingress.viewsByWorkspace["/media/ingress"]).toEqual(["pull", "ingest", "push"]);
   });
 
   it("keeps sidebar order regardless of the grant order", () => {
@@ -29,7 +29,7 @@ describe("media workbench access contract", () => {
       "/media/nodes",
       "/media/scheduling"
     ]);
-    expect(access.viewsByWorkspace["/media/ingress"]).toEqual(["pull", "ingest", "push", "ffmpeg", "rtp"]);
+    expect(access.viewsByWorkspace["/media/ingress"]).toEqual(["pull", "ingest", "push"]);
   });
 
   it("selects the first accessible workspace instead of assuming overview", () => {

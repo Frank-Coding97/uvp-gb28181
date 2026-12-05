@@ -65,21 +65,6 @@ type ZLMProxyAPI interface {
 	DeletePushProxy(context.Context, uint64, management.ProxyDeleteRequest) (*management.ProxyDeleteView, error)
 }
 
-type ZLMFFmpegAPI interface {
-	CreateSource(context.Context, int64, uint64, management.FFmpegSourceCreateRequest) (management.FFmpegSourceView, error)
-	ListSourcesPage(context.Context, int64, management.PageRequest) (management.FFmpegSourcePage, error)
-	PreflightDelete(context.Context, int64, string) (management.OwnershipPreflight, error)
-	Delete(context.Context, int64, string) (management.FFmpegDeleteResult, error)
-}
-
-type ZLMRTPAPI interface {
-	CreateServer(context.Context, int64, uint64, management.RTPServerCreateRequest) (management.RTPServerView, error)
-	ListServersPage(context.Context, int64, management.PageRequest) (management.RTPServerPage, error)
-	PreflightClose(context.Context, management.RTPServerCloseRequest) (management.OwnershipPreflight, error)
-	Close(context.Context, management.RTPServerCloseRequest) (management.RTPServerCloseView, error)
-	ForceCloseServer(context.Context, management.RTPServerForceCloseRequest) (management.RTPServerCloseView, error)
-}
-
 type ZLMRecordingAPI interface {
 	Preflight(context.Context, management.RecordingStartRequest) (management.RecordingPreflight, error)
 	PreflightStop(context.Context, uint, management.RecordingStopRequest) (management.RecordingPreflight, error)
@@ -104,8 +89,6 @@ type ZLMManagementBundle struct {
 	PullProxies ZLMPullProxyAPI
 	// PushIngests 是「推流接入」业务面：不建 ZLM 对象，只登记密钥与地址。
 	PushIngests ZLMPushIngestAPI
-	FFmpeg      ZLMFFmpegAPI
-	RTP         ZLMRTPAPI
 	Recording   ZLMRecordingAPI
 }
 
