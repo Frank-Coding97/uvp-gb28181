@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: UVP machine-client API
-  version: 1.1.33
+  version: 1.2.0
   description: Server-to-server machine-client boundary. The access key identifies a client and the server resolves its owner and enabled
     scopes. The external business API never returns SK; controlled administrative creation or rotation displays it once for secure
     server-side delivery.
