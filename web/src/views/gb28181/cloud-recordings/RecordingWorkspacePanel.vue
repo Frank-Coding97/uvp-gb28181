@@ -25,6 +25,19 @@
               <FileVideo2 data-testid="files-tab-icon" :size="14" aria-hidden="true" />
               录像文件 <span class="recording-view-switch__count">{{ pagination.total }}</span>
             </button>
+            <!-- 「按通道」= 设备录像页同构的浏览方式（左树 + 播放器 + 段列表）。
+                 只给 mode=all 的主页面用：mode=files/tasks 是给抽屉、概览卡复用的窄面板。 -->
+            <button
+              v-if="mode === 'all'"
+              type="button"
+              data-testid="channel-tab"
+              :class="{ active: activeView === 'channel' }"
+              :aria-pressed="activeView === 'channel'"
+              @click="selectView('channel')"
+            >
+              <ListTree data-testid="channel-tab-icon" :size="14" aria-hidden="true" />
+              按通道
+            </button>
             <button
               type="button"
               data-testid="active-tab"
@@ -322,6 +335,11 @@
           </div>
         </template>
 
+        <!-- 按通道浏览：自己按通道 + 时段查询，不参与下面这张全量表的自动刷新节奏 -->
+        <template v-else-if="activeView === 'channel'">
+          <ChannelBrowseView ref="channelBrowse" />
+        </template>
+
         <template v-else-if="activeView === 'active'">
           <div v-if="activeView === 'active'" class="active-recordings-view">
             <a-alert v-if="activeError && !activeLoading" type="error" class="cloud-recordings-state">{{ activeError }}</a-alert>
@@ -402,6 +420,7 @@ import {
   Download,
   Eye,
   FileVideo2,
+  ListTree,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -418,6 +437,7 @@ import { hasPermission } from "@/hooks/usePermission";
 import { boundedPageRows, boundedPageSize } from "@/views/gb28181/zlm/workbench/boundedData";
 import RecordingDetailDrawer from "./components/RecordingDetailDrawer.vue";
 import RecordingPlayerDialog from "./components/RecordingPlayerDialog.vue";
+import ChannelBrowseView from "./components/ChannelBrowseView.vue";
 import RecordingRuntimeControl from "./components/RecordingRuntimeControl.vue";
 import {
   batchDeleteRecordingFiles,
@@ -444,6 +464,8 @@ import {
 } from "./recordingState";
 
 type RecordingWorkspaceMode = "all" | "files" | "tasks";
+/** 视图切换：录像文件（全量表）/ 按通道（树+播放器）/ 正在录像 / 运行控制。 */
+type RecordingWorkspaceView = "files" | "channel" | "active" | "runtime";
 
 const props = withDefaults(
   defineProps<{
@@ -485,7 +507,8 @@ const files = ref<RecordingFile[]>([]);
 const options = reactive<RecordingOptions>({ channels: [], devices: [], nodes: [] });
 const activeRecordings = ref<ActiveRecording[]>([]);
 const reconciliations = ref<RecordingReconciliation[]>([]);
-const activeView = ref<"files" | "active" | "runtime">(props.mode === "tasks" ? "active" : "files");
+const activeView = ref<RecordingWorkspaceView>(props.mode === "tasks" ? "active" : "files");
+const channelBrowse = ref<{ refresh: () => void } | null>(null);
 const runtimeControl = ref<{ refresh: () => void } | null>(null);
 const loading = ref(false);
 const activeLoading = ref(false);
@@ -728,12 +751,16 @@ function refreshCurrent() {
   resetAutoRefreshCountdown();
   if (activeView.value === "active") void loadActive();
   else if (activeView.value === "runtime") runtimeControl.value?.refresh();
+  else if (activeView.value === "channel") channelBrowse.value?.refresh();
   else void loadFiles();
   if (activeView.value === "files") void loadReconciliationStates();
 }
 
-function selectView(view: "files" | "active" | "runtime") {
+function selectView(view: RecordingWorkspaceView) {
   if (props.mode === "files" && view !== "files") return;
+  // 按通道视图依赖左侧设备树，只有主页面（mode=all）才提供；
+  // 抽屉/概览卡复用的窄面板没有树，切过去只会是一个空壳。
+  if (props.mode !== "all" && view === "channel") return;
   if (props.mode === "tasks" && view === "files") return;
   activeView.value = view;
 }
@@ -902,7 +929,8 @@ watch(activeView, view => {
   if (!props.active || !canView.value) return;
   if (view === "active") void loadActive();
   else if (view === "runtime") void nextTick(() => runtimeControl.value?.refresh());
-  else {
+  // 「按通道」以选通道为起点，切进来不预拉全量表（省一次大查询）。
+  else if (view !== "channel") {
     void loadFiles();
     void loadOptions();
     void loadReconciliationStates();
@@ -928,12 +956,14 @@ watch(
     }
     if (mode === "files") activeView.value = "files";
     else if (mode === "tasks" && activeView.value === "files") activeView.value = "active";
+    // 窄面板（不是 all）不提供「按通道」，模式被换掉时不能把视图卡在空壳上。
+    else if (mode !== "all" && activeView.value === "channel") activeView.value = "files";
     if (activeView.value === "files") {
       void loadFiles();
       void loadOptions();
       void loadReconciliationStates();
     } else if (activeView.value === "active") void loadActive();
-    else void nextTick(() => runtimeControl.value?.refresh());
+    else if (activeView.value !== "channel") void nextTick(() => runtimeControl.value?.refresh());
     startAutoRefresh();
   },
   { immediate: true }

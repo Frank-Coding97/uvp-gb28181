@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { defineComponent } from "vue";
 
 const api = vi.hoisted(() => ({
   listRecordingFiles: vi.fn(),
@@ -113,7 +114,13 @@ const stubs = {
     template: "<div />"
   },
   RecordingPlayerDialog: { template: "<div />" },
-  RecordingRuntimeControl: { template: "<div data-testid='runtime-control' />" }
+  RecordingRuntimeControl: { template: "<div data-testid='runtime-control' />" },
+  // 「按通道」视图的左树：真实组件会自己拉设备目录，测试里换成不发请求的空壳。
+  ChannelSourceTree: defineComponent({
+    name: "ChannelSourceTree",
+    emits: ["select", "selectGroup", "favoriteSaved"],
+    template: "<div data-testid='channel-tree' />"
+  })
 };
 
 describe("cloud recording layout", () => {
@@ -465,6 +472,20 @@ describe("CloudRecordings", () => {
     expect(wrapper.get("[data-testid='active-tab']").attributes("aria-pressed")).toBe("true");
     expect(wrapper.text()).toContain("正在录制");
     expect(wrapper.text()).not.toContain("record.mp4");
+  });
+
+  it("offers a channel-centric view next to the file table", async () => {
+    const wrapper = mount(CloudRecordings, { global: { stubs } });
+    await flushPromises();
+
+    expect(wrapper.find("[data-testid='channel-tab']").exists()).toBe(true);
+    await wrapper.get("[data-testid='channel-tab']").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.get("[data-testid='channel-tab']").attributes("aria-pressed")).toBe("true");
+    expect(wrapper.find("[data-testid='channel-browse']").exists()).toBe(true);
+    // 切到按通道后不再预拉全量表：那条查询只在「录像文件」视图发。
+    expect(wrapper.find("[data-testid='recording-table']").exists()).toBe(false);
   });
 
   it("hides runtime control from the cloud recording page", async () => {
