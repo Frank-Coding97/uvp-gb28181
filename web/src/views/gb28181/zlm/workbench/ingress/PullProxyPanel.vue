@@ -18,6 +18,7 @@ import {
   type PullProxyUpdateRequest
 } from "@/api/gb28181-zlm-pull-proxy";
 import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
+import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
 
 import { formatZLMByteRate, formatZLMDuration, zlmErrorPresentation } from "../../components/zlmFormatters";
@@ -517,7 +518,16 @@ async function confirmDelete() {
 // 云台与画面设置对它不适用，已在控制台内部按 pull 模式关掉。
 // ---------------------------------------------------------------------------
 
-const player = reactive({ visible: false, record: null as PullProxyItem | null });
+const player = reactive({
+  visible: false,
+  record: null as PullProxyItem | null,
+  /**
+   * 大窗 / 小窗。⛔ 控制台的小窗按钮只是 `emit("update:displayMode")`，
+   * 状态由宿主持有 —— 不接这个 v-model，点小窗就什么都不会发生。
+   */
+  displayMode: "expanded" as PlaybackConsoleDisplayMode
+});
+
 /** 每次点播放自增：同一个代理连点两次也要重新开播（控制台按它重置会话）。 */
 const playerSeq = ref(0);
 
@@ -617,13 +627,18 @@ function closePlayer() {
   // 先清记录再关：控制台随之卸载播放器、断掉媒体连接
   player.record = null;
   player.visible = false;
+  // 小窗状态不跨会话：下次点播放必须从大窗开始
+  player.displayMode = "expanded";
 }
 
 const playerVisible = computed({
   get: () => player.visible,
   set: (value: boolean) => {
-    if (value) player.visible = true;
-    else closePlayer();
+    if (value) {
+      // 每次开播都从大窗开始：上一个代理缩成小窗的状态不该留给下一个
+      player.displayMode = "expanded";
+      player.visible = true;
+    } else closePlayer();
   }
 });
 
@@ -1024,7 +1039,13 @@ onBeforeUnmount(clearPollTimer);
     </a-modal>
 
     <!-- 播放：直接复用播放控制台（拉流代理模式，只保留视频探针） -->
-    <PlayConsoleLinked v-model:visible="playerVisible" :channel="null" :pull-proxy="pullProxyPlayback" :open-seq="playerSeq" />
+    <PlayConsoleLinked
+      v-model:visible="playerVisible"
+      v-model:display-mode="player.displayMode"
+      :channel="null"
+      :pull-proxy="pullProxyPlayback"
+      :open-seq="playerSeq"
+    />
 
     <!-- 删除确认 -->
     <a-modal

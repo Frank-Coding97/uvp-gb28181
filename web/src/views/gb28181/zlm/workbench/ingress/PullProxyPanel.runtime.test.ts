@@ -1,7 +1,6 @@
 import { shallowMount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PullProxyPanel from "./PullProxyPanel.vue";
-
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   create: vi.fn(),
@@ -26,7 +25,24 @@ vi.mock("@arco-design/web-vue", () => ({
   Message: { success: feedback.success, error: feedback.error, warning: feedback.warning }
 }));
 vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
-vi.mock("../../../components/PlayConsoleLinked.vue", () => ({ default: { template: "<div />" } }));
+// 控制台只用它的「小窗按钮 → emit update:displayMode」这一条契约：
+// ⛔ 宿主不接这个事件，小窗按钮点下去就什么都不会发生（曾经的 bug）。
+vi.mock("../../../components/PlayConsoleLinked.vue", async () => {
+  const { h } = await import("vue");
+  return {
+    default: {
+      name: "PlayConsoleLinkedStub",
+      props: ["visible", "displayMode", "openSeq", "pullProxy", "channel"],
+      emits: ["update:visible", "update:displayMode"],
+      setup(props: { displayMode?: string }, { emit }: any) {
+        return () =>
+          h("div", { "data-testid": "console-stub", "data-mode": props.displayMode }, [
+            h("button", { "data-testid": "console-mini", onClick: () => emit("update:displayMode", "minimized") }, "小窗")
+          ]);
+      }
+    }
+  };
+});
 
 const wrappers: ReturnType<typeof shallowMount>[] = [];
 
@@ -43,7 +59,9 @@ afterEach(() => {
 
 function mountPanel() {
   const wrapper = shallowMount(PullProxyPanel, {
-    props: { active: true, nodes: [{ id: 1, name: "节点 1" }] as any }
+    props: { active: true, nodes: [{ id: 1, name: "节点 1" }] as any },
+    // shallowMount 默认把控制台也 stub 掉；小窗这条用例要看它内部的按钮，放行。
+    global: { stubs: { PlayConsoleLinked: false } }
   });
   wrappers.push(wrapper);
   return wrapper;
@@ -99,5 +117,19 @@ describe("PullProxyPanel 刷新按钮倒计时", () => {
     expect(labelOf(wrapper)).toBe("刷新（10s）");
     await vi.advanceTimersByTimeAsync(10_000);
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("PullProxyPanel 播放控制台小窗", () => {
+  it("接住小窗按钮切出来的 displayMode，关闭后复位成大窗", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await wrapper.get("[data-testid='console-mini']").trigger("click");
+    expect((wrapper.vm as any).player.displayMode).toBe("minimized");
+
+    // 小窗状态不跨会话：关掉再开必须回到大窗
+    (wrapper.vm as any).closePlayer();
+    expect((wrapper.vm as any).player.displayMode).toBe("expanded");
   });
 });
