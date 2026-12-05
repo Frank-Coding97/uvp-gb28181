@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import type { ZLMCapabilityState, ZLMPullProxyCreateRequest, ZLMPushProxyCreateRequest } from "@/api/gb28181-zlm-ingress";
+import { listZLMNodeStreams } from "@/api/gb28181-zlm-runtime";
 import { buildProxyCreateRequest, proxyCapabilityPresentation, type ProxyFormState, type ProxyTab } from "./proxyManagementState";
 
 const props = defineProps<{
@@ -9,6 +10,8 @@ const props = defineProps<{
   capability: ZLMCapabilityState;
   permitted: boolean;
   loading?: boolean;
+  /** 流转发的源流要从当前节点的在线流里挑，没有节点就退回手填。 */
+  nodeId?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -16,7 +19,7 @@ const emit = defineEmits<{
   submit: [request: ZLMPullProxyCreateRequest | ZLMPushProxyCreateRequest];
 }>();
 
-const form = reactive<ProxyFormState>({
+const EMPTY_FORM: ProxyFormState = {
   schema: "rtsp",
   vhost: "__defaultVhost__",
   app: "live",
@@ -25,33 +28,102 @@ const form = reactive<ProxyFormState>({
   retryCount: "",
   rtpType: "",
   timeoutSec: ""
-});
+};
+
+const form = reactive<ProxyFormState>({ ...EMPTY_FORM });
 const errors = reactive<Record<string, string>>({});
 const capability = computed(() => proxyCapabilityPresentation(props.capability));
 const canSubmit = computed(() => capability.value.actionable && props.permitted && !props.loading);
+
+const isPush = computed(() => props.kind === "push");
+
+/** 当前节点的在线流。流转发只能转发本机已有的流，手敲 app/stream 太容易写错。 */
+const streamRows = ref<Array<{ app: string; stream: string; vhost: string; schema: string }>>([]);
+const streamLoading = ref(false);
+const streamError = ref("");
+
+const appOptions = computed(() => {
+  const apps = [...new Set(streamRows.value.map(row => row.app).filter(Boolean))];
+  return apps.map(app => ({ label: app, value: app }));
+});
+
+const streamOptions = computed(() =>
+  streamRows.value
+    .filter(row => !form.app.trim() || row.app === form.app.trim())
+    .map(row => ({ label: row.stream, value: row.stream }))
+);
+
+const streamHint = computed(() => {
+  if (streamError.value) return streamError.value;
+  if (!props.nodeId) return "先选择节点才能列出在线流，也可以直接手填。";
+  if (streamLoading.value) return "正在读取当前节点的在线流…";
+  if (!streamRows.value.length) return "当前节点没有在线流，可以直接手填。";
+  return "从当前节点的在线流中选择，也可以直接手填。";
+});
+
+/** RTP 类型只对 RTSP 推流有意义，选 RTMP 时既不显示也不提交。 */
+const targetScheme = computed(() => {
+  const raw = form.url.trim();
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(raw);
+  return match ? match[1].toLowerCase() : "";
+});
+const showRtpType = computed(() => !isPush.value || targetScheme.value === "" || targetScheme.value.startsWith("rtsp"));
+const rtpOptions = [
+  { label: "TCP（默认）", value: "" },
+  { label: "UDP", value: "1" },
+  { label: "组播", value: "2" }
+];
+
+async function loadStreamOptions() {
+  streamRows.value = [];
+  streamError.value = "";
+  if (!isPush.value || !props.nodeId) return;
+  streamLoading.value = true;
+  try {
+    const response = await listZLMNodeStreams(props.nodeId, { page: 1, pageSize: 200 });
+    if (response.code !== 0 || !response.data) throw new Error(response.message || "在线流加载失败");
+    streamRows.value = (response.data.list ?? []).map(item => ({
+      app: item.media?.app ?? "",
+      stream: item.media?.stream ?? "",
+      vhost: item.media?.vhost ?? "",
+      schema: item.media?.schema ?? ""
+    }));
+  } catch (error) {
+    streamError.value = error instanceof Error ? error.message : "在线流加载失败，可直接手填";
+  } finally {
+    streamLoading.value = false;
+  }
+}
+
+/** 选中在线流后把隐藏的 vhost 一起带上，避免默认 vhost 与实际流不匹配。 */
+function applySelectedStream(stream: string) {
+  const row = streamRows.value.find(item => item.stream === stream && item.app === form.app.trim());
+  if (row?.vhost) form.vhost = row.vhost;
+  validate();
+}
 
 function clearErrors() {
   Object.keys(errors).forEach(key => delete errors[key]);
 }
 
 function reset() {
-  Object.assign(form, {
-    schema: "rtsp",
-    vhost: "__defaultVhost__",
-    app: "live",
-    stream: "",
-    url: "",
-    retryCount: "",
-    rtpType: "",
-    timeoutSec: ""
-  });
+  Object.assign(form, { ...EMPTY_FORM });
   clearErrors();
+  void loadStreamOptions();
 }
 
 watch(
   () => [props.visible, props.kind] as const,
   ([visible]) => {
     if (visible) reset();
+  }
+);
+
+// 弹窗开着时换节点只重读在线流，不把已经填了一半的表单清空。
+watch(
+  () => props.nodeId,
+  () => {
+    if (props.visible) void loadStreamOptions();
   }
 );
 
@@ -83,11 +155,42 @@ function close() {
     unmount-on-close
     @cancel="close"
   >
-    <template #title>创建{{ kind === "pull" ? "拉流" : "推流" }}代理</template>
+    <template #title>创建{{ kind === "pull" ? "拉流代理" : "流转发" }}</template>
     <a-alert v-if="!capability.actionable" type="warning">{{ capability.label }}，创建操作保持禁用。</a-alert>
     <a-alert v-else-if="!permitted" type="warning">当前账号缺少代理管理权限。</a-alert>
     <a-form :model="form" layout="vertical" class="proxy-form" @submit-success="submit">
-      <div class="form-grid form-grid--media">
+      <template v-if="isPush">
+        <div class="form-grid form-grid--media">
+          <a-form-item label="App" required :validate-status="errors.app ? 'error' : undefined" :help="errors.app">
+            <a-select
+              v-model="form.app"
+              :options="appOptions"
+              :loading="streamLoading"
+              allow-search
+              allow-create
+              placeholder="live"
+              @change="validate"
+            />
+          </a-form-item>
+          <a-form-item
+            label="Stream"
+            required
+            :validate-status="errors.stream ? 'error' : undefined"
+            :help="errors.stream || streamHint"
+          >
+            <a-select
+              v-model="form.stream"
+              :options="streamOptions"
+              :loading="streamLoading"
+              allow-search
+              allow-create
+              placeholder="camera-01"
+              @change="applySelectedStream"
+            />
+          </a-form-item>
+        </div>
+      </template>
+      <div v-else class="form-grid form-grid--media">
         <a-form-item label="Schema" required :validate-status="errors.schema ? 'error' : undefined" :help="errors.schema">
           <a-input v-model="form.schema" allow-clear placeholder="rtsp" @blur="validate" />
         </a-form-item>
@@ -105,13 +208,27 @@ function close() {
         :label="kind === 'pull' ? '源地址' : '目标地址'"
         required
         :validate-status="errors.url ? 'error' : undefined"
-        :help="errors.url || '完整地址仅在本次创建请求中提交；列表只展示后端脱敏摘要。'"
+        :help="
+          errors.url ||
+          (kind === 'pull'
+            ? '完整地址仅在本次创建请求中提交；列表只展示后端脱敏摘要。'
+            : '推流去向，支持 rtmp:// 与 rtsp://；协议会自动同步到 Schema，不需要再选一次。')
+        "
       >
-        <a-input-password
+        <a-input
+          v-if="isPush"
           v-model="form.url"
           allow-clear
           autocomplete="off"
-          :placeholder="kind === 'pull' ? 'rtsp://camera.example/live' : 'rtmp://media.example/live/out'"
+          placeholder="rtmp://media.example/live/out"
+          @blur="validate"
+        />
+        <a-input-password
+          v-else
+          v-model="form.url"
+          allow-clear
+          autocomplete="off"
+          placeholder="rtsp://camera.example/live"
           @blur="validate"
         />
       </a-form-item>
@@ -119,23 +236,25 @@ function close() {
         <a-form-item
           label="重试次数"
           :validate-status="errors.retryCount ? 'error' : undefined"
-          :help="errors.retryCount || '留空使用后端默认值，范围 0–10。'"
+          :help="errors.retryCount || '留空用默认 3 次，范围 0–10。'"
         >
           <a-input v-model="form.retryCount" allow-clear inputmode="numeric" placeholder="留空" @blur="validate" />
         </a-form-item>
         <a-form-item
-          label="RTP 类型"
-          :validate-status="errors.rtpType ? 'error' : undefined"
-          :help="errors.rtpType || '0 / 1 / 2；留空使用后端默认值。'"
-        >
-          <a-input v-model="form.rtpType" allow-clear inputmode="numeric" placeholder="留空" @blur="validate" />
-        </a-form-item>
-        <a-form-item
           label="超时（秒）"
           :validate-status="errors.timeoutSec ? 'error' : undefined"
-          :help="errors.timeoutSec || '0.1–30；留空使用后端默认值。'"
+          :help="errors.timeoutSec || '留空用默认 5 秒，范围 0.1–30。'"
         >
           <a-input v-model="form.timeoutSec" allow-clear inputmode="decimal" placeholder="留空" @blur="validate" />
+        </a-form-item>
+        <a-form-item
+          v-if="showRtpType"
+          label="RTP 类型"
+          :validate-status="errors.rtpType ? 'error' : undefined"
+          :help="errors.rtpType || (isPush ? '仅 RTSP 推流使用，RTMP 不提交该参数。' : '0 / 1 / 2；留空使用后端默认值。')"
+        >
+          <a-select v-if="isPush" v-model="form.rtpType" :options="rtpOptions" @change="validate" />
+          <a-input v-else v-model="form.rtpType" allow-clear inputmode="numeric" placeholder="留空" @blur="validate" />
         </a-form-item>
       </div>
       <div class="form-actions">

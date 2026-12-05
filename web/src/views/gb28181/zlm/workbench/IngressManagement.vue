@@ -9,13 +9,13 @@ import RTPPanel from "./ingress/RTPPanel.vue";
 const workspace = useMediaWorkspaceRoute("ingress");
 const views = [
   { key: "pull", label: "拉流代理", description: "外部源接入" },
-  { key: "push", label: "推流代理", description: "推流目标管理" },
+  { key: "push", label: "流转发", description: "推给外部服务器" },
   { key: "ffmpeg", label: "FFmpeg 源", description: "转码接入任务" },
   { key: "rtp", label: "RTP 服务", description: "端口与 SSRC" }
 ];
 
 // 拉流代理是「跨节点汇总」的列表页：节点是每一行的属性，不是页面范围。
-// 推流代理同样是节点级列表，节点选择器已放进面板的筛选栏（与拉流代理同一套观感），
+// 流转发同样是节点级列表，节点选择器已放进面板的筛选栏（与拉流代理同一套观感），
 // 顶部再放一个只会出现两个互不同步的节点状态。
 // FFmpeg / RTP 仍是纯节点级操作，保留顶部选择器。
 const showScope = () => workspace.activeView.value !== "pull" && workspace.activeView.value !== "push";
@@ -24,7 +24,7 @@ const showScope = () => workspace.activeView.value !== "pull" && workspace.activ
 <template>
   <MediaWorkspaceShell
     :title="workspace.definition.title"
-    description="统一管理拉流、推流、FFmpeg 与 RTP 接入，节点级写操作要求明确范围。"
+    description="统一管理拉流、流转发、FFmpeg 与 RTP 接入，节点级写操作要求明确范围。"
     :views="views.filter(view => workspace.allowedViews.value.includes(view.key))"
     :active-view="workspace.activeView.value"
     :scope="workspace.scope.value"

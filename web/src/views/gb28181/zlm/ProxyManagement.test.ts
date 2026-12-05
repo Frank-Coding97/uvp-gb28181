@@ -70,6 +70,29 @@ describe("proxy management state", () => {
     expect(proxyDeleteDecision({ status: "unknown", present: true, presenceKnown: false })).toMatchObject({ allowed: false });
   });
 
+  it("derives the push schema from the target address instead of asking for it twice", () => {
+    const result = buildProxyCreateRequest("push", { ...base, schema: "rtsp", url: "rtmp://media.example/live/out" });
+    expect(result.errors).toEqual({});
+    expect(result.request).toMatchObject({
+      media: { schema: "rtmp", app: "live", stream: "camera-1" },
+      targetUrl: "rtmp://media.example/live/out"
+    });
+  });
+
+  it("only sends rtpType when the push target is RTSP", () => {
+    const rtmp = buildProxyCreateRequest("push", { ...base, url: "rtmp://media.example/live/out", rtpType: "1" });
+    expect(rtmp.request).not.toHaveProperty("rtpType");
+
+    const rtsp = buildProxyCreateRequest("push", { ...base, url: "rtsp://media.example/live/out", rtpType: "1" });
+    expect(rtsp.request).toMatchObject({ rtpType: 1 });
+  });
+
+  it("does not report a hidden schema error when the push target is malformed", () => {
+    const result = buildProxyCreateRequest("push", { ...base, url: "media.example/live" });
+    expect(result.request).toBeUndefined();
+    expect(Object.keys(result.errors)).toEqual(["url"]);
+  });
+
   it("uses one page with pull/push tabs, typed polling, preflight and result refresh", () => {
     const source = readFileSync(resolve(process.cwd(), "src/views/gb28181/zlm/ProxyManagement.vue"), "utf8");
     const panel = readFileSync(resolve(process.cwd(), "src/views/gb28181/zlm/workbench/ingress/ProxyPanel.vue"), "utf8");

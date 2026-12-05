@@ -334,9 +334,9 @@ function changePageSize(pageSize: number) {
           ><span class="tab-title"><ArrowDownToLine :size="15" />拉流代理</span></template
         ></a-tab-pane
       >
-      <a-tab-pane key="push" title="推流代理"
+      <a-tab-pane key="push" title="流转发"
         ><template #title
-          ><span class="tab-title"><ArrowUpFromLine :size="15" />推流代理</span></template
+          ><span class="tab-title"><ArrowUpFromLine :size="15" />流转发</span></template
         ></a-tab-pane
       >
     </a-tabs>
@@ -462,6 +462,7 @@ function changePageSize(pageSize: number) {
       :capability="capability"
       :permitted="props.active && canManage && !scopeBlocked"
       :loading="saving"
+      :node-id="nodeId"
       @submit="createProxy"
     />
     <ZLMDangerActionDialog

@@ -62,28 +62,25 @@ function safeProxyURL(raw: string, schemes: Set<string>) {
   }
 }
 
-function sameProtocol(left: string, right: string) {
-  const base = (value: string) => value.toLowerCase().replace(/s$/, "");
-  return base(left) === base(right);
-}
-
 export function buildProxyCreateRequest(kind: ProxyTab, form: ProxyFormState): ProxyFormResult {
   const errors: Record<string, string> = {};
+  const allowed = kind === "pull" ? pullSchemes : pushSchemes;
+  const parsedURL = safeProxyURL(form.url, allowed);
+  if (!parsedURL) {
+    errors.url = kind === "pull" ? "请输入受支持的拉流地址" : "请输入受支持的推流地址（rtmp:// 或 rtsp://）";
+  }
+
+  // 流转发的 schema 就是目标地址的协议（ZLM 用它决定怎么推），不再让用户手填第二遍；
+  // 地址本身不合法时错误已经记在 url 上，这里不重复报一个看不见的 schema 错误。
   const media = {
-    schema: form.schema.trim().toLowerCase(),
+    schema: kind === "push" ? (parsedURL?.scheme ?? "") : form.schema.trim().toLowerCase(),
     vhost: form.vhost.trim(),
     app: form.app.trim(),
     stream: form.stream.trim()
   };
   for (const [key, value] of Object.entries(media)) {
+    if (key === "schema" && kind === "push") continue;
     if (!value) errors[key] = "不能为空";
-  }
-
-  const allowed = kind === "pull" ? pullSchemes : pushSchemes;
-  const parsedURL = safeProxyURL(form.url, allowed);
-  if (!parsedURL) errors.url = kind === "pull" ? "请输入受支持的拉流地址" : "请输入受支持的推流地址";
-  if (kind === "push" && parsedURL && !sameProtocol(media.schema, parsedURL.scheme)) {
-    errors.url = "目标地址协议必须与本地媒体 Schema 一致";
   }
 
   const retry = optionalInteger(form.retryCount, 0, 10);
@@ -94,9 +91,11 @@ export function buildProxyCreateRequest(kind: ProxyTab, form: ProxyFormState): P
   if (timeout.error) errors.timeoutSec = timeout.error;
   if (Object.keys(errors).length) return { errors };
 
+  // RTP 承载方式只对 RTSP 推流有意义，RTMP 目标提交它只会让后端多收一个无效参数。
+  const pushUsesRtp = parsedURL?.scheme.startsWith("rtsp") ?? false;
   const options = {
     ...(retry.value !== undefined ? { retryCount: retry.value } : {}),
-    ...(rtpType.value !== undefined ? { rtpType: rtpType.value } : {}),
+    ...(rtpType.value !== undefined && (kind === "pull" || pushUsesRtp) ? { rtpType: rtpType.value } : {}),
     ...(timeout.value !== undefined ? { timeoutSec: timeout.value } : {})
   };
   return kind === "pull"
