@@ -587,6 +587,12 @@ func SetPushIngestAuthorizer(authorizer gbhandler.PushIngestAuthorizer) {
 	hookController.SetPushIngestAuthorizer(authorizer)
 }
 
+// SetPushIngestKeepAlive 注入推流接入的无人观看保流判定。
+// 传 nil 会退回「无人观看就关流」，第三方推流会在推上来一会儿后被 ZLM 踢掉。
+func SetPushIngestKeepAlive(keepAlive gbhandler.PushIngestKeepAlive) {
+	hookController.SetPushIngestKeepAlive(keepAlive)
+}
+
 func SetHookAuthResolver(resolver gbhandler.HookAuthNodeResolver) {
 	hookAuthenticator.SetResolver(resolver)
 }

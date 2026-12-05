@@ -12,6 +12,7 @@ import (
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playurl"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
 )
@@ -47,19 +48,29 @@ type PushIngestStore interface {
 	Delete(ctx context.Context, id uint64) error
 }
 
+// PushIngestMediaReader 读 ZLM 实际在流的媒体源，用来回答「对方到底推没推」。
+//
+// ⛔ 不能靠「有没有调用过 on_publish」判断在线：推流方断开时 ZLM 不会通知平台，
+//
+//	唯一可靠的真相是此刻 getMediaList 里还有没有这一路 app/stream。
+type PushIngestMediaReader interface {
+	GetMediaListFiltered(ctx context.Context, nodeID int64, filter zlm.MediaFilter) ([]zlm.MediaInfo, error)
+}
+
 // PushIngestManager 管理「推流接入」：给一路 app/stream 配固定密钥并下发推流地址。
 //
 // ⛔ 这里不创建任何 ZLM 对象：ZLM 天生在监听 RTMP/RTSP 端口，推流地址是固定形态，
-// 平台要做的只有「把地址发出去」和「在 on_publish 里校验」。
+// 平台要做的只有「把地址发出去」「在 on_publish 里校验」「把流列出来给人看」。
 type PushIngestManager struct {
 	config     PushIngestStore
 	nodes      PushIngestNodeSource
+	media      PushIngestMediaReader
 	clock      func() time.Time
 	randReader interface{ Read([]byte) (int, error) }
 }
 
-func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource) *PushIngestManager {
-	return &PushIngestManager{config: config, nodes: nodes, clock: time.Now, randReader: rand.Reader}
+func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource, media PushIngestMediaReader) *PushIngestManager {
+	return &PushIngestManager{config: config, nodes: nodes, media: media, clock: time.Now, randReader: rand.Reader}
 }
 
 // PushIngestCreateInput 是登记一路推流接入的可写字段。
@@ -96,6 +107,17 @@ type PushIngestView struct {
 	RTSPURL string `json:"rtspUrl"`
 	// PortsProbed 为 false 表示节点端口没读到，地址用了 ZLM 默认端口。
 	PortsProbed bool `json:"portsProbed"`
+
+	// Online 表示此刻 ZLM 里确实存在这一路 app/stream，也就是「对方正在推」。
+	// 它由 getMediaList 实时判断，不是「历史上推过一次」。
+	Online      bool   `json:"online"`
+	ReaderCount int    `json:"readerCount"`
+	BytesSpeed  uint64 `json:"bytesSpeed"`
+	LiveSecs    int64  `json:"liveSecs"`
+
+	// PlaybackURLs 是给平台自己播放用的地址（不带 key）。
+	// 空对象表示节点端口没探测到，前端不能开播放器 —— 拼出来的端口必然打不开。
+	PlaybackURLs playurl.URLs `json:"playbackUrls"`
 }
 
 // PushIngestListQuery 是跨节点列表的查询条件。
@@ -113,24 +135,26 @@ func (m *PushIngestManager) List(ctx context.Context, query PushIngestListQuery)
 		return nil, err
 	}
 	nodes := m.nodeIndex()
-	// 端口按节点取一次，避免每行都打一遍 getServerConfig。
+	// 端口与运行态都按节点取一次：一页里同一节点可能有十几行，
+	// 每行都问一次会把列表接口拖成秒级。
 	configs := make(map[int64]pushIngestPorts, len(nodes))
+	mediaByNode := make(map[int64]map[string]zlm.MediaInfo, len(nodes))
 	views := make([]PushIngestView, 0, len(rows))
 	for _, row := range rows {
 		mediaNode := nodes[row.NodeID]
-		view := PushIngestView{
-			ID: row.ID, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
-			Name: row.Name, Secret: row.Secret, Enabled: row.Enabled,
-			CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
+		ports, ok := configs[row.NodeID]
+		if !ok {
+			ports = m.serverConfig(ctx, row.NodeID)
+			configs[row.NodeID] = ports
 		}
-		if mediaNode != nil {
-			view.NodeName = mediaNode.Name
-			ports, ok := configs[row.NodeID]
-			if !ok {
-				ports = m.serverConfig(ctx, row.NodeID)
-				configs[row.NodeID] = ports
-			}
-			view.RTMPURL, view.RTSPURL, view.PortsProbed = buildPushIngestURLs(mediaNode, ports, row.App, row.Stream, row.Secret)
+		index, loaded := mediaByNode[row.NodeID]
+		if !loaded {
+			index = m.mediaIndexFor(ctx, row.NodeID)
+			mediaByNode[row.NodeID] = index
+		}
+		view := m.viewOf(row, mediaNode, ports)
+		if item, hit := index[row.App+"/"+row.Stream]; hit {
+			applyPushIngestRuntime(&view, item)
 		}
 		views = append(views, view)
 	}
@@ -178,6 +202,7 @@ func (m *PushIngestManager) Create(ctx context.Context, actorUserID uint64, in P
 		return nil, err
 	}
 	view := m.viewOf(*row, mediaNode, m.serverConfig(ctx, in.NodeID))
+	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
 
@@ -202,6 +227,7 @@ func (m *PushIngestManager) Update(ctx context.Context, id uint64, patch PushIng
 		return nil, pushIngestRowError(err)
 	}
 	view := m.viewOf(*updated, m.nodeIndex()[updated.NodeID], m.serverConfig(ctx, updated.NodeID))
+	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
 
@@ -219,6 +245,7 @@ func (m *PushIngestManager) ResetSecret(ctx context.Context, id uint64) (*PushIn
 		return nil, pushIngestRowError(err)
 	}
 	view := m.viewOf(*updated, m.nodeIndex()[updated.NodeID], m.serverConfig(ctx, updated.NodeID))
+	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
 
@@ -253,6 +280,25 @@ func (m *PushIngestManager) AuthorizePublish(ctx context.Context, nodeID int64, 
 	}
 	// 定长比较，避免按字节提前返回泄露前缀。
 	return true, subtle.ConstantTimeCompare([]byte(row.Secret), []byte(key)) == 1, nil
+}
+
+// ShouldKeepOnNoneReader 回答「这路推流无人观看时保不保」。
+//
+// ⛔ 登记过的推流接入必须保流：它的观众在平台外部，ZLM 的 reader 计数恒为 0，
+// 按默认策略回答 close=true 就等于「推流方一连上、过一会儿就被 ZLM 踢掉」。
+// 返回 false 只表示「不归我管」或「已停用」，让调用方沿用原有策略。
+func (m *PushIngestManager) ShouldKeepOnNoneReader(ctx context.Context, nodeID int64, app, stream string) (bool, error) {
+	if m == nil || m.config == nil || nodeID <= 0 {
+		return false, nil
+	}
+	row, err := m.config.GetByIdentity(ctx, nodeID, app, stream)
+	if errors.Is(err, repo.ErrPushIngestNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return row.Enabled, nil
 }
 
 func (m *PushIngestManager) nodeIndex() map[int64]*node.Node {
@@ -302,8 +348,73 @@ func (m *PushIngestManager) viewOf(row gbmodels.GbZLMPushIngest, mediaNode *node
 	if mediaNode != nil {
 		view.NodeName = mediaNode.Name
 		view.RTMPURL, view.RTSPURL, view.PortsProbed = buildPushIngestURLs(mediaNode, ports, row.App, row.Stream, row.Secret)
+		// 播放地址只在端口真的读到时给：兜底端口拼出来的 http-flv 一定打不开，
+		// 播放器会一直停在「等首帧」，比直接不给地址更难排查。
+		if ports.probed {
+			view.PlaybackURLs = playurl.Build(mediaNode.EffectivePlaybackHost(), ports.cfg, row.App, row.Stream)
+		}
 	}
 	return view
+}
+
+// mediaIndexFor 按节点拉一次 getMediaList 并按 app/stream 建索引。
+//
+// 读不到就返回空索引：调用方据此把这一节点下所有行标成「未推流」，
+// 与「对方确实没推」在界面上是同一个结论 —— 平台看不到这路流。
+func (m *PushIngestManager) mediaIndexFor(ctx context.Context, nodeID int64) map[string]zlm.MediaInfo {
+	if m.media == nil || nodeID <= 0 {
+		return nil
+	}
+	items, err := m.media.GetMediaListFiltered(ctx, nodeID, zlm.MediaFilter{})
+	if err != nil {
+		return nil
+	}
+	return indexPushIngestMedia(items)
+}
+
+// indexPushIngestMedia 一路 app/stream 在 getMediaList 里可能有多条
+// （rtmp / flv / hls 各一条 schema），状态、观看数与码率都是同一路流的，
+// 保留第一条即可。
+func indexPushIngestMedia(items []zlm.MediaInfo) map[string]zlm.MediaInfo {
+	index := make(map[string]zlm.MediaInfo, len(items))
+	for _, item := range items {
+		key := item.App + "/" + item.Stream
+		if _, exists := index[key]; exists {
+			continue
+		}
+		index[key] = item
+	}
+	return index
+}
+
+// applyPushIngestRuntime 把 ZLM 运行态贴到视图上。
+//
+// ⛔ 「能列出来」本身就等于在线（ZLM 的 getMediaList 只返回存活媒体源），
+//
+//	所以这里不用再判 item.Online —— 那个字段恒为 true，判了等于没判。
+func applyPushIngestRuntime(view *PushIngestView, item zlm.MediaInfo) {
+	view.Online = true
+	view.ReaderCount = item.TotalReaderCount
+	view.BytesSpeed = item.BytesSpeed
+	view.LiveSecs = int64(item.AliveSecond)
+}
+
+// fillRuntime 给单行视图补运行态（Create / Update / 重置密钥返回时用）。
+// 列表页走批量索引，不要每行调这个。
+func (m *PushIngestManager) fillRuntime(ctx context.Context, view *PushIngestView) {
+	if view == nil || m.media == nil || view.NodeID <= 0 {
+		return
+	}
+	items, err := m.media.GetMediaListFiltered(ctx, view.NodeID, zlm.MediaFilter{App: view.App, Stream: view.Stream})
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		if item.App == view.App && item.Stream == view.Stream {
+			applyPushIngestRuntime(view, item)
+			return
+		}
+	}
 }
 
 func (m *PushIngestManager) newSecret() (string, error) {
@@ -343,6 +454,11 @@ func normalizePushIngestFields(app, stream, name string) (string, string, string
 	}
 	if err := validatePushIngestToken("stream", stream, pushIngestMaxStreamRunes, fields); err != nil {
 		return "", "", "", err
+	}
+	// rtp 是国标点播、talk 是对讲专用的 App：被第三方推流占用会让 hook 的
+	// 分支互相干扰（保流、点播收尾、对讲鉴权都按 app 分流）。
+	if app == "rtp" || app == "talk" {
+		fields["app"] = "rtp / talk 是平台保留的 App"
 	}
 	if utf8.RuneCountInString(name) > pushIngestMaxNameRunes {
 		fields["name"] = "备注过长"

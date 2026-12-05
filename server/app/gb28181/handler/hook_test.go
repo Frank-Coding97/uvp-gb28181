@@ -572,3 +572,71 @@ func waitInt32(c *atomic.Int32, target int32, timeout time.Duration) bool {
 	}
 	return c.Load() >= target
 }
+
+// mockPushIngestKeepAlive 只回答「这路 app/stream 是不是登记过的推流接入」。
+type mockPushIngestKeepAlive struct {
+	keep   bool
+	err    error
+	nodeID int64
+	app    string
+	stream string
+}
+
+func (m *mockPushIngestKeepAlive) ShouldKeepOnNoneReader(_ context.Context, nodeID int64, app, stream string) (bool, error) {
+	m.nodeID, m.app, m.stream = nodeID, app, stream
+	return m.keep, m.err
+}
+
+// 推流接入的观众在平台外部，ZLM 看到的 reader 恒为 0。
+// ⛔ 这里必须 close=false：否则对方推上来二十秒后就被 ZLM 踢掉，
+//
+//	现象是「推着推着就没了」，而列表里看不出任何异常。
+func TestHookOnStreamNoneReaderKeepsRegisteredPushIngest(t *testing.T) {
+	h := handler.NewHookController(stream.NewNotifier())
+	h.SetPlayStopper(&mockStopper{})
+	// 通道级策略会判「关」，保流判定必须抢在它前面
+	h.SetNoneReaderPolicy(&mockNoneReaderPolicy{close: true})
+	h.SetMultiNode(mockNodeResolver{uuid: "node-a", nodeID: 22}, nil)
+	keepAlive := &mockPushIngestKeepAlive{keep: true}
+	h.SetPushIngestKeepAlive(keepAlive)
+	e := newHookEngine(t, h)
+
+	rr := postJSON(t, e, "/index/hook/on_stream_none_reader", gin.H{
+		"app": "live", "stream": "cam-1", "mediaServerId": "node-a",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("hook 应返 200,实际 %d", rr.Code)
+	}
+	var body map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析 hook 响应失败: %v", err)
+	}
+	if close, ok := body["close"].(bool); !ok || close {
+		t.Fatalf("登记过的推流接入必须保流(close=false),实际 %v", body["close"])
+	}
+	// 判定必须按节点 + app/stream 精确问，否则同一路流在别的节点上的配置会被套用
+	if keepAlive.nodeID != 22 || keepAlive.app != "live" || keepAlive.stream != "cam-1" {
+		t.Fatalf("保流判定参数不对: node=%d app=%s stream=%s", keepAlive.nodeID, keepAlive.app, keepAlive.stream)
+	}
+}
+
+// 未登记的流不归推流接入管，必须落回原有策略（默认关），否则等于给所有推流开后门。
+func TestHookOnStreamNoneReaderIgnoresUnregisteredPush(t *testing.T) {
+	h := handler.NewHookController(stream.NewNotifier())
+	h.SetPlayStopper(&mockStopper{})
+	h.SetNoneReaderPolicy(&mockNoneReaderPolicy{close: true})
+	h.SetMultiNode(mockNodeResolver{uuid: "node-a", nodeID: 22}, nil)
+	h.SetPushIngestKeepAlive(&mockPushIngestKeepAlive{keep: false})
+	e := newHookEngine(t, h)
+
+	rr := postJSON(t, e, "/index/hook/on_stream_none_reader", gin.H{
+		"app": "live", "stream": "unknown", "mediaServerId": "node-a",
+	})
+	var body map[string]interface{}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("解析 hook 响应失败: %v", err)
+	}
+	if close, ok := body["close"].(bool); !ok || !close {
+		t.Fatalf("未登记的推流应沿用原策略(close=true),实际 %v", body["close"])
+	}
+}

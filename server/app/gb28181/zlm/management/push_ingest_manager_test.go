@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
 )
@@ -109,13 +110,17 @@ func (f fakePushIngestNodes) ServerConfig(_ context.Context, nodeID int64) (node
 }
 
 func newPushIngestTestManager(store PushIngestStore) *PushIngestManager {
+	return newPushIngestTestManagerWithMedia(store, nil)
+}
+
+func newPushIngestTestManagerWithMedia(store PushIngestStore, media PushIngestMediaReader) *PushIngestManager {
 	nodes := fakePushIngestNodes{
 		nodes: []*node.Node{{ID: 7, Name: "节点 7", Host: "10.0.0.7", State: node.StateActive}},
 		configs: map[int64]node.ServerConfig{
-			7: {RTMPPort: 11935, RTMPEnabled: true, RTSPPort: 10554, RTSPEnabled: true},
+			7: {RTMPPort: 11935, RTMPEnabled: true, RTSPPort: 10554, RTSPEnabled: true, HTTPPort: 11980},
 		},
 	}
-	return NewPushIngestManager(store, nodes)
+	return NewPushIngestManager(store, nodes, media)
 }
 
 func TestPushIngestAuthorizePublishKeepsUnregisteredStreamsOpen(t *testing.T) {
@@ -197,7 +202,7 @@ func TestPushIngestBuildsBothProtocolsWithTheNodePorts(t *testing.T) {
 
 func TestPushIngestFallsBackToZLMDefaultPortsWhenNodeConfigIsUnreadable(t *testing.T) {
 	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
-	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes)
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil)
 	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
 	require.NoError(t, err)
 	// 端口读不到时用 ZLM 默认值，并且必须标记出来，界面上要提示。
@@ -223,4 +228,92 @@ func TestPushIngestRejectsDuplicateIdentityOnTheSameNode(t *testing.T) {
 	require.NoError(t, err)
 	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
 	require.Error(t, err)
+}
+
+// fakePushIngestMedia 模拟 getMediaList：只回 filters 里匹配的那几条。
+type fakePushIngestMedia struct {
+	items map[int64][]zlm.MediaInfo
+	err   error
+}
+
+func (f fakePushIngestMedia) GetMediaListFiltered(_ context.Context, nodeID int64, filter zlm.MediaFilter) ([]zlm.MediaInfo, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	matched := make([]zlm.MediaInfo, 0, len(f.items[nodeID]))
+	for _, item := range f.items[nodeID] {
+		if filter.App != "" && item.App != filter.App {
+			continue
+		}
+		if filter.Stream != "" && item.Stream != filter.Stream {
+			continue
+		}
+		matched = append(matched, item)
+	}
+	return matched, nil
+}
+
+func TestPushIngestListMarksOnlyTheStreamsZLMIsActuallyCarrying(t *testing.T) {
+	store := &fakePushIngestStore{}
+	media := fakePushIngestMedia{items: map[int64][]zlm.MediaInfo{
+		7: {
+			// 同一路流在 getMediaList 里有多条 schema，取第一条即可。
+			{Schema: "rtmp", App: "live", Stream: "cam-1", TotalReaderCount: 2, BytesSpeed: 1024, AliveSecond: 30},
+			{Schema: "flv", App: "live", Stream: "cam-1", TotalReaderCount: 2},
+		},
+	}}
+	manager := newPushIngestTestManagerWithMedia(store, media)
+	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-2"})
+	require.NoError(t, err)
+
+	views, err := manager.List(context.Background(), PushIngestListQuery{})
+	require.NoError(t, err)
+	require.Len(t, views, 2)
+	byStream := map[string]PushIngestView{}
+	for _, view := range views {
+		byStream[view.Stream] = view
+	}
+	// 正在推的那路：在线、带观看数与码率。
+	require.True(t, byStream["cam-1"].Online)
+	require.Equal(t, 2, byStream["cam-1"].ReaderCount)
+	require.EqualValues(t, 1024, byStream["cam-1"].BytesSpeed)
+	require.EqualValues(t, 30, byStream["cam-1"].LiveSecs)
+	// 登记了但没人推的那路：必须明确是离线，不能沿用「登记过就算在线」。
+	require.False(t, byStream["cam-2"].Online)
+}
+
+func TestPushIngestListSurvivesAnUnreachableNode(t *testing.T) {
+	store := &fakePushIngestStore{}
+	manager := newPushIngestTestManagerWithMedia(store, fakePushIngestMedia{err: errors.New("node down")})
+	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+
+	// 节点读不到运行态只是「看不到流」，不能把整个列表打成 500。
+	views, err := manager.List(context.Background(), PushIngestListQuery{})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	require.False(t, views[0].Online)
+	require.NotEmpty(t, views[0].RTMPURL)
+}
+
+func TestPushIngestViewCarriesPlaybackURLsForThePlatformPlayer(t *testing.T) {
+	manager := newPushIngestTestManagerWithMedia(&fakePushIngestStore{}, nil)
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+	require.NotNil(t, created.PlaybackURLs.WSFLV)
+	require.Equal(t, "ws://10.0.0.7:11980/live/cam-1.live.flv", *created.PlaybackURLs.WSFLV)
+	// 播放地址不能带密钥：那是推流方用的凭据，平台自己播放走 on_play 不校验。
+	require.NotContains(t, *created.PlaybackURLs.WSFLV, "key=")
+}
+
+func TestPushIngestOmitsPlaybackURLsWhenPortsWereNotProbed(t *testing.T) {
+	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil)
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
+	require.NoError(t, err)
+	// 兜底端口拼不出可用的 http-flv，宁可不给地址也不给一个必然打不开的。
+	require.Nil(t, created.PlaybackURLs.WSFLV)
+	require.False(t, created.PortsProbed)
 }

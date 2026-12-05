@@ -88,6 +88,9 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 	pushIngests := gbzlmmanagement.NewPushIngestManager(
 		gbzlmrepo.NewPushIngestRepo(app.DB()),
 		pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache},
+		// 运行态读的是 ZLM 实际在流的媒体源：推流方断开时 ZLM 不会回调平台，
+		// 只有 getMediaList 能回答「此刻还在不在推」。
+		runtime,
 	)
 	// hook 侧必须在核心装配时就有策略：无人观看回调和按需重建都走它。
 	// 传 nil 会让拉流代理退回「没人看就关、关了不会自己起来」的旧行为。
@@ -95,6 +98,9 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 	// 推流接入的密钥校验也必须在核心装配时就位：on_publish 是 ZLM 直接回调，
 	// 晚一步注入就会出现「地址已经发出去了但还没开始校验」的窗口。
 	gbroutes.SetPushIngestAuthorizer(pushIngests)
+	// 无人观看保流：推流接入的观众在平台外部，ZLM 看不到 reader，
+	// 不显式保流就会被当成「没人看」关掉。
+	gbroutes.SetPushIngestKeepAlive(pushIngests)
 
 	zlmManagementCore = &zlmManagementCoreRuntime{
 		registry: zlmRegistry, executor: executor,

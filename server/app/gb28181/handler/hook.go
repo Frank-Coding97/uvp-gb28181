@@ -133,7 +133,7 @@ type PlaybackMediaSink interface {
 // ⛔⛔ 回放暂停后设备按协议停发 RTP，ZLM 的 rtp_proxy 超时到点必然触发，
 // 这不是设备故障。若照普通超时把会话拆掉，上级 resume 时会拿到
 // `400 481 Dialog Does Not Exist`（LiveGBS/WVP 实测必现），表现为
-//「暂停超过十几秒就再也播不回来」。
+// 「暂停超过十几秒就再也播不回来」。
 type PlaybackPauseProbe interface {
 	// PlaybackPausedByStream 返回 (是否暂停中, 是否存在该流对应的回放会话)。
 	PlaybackPausedByStream(context.Context, string) (bool, bool)
@@ -192,6 +192,15 @@ type TalkPublishAuthorizer interface {
 // 否则升级当天所有既有推流会被一起挡掉。登记过但停用、密钥不匹配一律拒绝。
 type PushIngestAuthorizer interface {
 	AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (configured bool, allowed bool, err error)
+}
+
+// PushIngestKeepAlive 回答「这路推流是不是登记过的推流接入」。
+//
+// ⛔ 推流接入的观众在平台外部，ZLM 看到的 reader 计数恒为 0；按默认策略回答
+// close=true 就等于「推流方一连上、过一会儿就被 ZLM 踢掉」。
+// 所以登记过的必须保流，未登记的不归这里管，沿用原有策略。
+type PushIngestKeepAlive interface {
+	ShouldKeepOnNoneReader(ctx context.Context, nodeID int64, app, stream string) (bool, error)
 }
 
 type TalkStreamObserver interface {
@@ -271,6 +280,7 @@ type HookController struct {
 	talkObserver                   TalkStreamObserver
 	talkMu                         sync.RWMutex
 	pushIngest                     PushIngestAuthorizer
+	pushIngestKeepAlive            PushIngestKeepAlive
 	pushIngestMu                   sync.RWMutex
 	playAuthorizer                 PlayAuthorizer
 	playResolver                   PlaybackMediaContextResolver
@@ -386,6 +396,21 @@ func (h *HookController) pushIngestAuthorizer() (PushIngestAuthorizer, NodeUUIDR
 	h.talkMu.RLock()
 	defer h.talkMu.RUnlock()
 	return h.pushIngest, h.talkResolver
+}
+
+// SetPushIngestKeepAlive 注入「推流接入无人观看保流」判定。
+// 与密钥校验分开装配：两者用途不同，混在一个接口里会让 on_publish 的测试替身
+// 被迫实现它根本用不到的保流方法。
+func (h *HookController) SetPushIngestKeepAlive(keepAlive PushIngestKeepAlive) {
+	h.pushIngestMu.Lock()
+	defer h.pushIngestMu.Unlock()
+	h.pushIngestKeepAlive = keepAlive
+}
+
+func (h *HookController) pushIngestKeepAliveReader() PushIngestKeepAlive {
+	h.pushIngestMu.RLock()
+	defer h.pushIngestMu.RUnlock()
+	return h.pushIngestKeepAlive
 }
 
 func (h *HookController) SetPlayAuthorizer(authorizer PlayAuthorizer) {
@@ -611,6 +636,32 @@ func (h *HookController) OnStreamNoneReader(c *gin.Context) {
 	if body.App == management.PullProxyApp {
 		h.handlePullProxyNoneReader(c, body)
 		return
+	}
+
+	// 推流接入：登记过的流必须保活。
+	//
+	// ⛔ 它的观众在平台外部，ZLM 看到的 reader 恒为 0；继续往下走会落到通道级
+	//    策略上（body.Stream 根本不是通道流 ID），大概率得到 close=true，
+	//    表现就是「对方推上来二十秒后自己断了」。
+	if body.App != "rtp" && body.Stream != "" {
+		if keepAlive := h.pushIngestKeepAliveReader(); keepAlive != nil {
+			if nodeID, ok := h.hookNodeID(c, body.MediaServerID); ok {
+				keep, err := keepAlive.ShouldKeepOnNoneReader(c.Request.Context(), nodeID, body.App, body.Stream)
+				if err != nil {
+					hookLog(c).Warn("查询推流接入保流策略失败,沿用默认策略",
+						zap.String("event", "gb28181.hook.stream.push_ingest_policy_failed"),
+						zap.String("app", body.App), zap.String("stream_id", body.Stream), logging.Error(err))
+				} else if keep {
+					hookLog(c).Info("推流接入无人观看,保持推流",
+						zap.String("event", "gb28181.hook.stream.push_ingest_kept"),
+						zap.String("app", body.App), zap.String("stream_id", body.Stream),
+						zap.Int64("node_id", nodeID))
+					response.SetBusinessResult(c, 0, true)
+					c.JSON(http.StatusOK, gin.H{"code": 0, "close": false})
+					return
+				}
+			}
+		}
 	}
 
 	if body.App == "rtp" && body.Stream != "" {

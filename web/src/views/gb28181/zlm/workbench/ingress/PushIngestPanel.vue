@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { ClipboardCopy, KeyRound, Pencil, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import { ClipboardCopy, KeyRound, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
   createZLMPushIngest,
   deleteZLMPushIngest,
@@ -12,7 +12,9 @@ import {
   type ZLMPushIngestPage
 } from "@/api/gb28181-zlm-push-ingest";
 import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
+import type { PlaybackConsoleDisplayMode } from "@/store/modules/playback-console";
 import { hasPermission } from "@/hooks/usePermission";
+import PlayConsoleLinked, { type PushIngestPlayback } from "../../../components/PlayConsoleLinked.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -74,6 +76,81 @@ function changePageSize(size: number) {
 }
 
 // ---------------------------------------------------------------------------
+// 播放：直接复用播放控制台（直连 app/stream 模式）
+//
+// 推流接入没有设备/通道，播放地址由后端按节点端口算好放在 playbackUrls 里，
+// 控制台只开「视频探针」一栏 —— 云台与画面设置对它不适用，已在内部按此模式关掉。
+// ---------------------------------------------------------------------------
+const player = reactive({
+  visible: false,
+  record: null as ZLMPushIngest | null,
+  /**
+   * 大窗 / 小窗。⛔ 控制台的小窗按钮只 `emit("update:displayMode")`，
+   * 状态由宿主持有 —— 不接这个 v-model，点小窗就什么都不会发生。
+   */
+  displayMode: "expanded" as PlaybackConsoleDisplayMode
+});
+
+/** 每次点播放自增：同一路连点两次也要重新开播（控制台按它重置会话）。 */
+const playerSeq = ref(0);
+
+const pushIngestPlayback = computed<PushIngestPlayback | null>(() => {
+  const record = player.record;
+  if (!record) return null;
+  return {
+    id: record.id,
+    name: record.name,
+    stream: record.stream,
+    app: record.app,
+    nodeId: record.nodeId,
+    nodeName: record.nodeName,
+    // 推流接入没有「要不要音频」的开关：音频由推流方带。这里按有音频处理，
+    // 对方没推音频时只是静音，不会因此连画面都不出（⛔ 见控制台的 playerHasAudio）。
+    enableAudio: true,
+    playbackUrls: record.playbackUrls || {}
+  };
+});
+
+/** 有没有任一可用播放地址：端口没探测到时后端整块不给，别让播放器空等首帧。 */
+function hasPlaybackURL(record: ZLMPushIngest) {
+  const urls = record.playbackUrls || {};
+  return Boolean(urls.wsFlv || urls.wssFlv || urls.httpFlv || urls.httpsFlv || urls.hls || urls.httpsHls);
+}
+
+function openPlayer(record: ZLMPushIngest) {
+  // 没在推就开控制台，播放器只会停在「等首帧」，用户会以为平台坏了。
+  if (!record.online) {
+    Message.warning("这路流现在没推上来，先让对方开始推流。");
+    return;
+  }
+  if (!hasPlaybackURL(record)) {
+    Message.warning("节点端口没探测到，拼不出播放地址；先检查节点配置。");
+    return;
+  }
+  player.record = record;
+  player.visible = true;
+  playerSeq.value += 1;
+}
+
+function closePlayer() {
+  // 先清记录再关：控制台随之卸载播放器、断掉媒体连接
+  player.record = null;
+  player.visible = false;
+  // 小窗状态不跨会话：下次点播放必须从大窗开始
+  player.displayMode = "expanded";
+}
+
+const playerVisible = computed({
+  get: () => player.visible,
+  set: (value: boolean) => {
+    if (value) {
+      player.displayMode = "expanded";
+      player.visible = true;
+    } else closePlayer();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // 自动刷新：与拉流代理同一套（刷新按钮上走 10 秒倒计时）
 // ⛔ 别改回静默轮询；弹窗开着时必须停表，否则会把正在编辑的那一行换掉。
 // ---------------------------------------------------------------------------
@@ -81,7 +158,9 @@ const AUTO_REFRESH_SECONDS = 10;
 const refreshCountdown = ref(AUTO_REFRESH_SECONDS);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
-const autoRefreshPaused = computed(() => !props.active || form.visible || editing.value !== null || deleting.value !== null);
+const autoRefreshPaused = computed(
+  () => !props.active || form.visible || editing.value !== null || deleting.value !== null || player.visible
+);
 const refreshButtonLabel = computed(() => (autoRefreshPaused.value ? "刷新" : `刷新（${refreshCountdown.value}s）`));
 const refreshButtonAriaLabel = computed(() =>
   autoRefreshPaused.value ? "刷新推流接入列表" : `刷新推流接入列表，自动刷新倒计时 ${refreshCountdown.value} 秒`
@@ -253,6 +332,8 @@ async function confirmDelete() {
   try {
     const response = await deleteZLMPushIngest(record.id);
     if (response.code !== 0) throw new Error(response.message || "删除失败");
+    // 删的正是自己正在看的那路：留着控制台只会显示一个不存在的流
+    if (player.record?.id === record.id) closePlayer();
     deleting.value = null;
     Message.success("已删除");
     await load();
@@ -266,6 +347,16 @@ async function confirmDelete() {
 function formatCreatedAt(value: number) {
   if (!value) return "—";
   return new Date(value).toLocaleString("zh-CN", { hour12: false });
+}
+
+/** 已推流时长：ZLM 给的是秒。超过一小时只到分钟，再长也没人关心秒。 */
+function formatLiveSecs(seconds: number) {
+  if (!seconds || seconds <= 0) return "刚刚接入";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) return `已推 ${hours} 小时 ${minutes} 分`;
+  if (minutes > 0) return `已推 ${minutes} 分 ${seconds % 60} 秒`;
+  return `已推 ${seconds} 秒`;
 }
 
 watch(autoRefreshPaused, scheduleAutoRefresh);
@@ -325,7 +416,7 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table push-ingest-panel__table"
-      :scroll="{ x: 1180, y: '100%' }"
+      :scroll="{ x: 1320, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="170">
@@ -361,6 +452,20 @@ onBeforeUnmount(clearPollTimer);
             <div v-if="!record.portsProbed" class="subtle">端口未探测，按默认端口</div>
           </template>
         </a-table-column>
+        <a-table-column title="状态" :width="120">
+          <template #cell="{ record }">
+            <!-- 在线与否只认 ZLM 此刻在不在流，不认「登记过」也不认「推过一次」 -->
+            <div v-if="!record.enabled" class="push-ingest-state is-off">已停用</div>
+            <div v-else-if="record.online" class="push-ingest-state is-live">
+              <span class="push-ingest-state__dot" aria-hidden="true" />
+              推流中
+            </div>
+            <div v-else class="push-ingest-state">未推流</div>
+            <div v-if="record.online" class="subtle" :title="`ZLM 侧观看数 ${record.readerCount}`">
+              {{ record.readerCount }} 观看 · {{ formatLiveSecs(record.liveSecs) }}
+            </div>
+          </template>
+        </a-table-column>
         <a-table-column title="启用" :width="80" align="center">
           <template #cell="{ record }">
             <a-switch
@@ -374,23 +479,29 @@ onBeforeUnmount(clearPollTimer);
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="210" fixed="right">
+        <a-table-column title="操作" :width="250" fixed="right">
           <template #cell="{ record }">
-            <div v-if="canManage" class="uvp-table-actions">
-              <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">
-                <template #icon><Pencil :size="14" /></template>
-                <span>编辑</span>
+            <div class="uvp-table-actions">
+              <!-- 播放对只读用户也开放：这是「看对方推了什么」的唯一入口 -->
+              <a-link class="uvp-table-action uvp-table-action--view" @click="openPlayer(record)">
+                <template #icon><Play :size="14" /></template>
+                <span>播放</span>
               </a-link>
-              <a-link class="uvp-table-action uvp-table-action--stop" @click="resetting = record">
-                <template #icon><KeyRound :size="14" /></template>
-                <span>重置密钥</span>
-              </a-link>
-              <a-link class="uvp-table-action uvp-table-action--delete" @click="deleting = record">
-                <template #icon><Trash2 :size="14" /></template>
-                <span>删除</span>
-              </a-link>
+              <template v-if="canManage">
+                <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">
+                  <template #icon><Pencil :size="14" /></template>
+                  <span>编辑</span>
+                </a-link>
+                <a-link class="uvp-table-action uvp-table-action--stop" @click="resetting = record">
+                  <template #icon><KeyRound :size="14" /></template>
+                  <span>重置密钥</span>
+                </a-link>
+                <a-link class="uvp-table-action uvp-table-action--delete" @click="deleting = record">
+                  <template #icon><Trash2 :size="14" /></template>
+                  <span>删除</span>
+                </a-link>
+              </template>
             </div>
-            <span v-else class="subtle">只读</span>
           </template>
         </a-table-column>
       </template>
@@ -486,6 +597,15 @@ onBeforeUnmount(clearPollTimer);
         <a-button type="primary" status="danger" :loading="deletingBusy" @click="confirmDelete">确认删除</a-button>
       </template>
     </a-modal>
+
+    <!-- 播放：直接复用播放控制台（直连 app/stream 模式，只保留视频探针） -->
+    <PlayConsoleLinked
+      v-model:visible="playerVisible"
+      v-model:display-mode="player.displayMode"
+      :channel="null"
+      :pull-proxy="pushIngestPlayback"
+      :open-seq="playerSeq"
+    />
   </section>
 </template>
 
@@ -530,6 +650,29 @@ onBeforeUnmount(clearPollTimer);
 
 .push-ingest-url.subtle-row code {
   color: var(--zlm-text-3);
+}
+
+/* 推流中：绿点 + 主文字色；未推流/停用保持灰，避免整列花掉 */
+.push-ingest-state {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--zlm-text-3);
+}
+
+.push-ingest-state.is-live {
+  color: var(--zlm-success-600);
+}
+
+.push-ingest-state.is-off {
+  color: var(--zlm-text-3);
+}
+
+.push-ingest-state__dot {
+  width: 6px;
+  height: 6px;
+  background: currentcolor;
+  border-radius: 50%;
 }
 
 .push-ingest-panel__pagination {

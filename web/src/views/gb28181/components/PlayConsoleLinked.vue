@@ -151,12 +151,12 @@ interface PlaybackChannel {
   audioEnabled?: boolean;
 }
 
-/** 拉流代理的播放参数：没有设备/通道，地址由代理配置直接给出。 */
+/** 直连 app/stream 的播放参数：没有设备/通道，地址由调用方直接给出。 */
 export interface PullProxyPlayback {
   id: number;
   name: string;
   stream: string;
-  /** ZLM 应用名，拉流代理固定为 pull。 */
+  /** ZLM 应用名：拉流代理固定 pull，推流接入按登记（默认 live）。 */
   app: string;
   nodeId: number;
   nodeName: string;
@@ -174,6 +174,13 @@ export interface PullProxyPlayback {
   noneReader?: "keep" | "ondemand";
   enableMp4?: boolean;
 }
+
+/**
+ * 推流接入也是「直连 app/stream」，播放路径与拉流代理完全一致：
+ * 都不走点播、地址由列表直接给出。区别只是 app 由登记决定、没有拉流配置项，
+ * 所以这里只做类型别名，不复制一份结构。
+ */
+export type PushIngestPlayback = PullProxyPlayback;
 
 const props = withDefaults(
   defineProps<{

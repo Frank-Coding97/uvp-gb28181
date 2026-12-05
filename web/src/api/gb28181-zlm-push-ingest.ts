@@ -26,6 +26,21 @@ export interface ZLMPushIngest {
   rtspUrl: string;
   /** false 表示节点端口没读到，地址用了 ZLM 默认端口。 */
   portsProbed: boolean;
+  /**
+   * 此刻 ZLM 里是否真的存在这一路 app/stream —— 也就是「对方正在推」。
+   *
+   * ⛔ 它是实时运行态，不是「历史上推过一次」；推流方断开时 ZLM 不回调平台，
+   *    只有 getMediaList 能回答，所以这个字段只能来自列表接口的实时查询。
+   */
+  online: boolean;
+  readerCount: number;
+  bytesSpeed: number;
+  liveSecs: number;
+  /**
+   * 平台自己播放用的地址（不带 key）。节点端口没探测到时是空对象，
+   * 此时不能开播放器 —— 拼出来的端口必然打不开。
+   */
+  playbackUrls: Record<string, string | null>;
 }
 
 export type ZLMPushIngestPage = ZLMPage<ZLMPushIngest>;
