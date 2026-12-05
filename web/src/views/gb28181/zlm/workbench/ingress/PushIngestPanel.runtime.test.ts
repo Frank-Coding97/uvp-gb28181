@@ -389,4 +389,66 @@ describe("PushIngestPanel 媒体开关", () => {
     vm.openPlayer(row({ enableAudio: false }));
     expect(vm.pushIngestPlayback.enableAudio).toBe(false);
   });
+
+  it("toggles audio straight from the table without dropping the name", async () => {
+    api.update.mockResolvedValue({ code: 0, message: "", data: { id: 1 } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    await vm.toggleMedia(row({ recordEnabled: true }), "audio");
+
+    // ⛔ name 必须一起提交：后端 Update 的 Name 是值字段，漏传会把备注写空。
+    // ⛔ 另一列的值也要原样带上，不能因为只切音频就把录制带回默认 false。
+    expect(api.update).toHaveBeenCalledWith(1, {
+      name: "会议室",
+      enableAudio: false,
+      recordEnabled: true
+    });
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("toggles recording from the table and says it applies on the next push", async () => {
+    api.update.mockResolvedValue({ code: 0, message: "", data: { id: 1 } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    await vm.toggleMedia(row({ online: true }), "record");
+    expect(api.update).toHaveBeenCalledWith(1, {
+      name: "会议室",
+      enableAudio: true,
+      recordEnabled: true
+    });
+    // 在推的时候改开关不会影响当前这路流，提示里必须讲清楚
+    expect(feedback.success.mock.calls[0][0]).toContain("重新推流后生效");
+
+    feedback.success.mockClear();
+    await vm.toggleMedia(row({ online: false }), "record");
+    expect(feedback.success.mock.calls[0][0]).not.toContain("重新推流后生效");
+  });
+
+  it("ignores a second switch click while the first one is in flight", async () => {
+    // 放在对象里而不是裸变量：赋值发生在 Promise 执行器内部，
+    // 裸 let 在调用点会被 TS 窄化成 null，调用签名变成 never。
+    const gate: { release?: (value: unknown) => void } = {};
+    api.update.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          gate.release = resolve;
+        })
+    );
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    const first = vm.toggleMedia(row(), "audio");
+    // 同一时刻只允许一格在飞，否则后到的那次会用旧值把前一次覆盖回去
+    await vm.toggleMedia(row(), "record");
+    expect(api.update).toHaveBeenCalledTimes(1);
+
+    gate.release?.({ code: 0, message: "", data: { id: 1 } });
+    await first;
+    expect(vm.toggling).toBeNull();
+  });
 });

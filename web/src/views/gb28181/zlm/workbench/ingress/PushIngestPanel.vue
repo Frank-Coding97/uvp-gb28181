@@ -404,14 +404,64 @@ async function submitEdit() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 表格上直接切开关
+//
+// 三个开关（启用 / 音频 / 录制）共用一份「正在提交」状态：同一时刻只允许一格
+// 在飞，否则连点两列会各发一次 PUT，后到的那次用旧值把前一次覆盖回去。
+// ---------------------------------------------------------------------------
+type RowToggleField = "enabled" | "audio" | "record";
+
+const toggling = ref<{ id: number; field: RowToggleField } | null>(null);
+const isToggling = (id: number, field: RowToggleField) => toggling.value?.id === id && toggling.value?.field === field;
+
 async function toggleEnabled(record: ZLMPushIngest, enabled: boolean) {
+  if (toggling.value !== null) return;
+  toggling.value = { id: record.id, field: "enabled" };
   try {
+    // ⛔ name 必须带上：后端 Update 的 Name 是值字段（不是 *string），
+    //    漏传等于把备注清空 —— 切个开关顺手把名字弄没了。
     const response = await updateZLMPushIngest(record.id, { name: record.name, enabled });
     if (response.code !== 0) throw new Error(response.message || "操作失败");
     Message.success(enabled ? "已启用" : "已停用，这路推流会被拒绝");
     await load();
+    scheduleAutoRefresh();
   } catch (error) {
     Message.error(error instanceof Error ? error.message : "操作失败");
+  } finally {
+    toggling.value = null;
+  }
+}
+
+/**
+ * 表格上直接切音频 / 录制。
+ *
+ * ⛔ 只对「下一次推流」生效：这两个值是在 on_publish 应答里下发给 ZLM 的，
+ *    此刻已经在推的那路流轨道早就建好了，改配置不会回头去动它。
+ *    提示里必须写清「对方重推后生效」，否则用户点了看不到变化会以为按钮坏了。
+ */
+async function toggleMedia(record: ZLMPushIngest, field: "audio" | "record") {
+  if (toggling.value !== null) return;
+  toggling.value = { id: record.id, field };
+  const nextAudio = field === "audio" ? !record.enableAudio : record.enableAudio;
+  const nextRecord = field === "record" ? !record.recordEnabled : record.recordEnabled;
+  try {
+    // ⛔ 同 toggleEnabled：name 是值字段，漏传会被写空。
+    const response = await updateZLMPushIngest(record.id, {
+      name: record.name,
+      enableAudio: nextAudio,
+      recordEnabled: nextRecord
+    });
+    if (response.code !== 0) throw new Error(response.message || "操作失败");
+    const label = field === "audio" ? "音频" : "录制";
+    const on = field === "audio" ? nextAudio : nextRecord;
+    Message.success(`${on ? "已开启" : "已关闭"}${label}${record.online ? "，对方重新推流后生效" : ""}`);
+    await load();
+    scheduleAutoRefresh();
+  } catch (error) {
+    Message.error(error instanceof Error ? error.message : "操作失败");
+  } finally {
+    toggling.value = null;
   }
 }
 
@@ -523,7 +573,7 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table push-ingest-panel__table"
-      :scroll="{ x: 1400, y: '100%' }"
+      :scroll="{ x: 1560, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="170">
@@ -571,11 +621,33 @@ onBeforeUnmount(clearPollTimer);
             <div v-if="record.online" class="subtle" :title="`ZLM 侧观看数 ${record.readerCount}`">
               {{ record.readerCount }} 观看 · {{ formatLiveSecs(record.liveSecs) }}
             </div>
-            <!-- 媒体开关是配置态（不是「此刻在录」），只提示这路流怎么被处理 -->
-            <div v-if="record.recordEnabled || !record.enableAudio" class="push-ingest-flags">
-              <span v-if="record.recordEnabled" class="push-ingest-flag">录制</span>
-              <span v-if="!record.enableAudio" class="push-ingest-flag is-muted">无音频</span>
-            </div>
+          </template>
+        </a-table-column>
+        <!--
+          音频 / 录制放在表格上直接切，和拉流代理同一套交互。
+          ⛔ 开关表示「配置态」而不是「此刻在录 / 此刻有声」：
+             两者都要等对方重新推流、ZLM 重新 on_publish 才落到流上。
+        -->
+        <a-table-column title="音频" :width="80" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.enableAudio"
+              :loading="isToggling(record.id, 'audio')"
+              :disabled="!canManage || toggling !== null"
+              @change="toggleMedia(record, 'audio')"
+            />
+          </template>
+        </a-table-column>
+        <a-table-column title="录制" :width="80" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.recordEnabled"
+              :loading="isToggling(record.id, 'record')"
+              :disabled="!canManage || toggling !== null"
+              @change="toggleMedia(record, 'record')"
+            />
           </template>
         </a-table-column>
         <a-table-column title="启用" :width="80" align="center">
@@ -583,7 +655,8 @@ onBeforeUnmount(clearPollTimer);
             <a-switch
               size="small"
               :model-value="record.enabled"
-              :disabled="!canManage"
+              :loading="isToggling(record.id, 'enabled')"
+              :disabled="!canManage || toggling !== null"
               @change="toggleEnabled(record, $event as boolean)"
             />
           </template>
@@ -855,27 +928,6 @@ onBeforeUnmount(clearPollTimer);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-}
-
-.push-ingest-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 4px;
-}
-
-.push-ingest-flag {
-  padding: 0 6px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--zlm-success-600);
-  background: color-mix(in srgb, var(--zlm-success-600) 12%, transparent);
-  border-radius: 4px;
-}
-
-.push-ingest-flag.is-muted {
-  color: var(--zlm-text-3);
-  background: color-mix(in srgb, var(--zlm-text-3) 12%, transparent);
 }
 
 .subtle {
