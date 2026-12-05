@@ -818,11 +818,17 @@ describe("ChannelSourceTree", () => {
 
     await wrapper.get("[data-test=source-view-streams]").trigger("click");
     expect(wrapper.find("[data-test=streams-body]").exists()).toBe(true);
-    // 目录专属的搜索、状态统计、筛选都不该留在流视图里
+    // 宿主靠这个才知道「播放全部」该铺通道还是铺流
+    expect(wrapper.emitted("update:streamsActive")?.[0]).toEqual([true]);
+    // 目录专属的搜索和筛选不该留在流视图里；标题行的统计换成推拉流自己的
     expect(wrapper.find(".tree-search").exists()).toBe(false);
-    expect(wrapper.find(".tree-summary").exists()).toBe(false);
+    expect(wrapper.get(".tree-summary").attributes("aria-label")).toBe("推拉流状态统计");
     expect(wrapper.find("[data-test=device-filter-toggle]").exists()).toBe(false);
     expect(wrapper.get(".tree-title").text()).toContain("接入流目录");
+    // 同一时刻只能有一个页签是选中态：目录页签的状态被保留，但不能再亮着
+    expect(wrapper.get("[data-test=source-view-streams]").classes()).toContain("active");
+    expect(wrapper.get("[data-test=source-view-devices]").classes()).not.toContain("active");
+    expect(wrapper.get("[data-test=source-view-devices]").attributes("aria-selected")).toBe("false");
 
     // 点回「当前」目录页签也必须真的退回流视图（同值早退会卡在列表上）
     await wrapper.get("[data-test=source-view-devices]").trigger("click");
@@ -830,6 +836,9 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.find("[data-test=streams-body]").exists()).toBe(false);
     expect(wrapper.find(".tree-search").exists()).toBe(true);
     expect(wrapper.get(".tree-title").text()).toContain("设备目录");
+    expect(wrapper.emitted("update:streamsActive")?.at(-1)).toEqual([false]);
+    expect(wrapper.get("[data-test=source-view-devices]").classes()).toContain("active");
+    expect(wrapper.get("[data-test=source-view-streams]").classes()).not.toContain("active");
     wrapper.unmount();
   });
 
@@ -844,6 +853,26 @@ describe("ChannelSourceTree", () => {
     expect(wrapper.emitted("refreshStreams")).toHaveLength(1);
     // 流视图下的刷新不该顺手再拉一遍设备列表
     expect(api.listDevices).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("keeps the stream stats and filter button in the header row like the other tabs", async () => {
+    const wrapper = mountTree(
+      { showStreams: true, streamsStats: { online: 2, offline: 1, hasFilters: true, filtersOpen: true } },
+      { streams: `<div data-test="streams-body" />` }
+    );
+    await flushPromises();
+    await wrapper.get("[data-test=source-view-streams]").trigger("click");
+
+    // ⛔ 统计条必须和「设备目录」那一行同一个位置（标题行），不能另起一行压在页签下面
+    const summary = wrapper.get(".tree-head .tree-summary");
+    expect(summary.text()).toContain("在线 2");
+    expect(summary.text()).toContain("离线 1");
+    expect(wrapper.get(".tree-head [data-test=ingress-filter-toggle]").classes()).toContain("active");
+    expect(wrapper.find("[data-test=device-filter-toggle]").exists()).toBe(false);
+
+    await wrapper.get("[data-test=ingress-filter-toggle]").trigger("click");
+    expect(wrapper.emitted("toggleStreamFilters")).toHaveLength(1);
     wrapper.unmount();
   });
 });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue";
 import {
+  ArrowLeftRight,
   Camera,
   Cctv,
   ChevronRight,
@@ -9,7 +10,6 @@ import {
   ListFilter,
   MapPin,
   Play,
-  RadioTower,
   RefreshCw,
   Search,
   Star,
@@ -115,6 +115,13 @@ const props = defineProps<{
    * ⛔ 默认 false：设备录像页同样在用这个组件，它没有推拉流概念。
    */
   showStreams?: boolean;
+  /**
+   * 「推拉流」列表的统计与筛选状态。
+   *
+   * 统计条和漏斗按钮要跟其它页签一样待在**顶部标题行**（`tree-head`），但那份数据住在
+   * 宿主渲染的流列表里，所以由列表通过 `stats` 事件回传、宿主再喂进来。
+   */
+  streamsStats?: { online: number; offline: number; hasFilters: boolean; filtersOpen: boolean };
 }>();
 
 const emit = defineEmits<{
@@ -124,9 +131,14 @@ const emit = defineEmits<{
   "update:view": [view: SourceView];
   /** 「推拉流」页签处于激活态时点了刷新 —— 由宿主去刷新自己的流列表。 */
   refreshStreams: [];
+  /** 点了顶部的漏斗按钮 —— 折叠状态归流列表自己管，这里只转发意图。 */
+  toggleStreamFilters: [];
+  /** 推拉流页签的激活态 —— 宿主据此决定「播放全部」铺通道还是铺流。 */
+  "update:streamsActive": [active: boolean];
 }>();
 
 const canViewDevices = computed(() => hasPermission("gb28181:device:view"));
+const streamStats = computed(() => props.streamsStats ?? { online: 0, offline: 0, hasFilters: false, filtersOpen: false });
 const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorite:manage"));
 const view = ref<SourceView>(
   props.view === "favorites" && !canManageFavorites.value ? "administrative" : props.view || readPreference()
@@ -139,6 +151,8 @@ const view = ref<SourceView>(
  *    与目录视图并列的开关，激活时内容区换成插槽，目录状态原样保留。
  */
 const streamsActive = ref(false);
+// 宿主需要知道现在是目录还是流（「播放全部」两种语义），但流视图不进 `view`，只能单独报。
+watch(streamsActive, active => emit("update:streamsActive", active));
 const trees = ref<Record<SourceView, SourceTreeNode[]>>({
   devices: [],
   administrative: [],
@@ -909,6 +923,10 @@ defineExpose({ openFavoriteDialogForChannels });
           <i class="filter-status-dot offline" aria-hidden="true" />{{ deviceStatusLabel(false) }} {{ deviceOfflineTotal ?? "—" }}
         </span>
       </div>
+      <div v-if="streamsActive" class="tree-summary" role="group" aria-label="推拉流状态统计">
+        <span> <i class="filter-status-dot online" aria-hidden="true" />在线 {{ streamStats.online }} </span>
+        <span> <i class="filter-status-dot offline" aria-hidden="true" />离线 {{ streamStats.offline }} </span>
+      </div>
       <div class="tree-head-actions">
         <button
           v-if="view !== 'favorites' && !streamsActive"
@@ -921,6 +939,21 @@ defineExpose({ openFavoriteDialogForChannels });
           :aria-expanded="filtersOpen"
           aria-controls="device-tree-filters"
           @click="filtersOpen = !filtersOpen"
+        >
+          <ListFilter :size="14" />
+        </button>
+        <!-- 推拉流沿用同一个漏斗：折叠状态住在流列表里，这里只转发点击 -->
+        <button
+          v-if="streamsActive"
+          class="tree-icon-button tree-filter-toggle"
+          :class="{ active: streamStats.hasFilters }"
+          data-test="ingress-filter-toggle"
+          type="button"
+          :aria-label="streamStats.hasFilters ? '筛选推拉流（已启用）' : '筛选推拉流'"
+          :title="streamStats.hasFilters ? '筛选推拉流（已启用）' : '筛选推拉流'"
+          :aria-expanded="streamStats.filtersOpen"
+          aria-controls="ingress-source-filters"
+          @click="emit('toggleStreamFilters')"
         >
           <ListFilter :size="14" />
         </button>
@@ -943,8 +976,8 @@ defineExpose({ openFavoriteDialogForChannels });
         :data-test="`source-view-${option.value}`"
         type="button"
         role="tab"
-        :aria-selected="view === option.value"
-        :class="{ active: view === option.value }"
+        :aria-selected="!streamsActive && view === option.value"
+        :class="{ active: !streamsActive && view === option.value }"
         @click="changeView(option.value)"
       >
         <component :is="option.icon" :size="13" aria-hidden="true" /><span>{{ option.label }}</span>
@@ -959,7 +992,7 @@ defineExpose({ openFavoriteDialogForChannels });
         :class="{ active: streamsActive }"
         @click="activateStreams"
       >
-        <RadioTower :size="13" aria-hidden="true" /><span>推拉流</span>
+        <ArrowLeftRight :size="13" aria-hidden="true" /><span>推拉流</span>
       </button>
     </div>
 
