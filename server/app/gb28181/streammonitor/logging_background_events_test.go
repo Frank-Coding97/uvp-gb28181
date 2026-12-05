@@ -27,7 +27,7 @@ func TestLoggingBackgroundEvents(t *testing.T) {
 		return fakeMediaClient{err: errors.New("media failure")}
 	}, nil)
 
-	_, err := service.read(ctx, "stream-1", &node.Node{ID: 3, Host: "media-3", APIPort: 9000})
+	_, err := service.read(ctx, "rtp", "stream-1", &node.Node{ID: 3, Host: "media-3", APIPort: 9000})
 	require.ErrorIs(t, err, ErrNodeUnavailable)
 	require.Len(t, entries.All(), 1)
 	entry := entries.All()[0]
@@ -51,7 +51,7 @@ func TestLoggingBackgroundEventsEndpointCredentials(t *testing.T) {
 	service := NewService(nil, nil, func(*node.Node) MediaClient {
 		return fakeMediaClient{err: errors.New("media private error")}
 	}, nil)
-	_, err = service.read(context.Background(), "stream-1", &node.Node{ID: 3, Host: "operator:node-private-secret@127.0.0.1", APIPort: 9000})
+	_, err = service.read(context.Background(), "rtp", "stream-1", &node.Node{ID: 3, Host: "operator:node-private-secret@127.0.0.1", APIPort: 9000})
 	require.ErrorIs(t, err, ErrNodeUnavailable)
 	require.NotContains(t, output.String(), "node-private-secret")
 	require.NotContains(t, output.String(), "media private error")

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/gb28181/playurl"
@@ -62,6 +63,8 @@ func NewPullProxyManager(
 // PullProxyCreateInput 是创建表单的可写字段。应用名与流 ID 由服务端生成，
 // 源地址是用户唯一必须手填的项。
 type PullProxyCreateInput struct {
+	// Name 是给人看的名称，选填；不填时界面回落显示流 ID。
+	Name        string `json:"name"`
 	NodeID      int64  `json:"nodeId"`
 	SourceURL   string `json:"sourceUrl"`
 	TimeoutSec  int    `json:"timeoutSec"`
@@ -77,7 +80,9 @@ type PullProxyCreateInput struct {
 // PullProxyPatch 是可编辑字段。源地址与节点不可改：
 // 流 ID 是源地址的指纹，改地址等于换一路流，应当删除后重建。
 // ⛔ 启用状态不在这里：它要连带建/拆 ZLM 代理，走独立的 SetEnabled 接口。
+// 名称可以改，且不影响 ZLM 侧代理对象（不进重建判据）。
 type PullProxyPatch struct {
+	Name        string `json:"name"`
 	TimeoutSec  int    `json:"timeoutSec"`
 	RTPType     int    `json:"rtpType"`
 	NoneReader  string `json:"noneReader"`
@@ -92,6 +97,7 @@ type PullProxyPatch struct {
 // 无人观看」，不是故障。
 type PullProxyView struct {
 	ID         uint64 `json:"id"`
+	Name       string `json:"name"`
 	NodeID     int64  `json:"nodeId"`
 	NodeName   string `json:"nodeName"`
 	App        string `json:"app"`
@@ -150,6 +156,9 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 	if err != nil {
 		return nil, err
 	}
+	if err := validatePullProxyName(in.Name); err != nil {
+		return nil, err
+	}
 	stream := PullProxyStreamID(in.SourceURL)
 	if _, err := m.config.GetByIdentity(ctx, in.NodeID, PullProxyApp, stream); err == nil {
 		return nil, NewValidationError(map[string]string{"sourceUrl": "该地址在本节点已创建过拉流代理"})
@@ -170,6 +179,7 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 	}
 
 	row := &gbmodels.GbZLMPullProxy{
+		Name:        normalizePullProxyName(in.Name),
 		NodeID:      in.NodeID,
 		App:         PullProxyApp,
 		Stream:      stream,
@@ -218,6 +228,11 @@ func (m *PullProxyManager) Update(ctx context.Context, id uint64, patch PullProx
 	if err != nil {
 		return nil, err
 	}
+	if err := validatePullProxyName(patch.Name); err != nil {
+		return nil, err
+	}
+	// ⛔ 名称不进重建判据：改名字只是改库里的展示字段，ZLM 侧代理对象一个参数都没变，
+	// 跟着重建会把正在观看的播放器全部断流。
 	needsRebuild := normalized.NoneReader != row.NoneReader ||
 		normalized.RTPType != row.RTPType ||
 		normalized.TimeoutSec != row.TimeoutSec ||
@@ -226,6 +241,7 @@ func (m *PullProxyManager) Update(ctx context.Context, id uint64, patch PullProx
 		patch.EnableMP4 != row.EnableMP4
 
 	updated, err := m.config.UpdateConfig(ctx, id, gbmodels.GbZLMPullProxy{
+		Name:        normalizePullProxyName(patch.Name),
 		TimeoutSec:  normalized.TimeoutSec,
 		RTPType:     normalized.RTPType,
 		NoneReader:  normalized.NoneReader,
@@ -443,6 +459,21 @@ func normalizePullProxyConfig(timeoutSec, rtpType int, noneReader string, retryC
 	return pullProxyConfig{TimeoutSec: timeoutSec, RTPType: rtpType, NoneReader: noneReader, RetryCount: retryCount}, nil
 }
 
+// PullProxyMaxNameLength 是名称的最大字符数（按字符算，不是字节）。
+const PullProxyMaxNameLength = 64
+
+// normalizePullProxyName 只做去空白：名称是纯展示字段，不改写用户输入。
+func normalizePullProxyName(name string) string {
+	return strings.TrimSpace(name)
+}
+
+func validatePullProxyName(name string) error {
+	if utf8.RuneCountInString(normalizePullProxyName(name)) > PullProxyMaxNameLength {
+		return NewValidationError(map[string]string{"name": fmt.Sprintf("不能超过 %d 个字符", PullProxyMaxNameLength)})
+	}
+	return nil
+}
+
 // PullProxyStreamID 由源地址生成稳定流 ID：同一地址永远同一个 ID，
 // 删除重建、平台重启都不变，第三方播放器手里的地址因此长期有效。
 func PullProxyStreamID(sourceURL string) string {
@@ -589,7 +620,7 @@ func (m *PullProxyManager) tombstoneLedgerBestEffort(ctx context.Context, nodeID
 
 func (m *PullProxyManager) viewFromRow(row gbmodels.GbZLMPullProxy, mediaNode *node.Node) PullProxyView {
 	view := PullProxyView{
-		ID: row.ID, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
+		ID: row.ID, Name: row.Name, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
 		TimeoutSec: row.TimeoutSec, RTPType: row.RTPType, NoneReader: row.NoneReader,
 		RetryCount: row.RetryCount, EnableAudio: row.EnableAudio, EnableMP4: row.EnableMP4,
 		Enabled: row.Enabled, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),

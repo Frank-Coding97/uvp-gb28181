@@ -20,11 +20,17 @@ import (
 type fakeStreamMonitor struct {
 	calls     int
 	streamIDs []string
+	apps      []string
 }
 
-func (f *fakeStreamMonitor) Get(_ context.Context, streamID string) (*streammonitor.Snapshot, error) {
+func (f *fakeStreamMonitor) Get(ctx context.Context, streamID string) (*streammonitor.Snapshot, error) {
+	return f.GetApp(ctx, streammonitor.DefaultAppName, streamID)
+}
+
+func (f *fakeStreamMonitor) GetApp(_ context.Context, appName, streamID string) (*streammonitor.Snapshot, error) {
 	f.calls++
 	f.streamIDs = append(f.streamIDs, streamID)
+	f.apps = append(f.apps, appName)
 	return &streammonitor.Snapshot{StreamID: "dept10-stream", Status: streammonitor.StatusOnline}, nil
 }
 
@@ -81,4 +87,26 @@ func TestStreamMonitorControllerResolvesLegacySSRCToCanonicalStreamID(t *testing
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Equal(t, []string{"device_channel"}, service.streamIDs)
+}
+
+// 拉流代理的流不在 gb_channel 里，但播放控制台在代理模式下同样要读概况。
+func TestStreamMonitorControllerAcceptsPullProxyStream(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newScopedDeviceDB(t)
+	seedDeptScopedUser(t, db, 100, 10)
+	require.NoError(t, db.Create(&gbmodels.GbZLMPullProxy{NodeID: 1, App: "pull", Stream: "pull_abc", SourceURL: "rtsp://x"}).Error)
+	service := &fakeStreamMonitor{}
+	controller := gbcontrollers.NewStreamMonitorController(service)
+	controller.SetDB(func() *gorm.DB { return db })
+	app.Response = response.NewResponseHandler()
+
+	router := gin.New()
+	router.Use(gin.Recovery(), withClaims(100))
+	router.GET("/play/:streamId/monitor", controller.Get)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/play/pull_abc/monitor", nil))
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Equal(t, []string{"pull_abc"}, service.streamIDs)
+	require.Equal(t, []string{"pull"}, service.apps)
 }

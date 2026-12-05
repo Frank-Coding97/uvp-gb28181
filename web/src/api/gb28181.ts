@@ -703,6 +703,8 @@ export type StreamProbeTaskStatus = "queued" | "sampling" | "completed" | "faile
 
 export interface StreamProbeTask {
   operationId: string;
+  /** ZLM 应用名：rtp = 国标点播，pull = 拉流代理。 */
+  app?: string;
   streamId: string;
   durationMs: number;
   status: StreamProbeTaskStatus;
@@ -716,11 +718,12 @@ export interface StreamProbeTask {
 
 const streamProbeRequestConfig = { ...silentRequestConfig, timeout: 10000 };
 
-export const createStreamProbe = (streamId: string, durationMs = 3000) =>
+export const createStreamProbe = (streamId: string, durationMs = 3000, app?: string) =>
   http.request<BaseResult<StreamProbeTask>>(
     "post",
     baseUrlApi(`gb28181/stream-probes/${streamId}`),
-    { data: { durationMs } },
+    // app 省略时后端按国标点播的 rtp 处理；拉流代理必须显式传 pull。
+    { data: app ? { durationMs, app } : { durationMs } },
     streamProbeRequestConfig
   );
 

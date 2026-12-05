@@ -197,3 +197,54 @@ func TestDifferentDurationsRunIndependently(t *testing.T) {
 		t.Fatalf("calls=%d", client.calls.Load())
 	}
 }
+
+// appRecordingClient 记录探针实际打到的应用名。
+//
+// ⛔ 拉流代理在 pull 应用下，探针若沿用写死的 rtp，真机上表现是「流不存在」，
+// 而单测只要不校验 app 就永远绿 —— 所以这里必须把 app 钉住。
+type appRecordingClient struct {
+	apps        []string
+	mediaInfoFn func(app string) *zlm.MediaInfo
+}
+
+func (f *appRecordingClient) GetMediaInfo(_ context.Context, _, _, app, _ string) (*zlm.MediaInfo, error) {
+	f.apps = append(f.apps, app)
+	if f.mediaInfoFn != nil {
+		return f.mediaInfoFn(app), nil
+	}
+	return &zlm.MediaInfo{Online: true}, nil
+}
+
+func (f *appRecordingClient) AddProbe(_ context.Context, _, app, _ string, _ int) ([]zlm.ProbeFrame, error) {
+	f.apps = append(f.apps, app)
+	return []zlm.ProbeFrame{{Codec: "H264", TrackType: "video", RecvStamp: 1, FrameSize: 100, KeyFrame: true}}, nil
+}
+
+func TestRunAppProbesPullApplication(t *testing.T) {
+	client := &appRecordingClient{}
+	service := newProbeService(client)
+	if _, err := service.RunApp(context.Background(), "pull", "pull_abc", DefaultDurationMS); err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range client.apps {
+		if app != "pull" {
+			t.Fatalf("探针打到了应用 %q，期望 pull（实际记录 %v）", app, client.apps)
+		}
+	}
+}
+
+// 位置缓存是全平台共用的（key 只有流 ID），拉流代理不能往里写带 app 前缀的键。
+func TestRunAppDoesNotPolluteSharedLocationCache(t *testing.T) {
+	client := &appRecordingClient{}
+	locations := &serviceLocations{ids: map[string]int64{"stream": 1}}
+	service := NewService(serviceNodes{n: &node.Node{ID: 1, Name: "edge"}}, locations,
+		func(*node.Node) ProbeClient { return client }, 5*time.Second, time.Now)
+	if _, err := service.RunApp(context.Background(), "pull", "pull_abc", DefaultDurationMS); err != nil {
+		t.Fatal(err)
+	}
+	for key := range locations.ids {
+		if key != "stream" {
+			t.Fatalf("共享位置缓存被写入了额外键 %q", key)
+		}
+	}
+}

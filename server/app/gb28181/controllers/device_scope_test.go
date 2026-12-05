@@ -29,6 +29,9 @@ func newScopedDeviceDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.AutoMigrate(
 		&gbmodels.GbDevice{},
 		&gbmodels.GbChannel{},
+		// 流概况与视频探针在「通道表查不到」时会再查拉流代理表，
+		// 少建这张表会让「流不存在」的用例变成 SQL 报错。
+		&gbmodels.GbZLMPullProxy{},
 		&gbmodels.GbDeviceGrant{},
 		&zlmrepo.MetaNode{},
 		&basemodels.SysDepartment{},

@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_edit_pull_proxy_2026_12_05
+-- Schema fingerprint: manual_edit_pull_proxy_name_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -2350,6 +2350,7 @@ BEGIN
     [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
     [node_id] BIGINT NOT NULL,
     [app] NVARCHAR(64) NOT NULL DEFAULT N'pull',
+    [name] NVARCHAR(128) NOT NULL DEFAULT N'',
     [stream] NVARCHAR(128) NOT NULL,
     [source_url] NVARCHAR(1024) NOT NULL,
     [timeout_sec] INT NOT NULL DEFAULT 10,

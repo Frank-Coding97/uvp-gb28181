@@ -1,7 +1,7 @@
 -- UVP-GB28181 PostgreSQL release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_edit_pull_proxy_2026_12_05
+-- Schema fingerprint: manual_edit_pull_proxy_name_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 SET client_min_messages TO WARNING;
@@ -2080,6 +2080,7 @@ CREATE TABLE "gb_zlm_pull_proxy" (
   "id" BIGSERIAL PRIMARY KEY,
   "node_id" BIGINT NOT NULL,
   "app" VARCHAR(64) NOT NULL DEFAULT 'pull',
+  "name" VARCHAR(128) NOT NULL DEFAULT '',
   "stream" VARCHAR(128) NOT NULL,
   "source_url" VARCHAR(1024) NOT NULL,
   "timeout_sec" INTEGER NOT NULL DEFAULT 10,

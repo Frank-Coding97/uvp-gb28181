@@ -51,7 +51,10 @@ const (
 )
 
 type Task struct {
-	OperationID string         `json:"operationId"`
+	OperationID string `json:"operationId"`
+	// App 是 ZLM 应用名：国标点播为 rtp，拉流代理为 pull。
+	// 旧任务（2026-12 之前写入 Redis）没有该字段，反序列化后为空，消费时回落 rtp。
+	App         string         `json:"app,omitempty"`
 	StreamID    string         `json:"streamId"`
 	DurationMS  int            `json:"durationMs"`
 	Status      TaskStatus     `json:"status"`
@@ -65,6 +68,8 @@ type Task struct {
 
 type TaskStore interface {
 	Create(context.Context, string, int) (*Task, error)
+	// CreateApp 与 Create 相同，但显式指定 ZLM 应用名（拉流代理用 pull）。
+	CreateApp(context.Context, string, string, int) (*Task, error)
 	Get(context.Context, string) (*Task, error)
 	RunWorker(context.Context, string, int)
 }
@@ -82,25 +87,33 @@ func NewRedisTaskStore(client *redis.Client, service *Service) *RedisTaskStore {
 }
 
 func (s *RedisTaskStore) taskKey(id string) string { return s.prefix + id }
-func (s *RedisTaskStore) dedupKey(streamID string, durationMS int) string {
-	return probeDedupPre + streamID + ":" + strconv.Itoa(durationMS)
+
+// dedupKey 必须带 app：点播流与拉流代理的流 ID 有可能撞（都是平台生成），
+// 只按 stream 去重会把两种流并成一个任务，采样到错的那一路。
+func (s *RedisTaskStore) dedupKey(app, streamID string, durationMS int) string {
+	return probeDedupPre + app + ":" + streamID + ":" + strconv.Itoa(durationMS)
 }
 
 func (s *RedisTaskStore) Create(ctx context.Context, streamID string, durationMS int) (*Task, error) {
+	return s.CreateApp(ctx, DefaultApp, streamID, durationMS)
+}
+
+func (s *RedisTaskStore) CreateApp(ctx context.Context, app, streamID string, durationMS int) (*Task, error) {
 	if s == nil || s.client == nil || s.service == nil {
 		return nil, ErrQueueUnavailable
 	}
 	if !IsSupportedDuration(durationMS) {
 		return nil, fmt.Errorf("unsupported duration %d", durationMS)
 	}
-	dedup := s.dedupKey(streamID, durationMS)
+	app = normalizeApp(app)
+	dedup := s.dedupKey(app, streamID, durationMS)
 	if existing, err := s.client.Get(ctx, dedup).Result(); err == nil {
 		return s.Get(ctx, existing)
 	} else if err != redis.Nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	task := &Task{OperationID: uuid.NewString(), StreamID: streamID, DurationMS: durationMS, Status: TaskQueued, CreatedAt: now, DeadlineAt: probeTaskDeadline(now, durationMS)}
+	task := &Task{OperationID: uuid.NewString(), App: app, StreamID: streamID, DurationMS: durationMS, Status: TaskQueued, CreatedAt: now, DeadlineAt: probeTaskDeadline(now, durationMS)}
 	payload, err := json.Marshal(task)
 	if err != nil {
 		return nil, err
@@ -250,7 +263,7 @@ func (s *RedisTaskStore) processMessage(ctx context.Context, message redis.XMess
 		runCtx, cancel = context.WithDeadline(context.Background(), task.DeadlineAt)
 		defer cancel()
 	}
-	snapshot, runErr := s.service.Run(runCtx, task.StreamID, task.DurationMS)
+	snapshot, runErr := s.service.RunApp(runCtx, task.App, task.StreamID, task.DurationMS)
 	completed := time.Now().UTC()
 	task.CompletedAt = &completed
 	if runErr != nil {

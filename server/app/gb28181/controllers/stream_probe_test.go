@@ -21,17 +21,23 @@ import (
 type fakeProbeService struct {
 	calls      int
 	durationMS []int
+	apps       []string
 	tasks      map[string]*streamprobe.Task
 	err        error
 }
 
 func (f *fakeProbeService) Create(_ context.Context, streamID string, durationMS int) (*streamprobe.Task, error) {
+	return f.CreateApp(context.Background(), streamprobe.DefaultApp, streamID, durationMS)
+}
+
+func (f *fakeProbeService) CreateApp(_ context.Context, app, streamID string, durationMS int) (*streamprobe.Task, error) {
 	f.calls++
 	f.durationMS = append(f.durationMS, durationMS)
+	f.apps = append(f.apps, app)
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &streamprobe.Task{OperationID: "probe-op-1", StreamID: streamID, DurationMS: durationMS, Status: streamprobe.TaskQueued}, nil
+	return &streamprobe.Task{OperationID: "probe-op-1", App: app, StreamID: streamID, DurationMS: durationMS, Status: streamprobe.TaskQueued}, nil
 }
 
 func (f *fakeProbeService) Get(_ context.Context, operationID string) (*streamprobe.Task, error) {
@@ -132,6 +138,51 @@ func TestStreamProbeControllerRejectsUnsupportedDuration(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, recorder.Code, body)
 	}
 	require.Equal(t, 0, service.calls)
+}
+
+func TestStreamProbeControllerAcceptsPullProxyStream(t *testing.T) {
+	db := newScopedDeviceDB(t)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbZLMPullProxy{}))
+	require.NoError(t, db.Create(&gbmodels.GbZLMPullProxy{NodeID: 1, App: "pull", Stream: "pull_abc", SourceURL: "rtsp://x"}).Error)
+	service := &fakeProbeService{}
+	controller := gbcontrollers.NewStreamProbeController(service)
+	controller.SetDB(func() *gorm.DB { return db })
+	app.Response = response.NewResponseHandler()
+	router := gin.New()
+	router.Use(gin.Recovery(), withClaims(100))
+	router.POST("/stream-probes/:streamId", controller.Run)
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/stream-probes/pull_abc", bytes.NewBufferString(`{"app":"pull","durationMs":3000}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, http.StatusAccepted, recorder.Code)
+	require.Equal(t, 1, service.calls)
+	require.Equal(t, []string{"pull"}, service.apps)
+}
+
+func TestStreamProbeControllerRejectsPullAppForPointcastStream(t *testing.T) {
+	// 点播流存在、拉流代理表里没有同 ID 的记录：换 app 不能绕过归属校验。
+	db := newScopedDeviceDB(t)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbZLMPullProxy{}))
+	seedDeptScopedUser(t, db, 100, 10)
+	require.NoError(t, db.Create(&gbmodels.GbChannel{DeviceID: "d", ChannelID: "c", StreamID: "visible", OwnerDeptID: 10}).Error)
+	service := &fakeProbeService{}
+	controller := gbcontrollers.NewStreamProbeController(service)
+	controller.SetDB(func() *gorm.DB { return db })
+	app.Response = response.NewResponseHandler()
+	router := gin.New()
+	router.Use(gin.Recovery(), withClaims(100))
+	router.POST("/stream-probes/:streamId", controller.Run)
+
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/stream-probes/visible", bytes.NewBufferString(`{"app":"pull"}`))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, req)
+
+	require.Equal(t, 0, service.calls)
+	require.Equal(t, "流不存在", unmarshal(t, recorder)["message"])
 }
 
 func TestStreamProbeControllerReturns503WhenUnconfigured(t *testing.T) {

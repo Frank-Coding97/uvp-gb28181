@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_edit_pull_proxy_2026_12_05
+-- Schema fingerprint: manual_edit_pull_proxy_name_2026_12_05
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -2067,6 +2067,7 @@ CREATE TABLE `gb_zlm_pull_proxy` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `node_id` bigint NOT NULL,
   `app` varchar(64) NOT NULL DEFAULT 'pull',
+  `name` varchar(128) NOT NULL DEFAULT '',
   `stream` varchar(128) NOT NULL,
   `source_url` varchar(1024) NOT NULL,
   `timeout_sec` int NOT NULL DEFAULT 10,

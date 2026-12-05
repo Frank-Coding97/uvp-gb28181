@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS `gb_zlm_pull_proxy` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `node_id` bigint NOT NULL,
   `app` varchar(64) NOT NULL DEFAULT 'pull',
+  `name` varchar(128) NOT NULL DEFAULT '' COMMENT '代理名称（给人看，选填）',
   `stream` varchar(128) NOT NULL,
   `source_url` varchar(1024) NOT NULL,
   `timeout_sec` int NOT NULL DEFAULT 10,

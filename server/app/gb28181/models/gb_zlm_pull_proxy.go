@@ -27,7 +27,10 @@ const (
 // 于是「创建时就勾了停用」（enabled=false）会被数据库默认值改成 1 —— 配置与 ZLM 运行态
 // 从此不一致。默认值交给 DDL，写入值一律以 Go 结构体为准。
 type GbZLMPullProxy struct {
-	ID         uint64 `gorm:"primaryKey;column:id" json:"id"`
+	ID uint64 `gorm:"primaryKey;column:id" json:"id"`
+	// Name 是用户给这路代理起的名字（例如「大门口 4G 球机」）。
+	// 流 ID 是源地址的指纹，对人不可读，界面上以名称为主标识、流 ID 作副行。
+	Name       string `gorm:"column:name;size:128;not null" json:"name"`
 	NodeID     int64  `gorm:"column:node_id;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:1;index:idx_gb_zlm_pull_proxy_enabled,priority:1" json:"nodeId"`
 	App        string `gorm:"column:app;size:64;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:2" json:"app"`
 	Stream     string `gorm:"column:stream;size:128;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:3" json:"stream"`

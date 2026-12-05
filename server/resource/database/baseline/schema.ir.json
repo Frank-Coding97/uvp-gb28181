@@ -6,7 +6,7 @@
     "live_table_count": 119,
     "included_table_count": 118,
     "excluded_table_count": 20,
-    "schema_fingerprint": "manual_edit_pull_proxy_2026_12_05",
+    "schema_fingerprint": "manual_edit_pull_proxy_name_2026_12_05",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -16686,6 +16686,15 @@
           "type": "varchar(64)",
           "nullable": false,
           "default": "pull",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "name",
+          "type": "varchar(128)",
+          "nullable": false,
+          "default": "",
           "extra": "",
           "comment": "",
           "collation": "utf8mb4_general_ci"

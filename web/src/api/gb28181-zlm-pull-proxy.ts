@@ -7,6 +7,8 @@ export type PullProxyNoneReader = "keep" | "ondemand";
 
 export interface PullProxyItem {
   id: number;
+  /** 用户起的名称，选填；空串表示没填，界面回落显示流 ID。 */
+  name: string;
   nodeId: number;
   nodeName: string;
   app: string;
@@ -54,6 +56,8 @@ export interface PullProxyListQuery {
 }
 
 export interface PullProxyCreateRequest {
+  /** 名称，选填（≤64 字符）。 */
+  name?: string;
   nodeId: number;
   sourceUrl: string;
   timeoutSec?: number;
@@ -68,6 +72,7 @@ export interface PullProxyCreateRequest {
 
 /** 可编辑项。节点与源地址不可改（流 ID 是地址指纹，改地址等于换一路流）。 */
 export interface PullProxyUpdateRequest {
+  name?: string;
   timeoutSec?: number;
   rtpType?: number;
   noneReader?: PullProxyNoneReader;

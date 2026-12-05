@@ -23,7 +23,7 @@ type PullProxyFilter struct {
 	NodeID int64
 	// Enabled 为 nil 表示不按启用状态过滤。
 	Enabled *bool
-	// Keyword 模糊匹配流 ID 与源地址。
+	// Keyword 模糊匹配名称、流 ID 与源地址。
 	Keyword string
 }
 
@@ -103,7 +103,7 @@ func (r *PullProxyRepo) List(ctx context.Context, filter PullProxyFilter) ([]gbm
 	}
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		query = query.Where("stream LIKE ? OR source_url LIKE ?", like, like)
+		query = query.Where("name LIKE ? OR stream LIKE ? OR source_url LIKE ?", like, like, like)
 	}
 	var rows []gbmodels.GbZLMPullProxy
 	if err := query.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
@@ -116,8 +116,10 @@ func (r *PullProxyRepo) List(ctx context.Context, filter PullProxyFilter) ([]gbm
 //
 // ⛔ 节点与源地址不可改：流 ID 是源地址的指纹，改地址等于换一路流，
 // 只能删除后重建，否则「表里的 stream」与「ZLM 上真正拉的地址」会脱节。
+// 名称不在重建判据里（改名字不影响 ZLM 侧代理对象），所以这里一并更新。
 func (r *PullProxyRepo) UpdateConfig(ctx context.Context, id uint64, patch gbmodels.GbZLMPullProxy) (*gbmodels.GbZLMPullProxy, error) {
 	updates := map[string]interface{}{
+		"name":         patch.Name,
 		"timeout_sec":  patch.TimeoutSec,
 		"rtp_type":     patch.RTPType,
 		"none_reader":  patch.NoneReader,

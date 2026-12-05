@@ -23,6 +23,7 @@ var pullProxyColumns = []string{
 	"id",
 	"node_id",
 	"app",
+	"name",
 	"stream",
 	"source_url",
 	"timeout_sec",

@@ -19,6 +19,17 @@ const (
 	defaultApp   = "rtp"
 )
 
+// DefaultAppName 是国标点播流在 ZLM 上的应用名（对外暴露，供控制器按流类型分流）。
+const DefaultAppName = defaultApp
+
+// normalizeApp 空值回落点播应用名，避免调用方漏传时静默查不到流。
+func normalizeApp(appName string) string {
+	if appName == "" {
+		return defaultApp
+	}
+	return appName
+}
+
 var (
 	ErrNodeUnavailable = errors.New("media node unavailable")
 	ErrStreamOffline   = errors.New("stream offline")
@@ -61,20 +72,32 @@ func NewService(nodes NodeRegistry, locations LocationStore, clientFor ClientFac
 }
 
 func (s *Service) Get(ctx context.Context, streamID string) (*Snapshot, error) {
+	return s.GetApp(ctx, defaultApp, streamID)
+}
+
+// GetApp 读取指定应用下的流概况。拉流代理在 pull 应用下，点播在 rtp 下。
+//
+// ⛔ 位置缓存是全平台共用的（key 只有流 ID，点播/监控/录像都在读写），
+// 所以只有点播流复用它；拉流代理每次直接问节点，不往里写，避免污染别人的视图。
+func (s *Service) GetApp(ctx context.Context, appName, streamID string) (*Snapshot, error) {
 	if s == nil || s.nodes == nil || s.locations == nil {
 		return nil, fmt.Errorf("%w: service not configured", ErrNodeUnavailable)
 	}
-	if nodeID, ok := s.locations.Lookup(streamID); ok {
-		mediaNode, exists := s.nodes.Get(nodeID)
-		if exists {
-			if snap, err := s.read(ctx, streamID, mediaNode); err == nil {
-				return snap, nil
+	appName = normalizeApp(appName)
+	useCache := appName == defaultApp
+	if useCache {
+		if nodeID, ok := s.locations.Lookup(streamID); ok {
+			mediaNode, exists := s.nodes.Get(nodeID)
+			if exists {
+				if snap, err := s.read(ctx, appName, streamID, mediaNode); err == nil {
+					return snap, nil
+				}
 			}
+			// 绑定指向的节点不存在/不可达/已无此流:条件解绑旧绑定并扫描其余活跃节点,
+			// 否则节点故障转移或流迁移后监控会持续误报离线。
+			// 条件解绑防把并发建立的新代次绑定一并删掉
+			s.locations.UnbindIfNode(streamID, nodeID)
 		}
-		// 绑定指向的节点不存在/不可达/已无此流:条件解绑旧绑定并扫描其余活跃节点,
-		// 否则节点故障转移或流迁移后监控会持续误报离线。
-		// 条件解绑防把并发建立的新代次绑定一并删掉
-		s.locations.UnbindIfNode(streamID, nodeID)
 	}
 
 	active := s.nodes.ListActive()
@@ -83,7 +106,7 @@ func (s *Service) Get(ctx context.Context, streamID string) (*Snapshot, error) {
 	}
 	failed := 0
 	for _, mediaNode := range active {
-		list, err := s.clientFor(mediaNode).GetMediaList(ctx, defaultVHost, defaultApp, streamID)
+		list, err := s.clientFor(mediaNode).GetMediaList(ctx, defaultVHost, appName, streamID)
 		if err != nil {
 			failed++
 			continue
@@ -91,7 +114,9 @@ func (s *Service) Get(ctx context.Context, streamID string) (*Snapshot, error) {
 		if len(list) == 0 {
 			continue
 		}
-		s.locations.Bind(streamID, mediaNode.ID)
+		if useCache {
+			s.locations.Bind(streamID, mediaNode.ID)
+		}
 		return s.snapshot(streamID, mediaNode, list), nil
 	}
 	if failed == len(active) {
@@ -100,8 +125,8 @@ func (s *Service) Get(ctx context.Context, streamID string) (*Snapshot, error) {
 	return nil, ErrStreamOffline
 }
 
-func (s *Service) read(ctx context.Context, streamID string, mediaNode *node.Node) (*Snapshot, error) {
-	list, err := s.clientFor(mediaNode).GetMediaList(ctx, defaultVHost, defaultApp, streamID)
+func (s *Service) read(ctx context.Context, appName, streamID string, mediaNode *node.Node) (*Snapshot, error) {
+	list, err := s.clientFor(mediaNode).GetMediaList(ctx, defaultVHost, appName, streamID)
 	if err != nil {
 		app.Log(ctx).Named("streammonitor").Warn("读取 ZLM 流概况失败",
 			zap.String("event", "streammonitor.media_read_failed"),

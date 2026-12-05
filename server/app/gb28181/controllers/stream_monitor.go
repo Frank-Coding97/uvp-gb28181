@@ -17,6 +17,8 @@ import (
 
 type StreamMonitorService interface {
 	Get(context.Context, string) (*streammonitor.Snapshot, error)
+	// GetApp 读指定应用下的流：拉流代理在 pull 应用下，点播在 rtp 下。
+	GetApp(context.Context, string, string) (*streammonitor.Snapshot, error)
 }
 
 type StreamMonitorController struct {
@@ -69,7 +71,25 @@ func (c *StreamMonitorController) Get(ctx *gin.Context) {
 			return
 		}
 		if result.RowsAffected == 0 {
-			c.FailAndAbort(ctx, "流不存在", nil)
+			// 拉流代理的流不在 gb_channel 里（它由接入管理创建，app=pull）。
+			// 播放控制台在代理模式下同样要读概况，所以这里补一次代理表查询；
+			// 两张表都没有才是真的「流不存在」。
+			var proxy gbmodels.GbZLMPullProxy
+			proxyResult := c.dbFunc().WithContext(ctx.Request.Context()).
+				Select("id").
+				Where("app = ? AND stream = ?", pullProxyApp, streamID).
+				Limit(1).
+				Find(&proxy)
+			if proxyResult.Error != nil {
+				c.FailAndAbort(ctx, "查询流失败", proxyResult.Error)
+				return
+			}
+			if proxyResult.RowsAffected == 0 {
+				c.FailAndAbort(ctx, "流不存在", nil)
+				return
+			}
+			// 代理没有通道记录，canonicalStreamID 就是 stream 本身；应用名固定 pull。
+			c.respondMonitor(ctx, pullProxyApp, streamID)
 			return
 		}
 	}
@@ -78,7 +98,13 @@ func (c *StreamMonitorController) Get(ctx *gin.Context) {
 	if canonicalStreamID == "" {
 		canonicalStreamID = streamID
 	}
-	snapshot, err := c.service.Get(ctx.Request.Context(), canonicalStreamID)
+	c.respondMonitor(ctx, streammonitor.DefaultAppName, canonicalStreamID)
+}
+
+// respondMonitor 取流概况并回包。通道流与拉流代理共用这一段：
+// 两者的差别只在「哪个表证明这条流存在」，问媒体节点的方式完全一样。
+func (c *StreamMonitorController) respondMonitor(ctx *gin.Context, appName, canonicalStreamID string) {
+	snapshot, err := c.service.GetApp(ctx.Request.Context(), appName, canonicalStreamID)
 	if errors.Is(err, streammonitor.ErrStreamOffline) {
 		response.SetBusinessResult(ctx, 1, false)
 		ctx.JSON(http.StatusNotFound, gin.H{"code": 1, "message": "流已离线"})
