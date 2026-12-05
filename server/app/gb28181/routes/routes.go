@@ -1251,6 +1251,9 @@ func registerZLMManagementRoutes(zlm *gin.RouterGroup) {
 	zlm.POST("/pull-proxies", func(c *gin.Context) { currentZLMManagementController().CreatePullProxyConfig(c) })
 	zlm.PUT("/pull-proxies/:id", func(c *gin.Context) { currentZLMManagementController().UpdatePullProxyConfig(c) })
 	zlm.POST("/pull-proxies/:id/enabled", func(c *gin.Context) { currentZLMManagementController().SetPullProxyEnabled(c) })
+	// 停止只清运行态（断开所有观看者），配置保留；start 供停止后点播放时重新拉起。
+	zlm.POST("/pull-proxies/:id/stop", func(c *gin.Context) { currentZLMManagementController().StopPullProxyStream(c) })
+	zlm.POST("/pull-proxies/:id/start", func(c *gin.Context) { currentZLMManagementController().StartPullProxyStream(c) })
 	zlm.DELETE("/pull-proxies/:id", func(c *gin.Context) { currentZLMManagementController().DeletePullProxyConfig(c) })
 
 	zlm.GET("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().PullProxies(c) })

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import { CircleStop, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 
 import {
   createPullProxy,
   deletePullProxy,
   listPullProxies,
   setPullProxyEnabled,
+  startPullProxyStream,
+  stopPullProxyStream,
   updatePullProxy,
   type PullProxyItem,
   type PullProxyListQuery,
@@ -554,6 +556,32 @@ const pullProxyPlayback = computed<PullProxyPlayback | null>(() => {
   };
 });
 
+/** 正在停止 / 正在启动的代理 id（同一时刻只允许一个，避免连点把流拉来拉去）。 */
+const streamBusy = ref<{ id: number; action: "stop" | "start" } | null>(null);
+
+/**
+ * 停止这路流：断开所有观看者（包括第三方播放器），配置保留。
+ *
+ * ⛔ 后端做的是「删掉 ZLM 侧代理对象」而不是关流：代理对象没了 present=false，
+ *    播放器下次来要地址会触发 on_stream_not_found 自动按配置重建，所以停了还能再播。
+ */
+async function stopStream(record: PullProxyItem) {
+  if (streamBusy.value !== null) return;
+  streamBusy.value = { id: record.id, action: "stop" };
+  try {
+    const response = await stopPullProxyStream(record.id);
+    if (response.code !== 0) throw new Error(response.message || "操作失败");
+    // 停的正是自己正在看的那路：控制台里流已经断了，留着只会显示离线
+    if (player.record?.id === record.id) closePlayer();
+    Message.success("已停止，观看者已断开");
+    refresh();
+  } catch (error) {
+    Message.error(zlmErrorPresentation(error).label);
+  } finally {
+    streamBusy.value = null;
+  }
+}
+
 function openPlayer(record: PullProxyItem) {
   // 停用 / 没拉起来时不开控制台：播放器只会停在等首帧，用户以为卡了
   if (!record.enabled) {
@@ -561,12 +589,31 @@ function openPlayer(record: PullProxyItem) {
     return;
   }
   if (!record.present) {
-    Message.warning("当前没有拉流，源地址可能不通或超时。");
+    // 被「停止」过的代理配置还在、启用状态也没变，点播放就按配置重新拉起来
+    void restartAndPlay(record);
     return;
   }
   player.record = record;
   player.visible = true;
   playerSeq.value += 1;
+}
+
+/** 停止之后点播放：先让后端按配置重建代理，成功再开控制台。 */
+async function restartAndPlay(record: PullProxyItem) {
+  if (streamBusy.value !== null) return;
+  streamBusy.value = { id: record.id, action: "start" };
+  try {
+    const response = await startPullProxyStream(record.id);
+    if (response.code !== 0) throw new Error(response.message || "拉流失败");
+    player.record = record;
+    player.visible = true;
+    playerSeq.value += 1;
+  } catch (error) {
+    // 源相机不通、节点离线都会走到这里，提示「拉流失败」比「当前没有拉流」更准确
+    Message.error(zlmErrorPresentation(error).label);
+  } finally {
+    streamBusy.value = null;
+  }
 }
 
 function closePlayer() {
@@ -675,7 +722,7 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1560, y: '100%' }"
+      :scroll="{ x: 1620, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="200">
@@ -742,12 +789,21 @@ function changePageSize(size: number) {
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="200" fixed="right">
+        <a-table-column title="操作" :width="260" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <a-link class="uvp-table-action uvp-table-action--view" @click="openPlayer(record)">
                 <template #icon><Play :size="14" /></template>
                 <span>播放</span>
+              </a-link>
+              <!-- 流在 ZLM 上活着才给「停止」：断了之后没什么可停的 -->
+              <a-link
+                v-if="canManage && record.present"
+                class="uvp-table-action uvp-table-action--stop"
+                @click="stopStream(record)"
+              >
+                <template #icon><CircleStop :size="14" /></template>
+                <span>停止</span>
               </a-link>
               <template v-if="canManage">
                 <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">

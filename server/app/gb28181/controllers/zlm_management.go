@@ -444,5 +444,9 @@ type ZLMPullProxyAPI interface {
 	Create(context.Context, uint64, management.PullProxyCreateInput) (*management.PullProxyView, error)
 	Update(context.Context, uint64, management.PullProxyPatch) (*management.PullProxyView, error)
 	SetEnabled(context.Context, uint64, bool) (*management.PullProxyView, error)
+	// StopStream 只清运行态（断开所有观看者），配置与启用状态保留；
+	// StartStream 供停止之后点播放时按配置重新拉起。
+	StopStream(context.Context, uint64) (*management.PullProxyView, error)
+	StartStream(context.Context, uint64) (*management.PullProxyView, error)
 	Delete(context.Context, uint64) error
 }

@@ -112,6 +112,46 @@ func (controller *ZLMManagementController) SetPullProxyEnabled(c *gin.Context) {
 	writeManagementSuccess(c, result)
 }
 
+// StopPullProxyStream 断开这路代理流的所有观看者（配置保留，点播放可重新拉起）。
+func (controller *ZLMManagementController) StopPullProxyStream(c *gin.Context) {
+	markManagementAudit(c, "pull_proxy.stop", 0, nil, "", "", "requested")
+	if controller == nil || controller.bundle == nil || controller.bundle.PullProxies == nil {
+		controller.serviceUnavailable(c, 0, "pull proxy")
+		return
+	}
+	id, err := parsePullProxyID(c)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	result, err := controller.bundle.PullProxies.StopStream(requestContext(c), id)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	writeManagementSuccess(c, result)
+}
+
+// StartPullProxyStream 把已停止的代理重新拉起来（停止之后点播放走这里）。
+func (controller *ZLMManagementController) StartPullProxyStream(c *gin.Context) {
+	markManagementAudit(c, "pull_proxy.start", 0, nil, "", "", "requested")
+	if controller == nil || controller.bundle == nil || controller.bundle.PullProxies == nil {
+		controller.serviceUnavailable(c, 0, "pull proxy")
+		return
+	}
+	id, err := parsePullProxyID(c)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	result, err := controller.bundle.PullProxies.StartStream(requestContext(c), id)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	writeManagementSuccess(c, result)
+}
+
 func (controller *ZLMManagementController) DeletePullProxyConfig(c *gin.Context) {
 	markManagementAudit(c, "pull_proxy.delete", 0, nil, "", "", "requested")
 	if controller == nil || controller.bundle == nil || controller.bundle.PullProxies == nil {

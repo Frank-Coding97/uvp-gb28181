@@ -295,6 +295,69 @@ func (m *PullProxyManager) SetEnabled(ctx context.Context, id uint64, enabled bo
 	return &view, nil
 }
 
+// StopStream 断开这路代理流的所有观看者，配置与启用状态都保留。
+//
+// ⛔ 用「删 ZLM 代理对象」而不是 close_streams：close_streams 只关流，
+// 代理对象还挂在 ZLM 列表里 ⇒ 列表会显示成「拉流失败」，而且没有人再拉；
+// 删掉代理之后 present=false，播放器下次来要地址会触发 on_stream_not_found，
+// 由 Restore 按配置重建 —— 「停了还能再播」的闭环才是通的。
+//
+// 与 SetEnabled(false) 的区别：这里不动 enabled 字段。停止只是清运行态，
+// 配置仍然是启用的，点播放就能重新拉起来。
+func (m *PullProxyManager) StopStream(ctx context.Context, id uint64) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	row, err := m.pullProxyRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	m.removeProxy(ctx, row.NodeID, row.App, row.Stream)
+	return m.runtimeView(ctx, *row), nil
+}
+
+// StartStream 按配置把代理重新拉起来，供「停止」之后点播放时调用。
+func (m *PullProxyManager) StartStream(ctx context.Context, id uint64) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	row, err := m.pullProxyRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !row.Enabled {
+		return nil, NewValidationError(map[string]string{"enabled": "代理已停用，请先启用"})
+	}
+	if err := m.rebuildProxy(ctx, *row); err != nil {
+		return nil, err
+	}
+	return m.runtimeView(ctx, *row), nil
+}
+
+// pullProxyRow 取配置行；不存在时转成字段级错误。
+// ⛔ 直接把 repo 的 ErrPullProxyNotFound 往上抛会漏成 500 —— 那是请求里的 id
+// 不存在，不是平台故障。
+func (m *PullProxyManager) pullProxyRow(ctx context.Context, id uint64) (*gbmodels.GbZLMPullProxy, error) {
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, repo.ErrPullProxyNotFound) {
+			return nil, NewValidationError(map[string]string{"id": "拉流代理配置不存在"})
+		}
+		return nil, err
+	}
+	return row, nil
+}
+
+// runtimeView 组装带运行态的单行视图（Stop/Start 共用）。
+func (m *PullProxyManager) runtimeView(ctx context.Context, row gbmodels.GbZLMPullProxy) *PullProxyView {
+	mediaNode, _ := m.requireActiveNode(ctx, row.NodeID)
+	view := m.viewFromRow(row, mediaNode)
+	view.SourceURL = redactPullProxyURL(row.SourceURL)
+	view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
+	m.fillRuntime(ctx, &view)
+	return &view
+}
+
 // Delete 删除代理与配置行。
 func (m *PullProxyManager) Delete(ctx context.Context, id uint64) error {
 	if err := m.requireDependencies(); err != nil {

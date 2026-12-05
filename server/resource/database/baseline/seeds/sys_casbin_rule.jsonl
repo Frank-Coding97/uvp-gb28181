@@ -540,3 +540,5 @@
 {"id": 10366, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
 {"id": 10367, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id/enabled", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 10368, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
+{"id": 10369, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id/stop", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10370, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id/start", "v2": "POST", "v3": "*", "v4": "", "v5": ""}

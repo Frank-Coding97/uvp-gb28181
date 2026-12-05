@@ -106,5 +106,13 @@ export const setPullProxyEnabled = (id: number, enabled: boolean) =>
     data: { enabled }
   });
 
+/** 断开这路流的所有观看者；配置与启用状态保留，点播放可重新拉起。 */
+export const stopPullProxyStream = (id: number) =>
+  http.request<BaseResult<PullProxyItem>>("post", baseUrlApi(`gb28181/zlm/pull-proxies/${id}/stop`));
+
+/** 把已停止的代理重新拉起来（停止之后点播放走这里）。 */
+export const startPullProxyStream = (id: number) =>
+  http.request<BaseResult<PullProxyItem>>("post", baseUrlApi(`gb28181/zlm/pull-proxies/${id}/start`));
+
 export const deletePullProxy = (id: number) =>
   http.request<BaseResult<{ id: number }>>("delete", baseUrlApi(`gb28181/zlm/pull-proxies/${id}`));

@@ -3820,7 +3820,9 @@ INSERT INTO [sys_api] ([id], [title], [path], [method], [api_group], [created_at
 (693, N'新增拉流代理配置', N'/api/gb28181/zlm/pull-proxies', N'POST', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
 (694, N'编辑拉流代理配置', N'/api/gb28181/zlm/pull-proxies/:id', N'PUT', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
 (695, N'启停拉流代理', N'/api/gb28181/zlm/pull-proxies/:id/enabled', N'POST', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
-(696, N'删除拉流代理配置', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1);
+(696, N'删除拉流代理配置', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
+(697, N'停止拉流代理', N'/api/gb28181/zlm/pull-proxies/:id/stop', N'POST', N'流媒体管理', N'2026-12-05 14:30:00.000000', N'2026-12-05 14:30:00.000000', NULL, 1),
+(698, N'启动拉流代理', N'/api/gb28181/zlm/pull-proxies/:id/start', N'POST', N'流媒体管理', N'2026-12-05 14:30:00.000000', N'2026-12-05 14:30:00.000000', NULL, 1);
 SET IDENTITY_INSERT [sys_api] OFF;
 SET IDENTITY_INSERT [sys_casbin_rule] ON;
 INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]) VALUES
@@ -4369,7 +4371,9 @@ INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]
 (10365, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies', N'POST', N'*', N'', N''),
 (10366, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id', N'PUT', N'*', N'', N''),
 (10367, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id/enabled', N'POST', N'*', N'', N''),
-(10368, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'*', N'', N'');
+(10368, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'*', N'', N''),
+(10369, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id/stop', N'POST', N'*', N'', N''),
+(10370, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id/start', N'POST', N'*', N'', N'');
 SET IDENTITY_INSERT [sys_casbin_rule] OFF;
 INSERT INTO [sys_civil_code] ([code], [name], [short_name], [parent_code], [level], [pinyin], [created_at], [updated_at]) VALUES
 (N'110000', N'北京市', N'北京市', N'', 1, N'', N'2026-07-18 17:27:38.000000', N'2026-07-18 17:27:38.000000'),
@@ -8757,7 +8761,9 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140622, 688),
 (140622, 689),
 (140622, 690),
-(140622, 691);
+(140622, 691),
+(140418, 697),
+(140418, 698);
 INSERT INTO [sys_openapi_security_state] ([id], [must_auth_locked], [locked_at], [lock_version]) VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT [sys_role] ON;

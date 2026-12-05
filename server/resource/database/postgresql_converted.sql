@@ -3556,7 +3556,9 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (693, '新增拉流代理配置', '/api/gb28181/zlm/pull-proxies', 'POST', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
 (694, '编辑拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'PUT', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
 (695, '启停拉流代理', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
-(696, '删除拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1);
+(696, '删除拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
+(697, '停止拉流代理', '/api/gb28181/zlm/pull-proxies/:id/stop', 'POST', '流媒体管理', '2026-12-05 14:30:00.000000', '2026-12-05 14:30:00.000000', NULL, 1),
+(698, '启动拉流代理', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '流媒体管理', '2026-12-05 14:30:00.000000', '2026-12-05 14:30:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -4103,7 +4105,9 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10365, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies', 'POST', '*', '', ''),
 (10366, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'PUT', '*', '', ''),
 (10367, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '*', '', ''),
-(10368, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '*', '', '');
+(10368, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '*', '', ''),
+(10369, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/stop', 'POST', '*', '', ''),
+(10370, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8482,7 +8486,9 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140622, 688),
 (140622, 689),
 (140622, 690),
-(140622, 691);
+(140622, 691),
+(140418, 697),
+(140418, 698);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, false, NULL, 0);
 INSERT INTO "sys_role" ("id", "name", "sort", "status", "description", "parent_id", "created_at", "updated_at", "deleted_at", "created_by", "data_scope", "checked_depts") VALUES
@@ -8728,8 +8734,8 @@ INSERT INTO "sys_users" ("id", "username", "password", "email", "status", "dept_
 -- 自增水位：种子行用的是显式 id，PostgreSQL 的序列不会自己前进，
 -- 不补这一步，全新装环境第一次 INSERT 就会撞主键。
 SELECT setval(pg_get_serial_sequence('gb_sip_security_policy', 'id'), 1, true);
-SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 696, true);
-SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10368, true);
+SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 698, true);
+SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10370, true);
 SELECT setval(pg_get_serial_sequence('sys_department', 'id'), 1, true);
 SELECT setval(pg_get_serial_sequence('sys_dict', 'id'), 38, true);
 SELECT setval(pg_get_serial_sequence('sys_dict_item', 'id'), 299, true);

@@ -56,8 +56,19 @@ func (f *fakePullExecutor) ListPush(context.Context, int64, ...string) ([]zlm.St
 	return nil, nil
 }
 
-func (f *fakePullExecutor) DeletePull(_ context.Context, _ int64, key string) (*zlm.ProxyDeleteResult, error) {
+func (f *fakePullExecutor) DeletePull(_ context.Context, nodeID int64, key string) (*zlm.ProxyDeleteResult, error) {
 	f.deleted = append(f.deleted, key)
+	// 真实 ZLM 删掉之后列表里就没有这条了；假执行器必须跟着清，
+	// 否则「停止后 present=false」永远验不出来。
+	if items, ok := f.listed[nodeID]; ok {
+		kept := make([]zlm.StreamProxyInfo, 0, len(items))
+		for _, item := range items {
+			if item.Key != key {
+				kept = append(kept, item)
+			}
+		}
+		f.listed[nodeID] = kept
+	}
 	return &zlm.ProxyDeleteResult{Key: key, Hit: true}, nil
 }
 
@@ -330,4 +341,75 @@ func TestPullProxyUpdateRebuildsWhenAudioToggled(t *testing.T) {
 	var stored gbmodels.GbZLMPullProxy
 	require.NoError(t, db.First(&stored, created.ID).Error)
 	require.True(t, stored.EnableAudio)
+}
+
+// 「停止」只清运行态：ZLM 侧代理对象删掉（所有观看者立刻断开），
+// 配置与启用状态都不动 —— 否则停一次就要重新建一遍配置。
+func TestPullProxyStopStreamRemovesProxyButKeepsConfig(t *testing.T) {
+	manager, executor, db := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, executor.added, 1)
+
+	// 让假执行器「看见」ZLM 上已有的代理，否则删除那一步会被跳过
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{Key: "__defaultVhost__/pull/" + created.Stream, TotalReaderCount: 3,
+			Src: &zlm.ProxyMediaTuple{App: management.PullProxyApp, Stream: created.Stream}}},
+	}
+
+	view, err := manager.StopStream(ctx, created.ID)
+	require.NoError(t, err)
+	require.Len(t, executor.deleted, 1, "停止必须把 ZLM 侧代理对象删掉，否则观看者断不开")
+	// ⛔ 不能只关流：代理对象留着会让列表显示成「拉流失败」，而且没有人再拉
+	require.False(t, view.Present)
+
+	var stored gbmodels.GbZLMPullProxy
+	require.NoError(t, db.First(&stored, created.ID).Error)
+	require.True(t, stored.Enabled, "停止不是停用，配置仍然是启用的")
+	require.Equal(t, created.Stream, stored.Stream)
+}
+
+// 停止之后点播放：按配置把流重新拉起来，且不需要先把「启用」打开。
+func TestPullProxyStartStreamRebuildsWithoutTouchingEnabled(t *testing.T) {
+	manager, executor, db := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+
+	_, err = manager.StopStream(ctx, created.ID)
+	require.NoError(t, err)
+	executor.deleted = nil
+	executor.added = nil
+
+	view, err := manager.StartStream(ctx, created.ID)
+	require.NoError(t, err)
+	require.Len(t, executor.added, 1, "启动要重新 addStreamProxy")
+	require.NotNil(t, view)
+
+	var stored gbmodels.GbZLMPullProxy
+	require.NoError(t, db.First(&stored, created.ID).Error)
+	require.True(t, stored.Enabled)
+}
+
+// 已停用的代理不允许「启动」：那是启用该做的事，混在一起会绕开 enabled 语义。
+func TestPullProxyStartStreamRejectsDisabledProxy(t *testing.T) {
+	manager, _, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	_, err = manager.SetEnabled(ctx, created.ID, false)
+	require.NoError(t, err)
+
+	_, err = manager.StartStream(ctx, created.ID)
+	require.Error(t, err)
+	var validationErr *management.ValidationError
+	require.ErrorAs(t, err, &validationErr)
+	require.Equal(t, management.CodeInvalidRequest, validationErr.Code)
 }
