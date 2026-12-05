@@ -14,15 +14,19 @@ import {
   X
 } from "lucide-vue-next";
 import { reportPlaybackClientEvent, startPlay, type PlaybackClientFact, type PlayResult } from "@/api/gb28181";
+import { startPullProxyStream } from "@/api/gb28181-zlm-pull-proxy";
 import { Message } from "@arco-design/web-vue";
 import { usePlaybackConsoleStore } from "@/store/modules/playback-console";
+import { useRouteConfigStore } from "@/store/modules/route-config";
 import { hasPermission } from "@/hooks/usePermission";
 import PlayWindow from "../components/PlayWindow.vue";
 import BasicPtzPanel from "./BasicPtzPanel.vue";
 import ChannelSourceTree from "../components/channel-tree/ChannelSourceTree.vue";
+import IngressSourceList from "./IngressSourceList.vue";
 import UnplayedCover from "./UnplayedCover.vue";
 import { listChannels, type ChannelVO } from "../device-mgmt/api";
-import { resolvePlaybackSource, type PlaybackSource } from "../playbackProtocol";
+import { resolvePlaybackSource, selectPlaybackSource, type PlaybackSource, type PlaybackURLSet } from "../playbackProtocol";
+import { ingressStreamKey, pullProxyToSource, type IngressStreamSource } from "./ingressSourceState";
 
 type LayoutSize = 1 | 4 | 6 | 8 | 9 | 16;
 type SlotStatus = "idle" | "requesting" | "playing" | "error" | "offline";
@@ -31,6 +35,14 @@ type PtzDirection = "上" | "右上" | "右" | "右下" | "下" | "左下" | "�
 interface PlaybackSlot {
   index: number;
   channel: ChannelVO | null;
+  /**
+   * 推拉流（拉流代理 / 推流接入）。
+   *
+   * 与 `channel` 互斥：一格要么是国标通道（走点播、有会话），要么是一路接入流
+   * （地址现成、没有会话）。⛔ 不要用一个联合类型塞进 `channel` —— 文件里几十处
+   * `slot.channel.xxx` 都假定它是设备通道，混进去会让每处都得判类型。
+   */
+  stream: IngressStreamSource | null;
   status: SlotStatus;
   result: PlayResult | null;
   source: PlaybackSource | null;
@@ -47,8 +59,18 @@ interface FavoriteChannelGroup {
 const layout = ref<LayoutSize>(4);
 const focusedIndex = ref<number | null>(null);
 const playbackConsole = usePlaybackConsoleStore();
+const routeConfig = useRouteConfigStore();
 const canViewDevices = computed(() => hasPermission("gb28181:device:view"));
 const canStartPlayback = computed(() => hasPermission("gb28181:play:start"));
+/**
+ * 能不能看到「推拉流」页签。
+ *
+ * 推拉流的列表接口按菜单授权（`/media/ingress`），没有独立的功能权限码，
+ * 所以这里和接入工作台用同一判据：当前账号的菜单树里有接入管理。
+ */
+const canUseIngressStreams = computed(() =>
+  routeConfig.routeList.some((item: { path?: string }) => item.path === "/media/ingress")
+);
 const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorite:manage"));
 const canRenderPtz = computed(() => hasPermission("gb28181:ptz:view") || hasPermission("gb28181:ptz:control"));
 const monitorAreaRef = ref<HTMLElement | null>(null);
@@ -57,6 +79,8 @@ const pollingVisible = ref(false);
 type SourceView = "devices" | "administrative" | "department" | "business" | "favorites";
 const sourceView = ref<SourceView>();
 const sourceTreeRef = ref<{ openFavoriteDialogForChannels?: (channels: ChannelVO[]) => void } | null>(null);
+/** 推拉流列表的刷新入口：树组件的刷新按钮在流视图下转发到这里。 */
+const ingressSourceRef = ref<{ refresh?: () => void } | null>(null);
 const pollingDraft = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingSettings = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingChannels = ref<ChannelVO[]>([]);
@@ -73,20 +97,60 @@ let pollingCycleRunning = false;
 let playAllToken = 0;
 
 function createSlot(index: number): PlaybackSlot {
-  return { index, channel: null, status: "idle", result: null, source: null, error: "", token: 0 };
+  return { index, channel: null, stream: null, status: "idle", result: null, source: null, error: "", token: 0 };
 }
 
 const slots = reactive<PlaybackSlot[]>(Array.from({ length: 16 }, (_, index) => createSlot(index)));
 const visibleSlots = computed(() => slots.slice(0, layout.value));
 const usedChannelIds = computed(() => slots.flatMap(slot => (slot.channel ? [slot.channel.id] : [])));
+/** 已在屏的推拉流（`节点:app:stream`）—— 同名流在不同节点是两路，键必须带节点。 */
+const usedStreamKeys = computed(() => slots.flatMap(slot => (slot.stream ? [ingressStreamKey(slot.stream)] : [])));
 const focusedSlot = computed(() => (focusedIndex.value == null ? null : slots[focusedIndex.value] || null));
 const hasPlayingSlots = computed(() =>
   slots.some(
     slot =>
-      slot.channel &&
+      slotOccupied(slot) &&
       (slot.status === "playing" || slot.status === "requesting" || slot.status === "error" || slot.status === "offline")
   )
 );
+
+/** 一格是不是已经装了东西（通道或推拉流）。 */
+function slotOccupied(slot: PlaybackSlot) {
+  return Boolean(slot.channel || slot.stream);
+}
+
+function slotTitle(slot: PlaybackSlot) {
+  if (slot.channel) return slot.channel.name || slot.channel.alias || slot.channel.channelId;
+  return slot.stream ? slot.stream.name || slot.stream.stream : "";
+}
+
+/** 标题下面那行标识：通道是「设备/通道」，推拉流是「app/stream」。 */
+function slotSubtitle(slot: PlaybackSlot) {
+  if (slot.channel) return `${slot.channel.deviceId} / ${slot.channel.channelId}`;
+  return slot.stream ? `${slot.stream.app}/${slot.stream.stream}` : "";
+}
+
+function slotNodeName(slot: PlaybackSlot) {
+  return slot.result?.node?.name || slot.stream?.nodeName || "";
+}
+
+/**
+ * 这路流有没有声音。
+ *
+ * ⛔ 推拉流的 `enableAudio` 是**流级**开关：关掉时 ZLM 在 on_publish 后直接丢弃
+ *    音频轨，所有观看者都没有声音。它和通道的 `audioEnabled` 语义一致，都交给播放器
+ *    决定建不建音频链路。
+ */
+function slotAudioEnabled(slot: PlaybackSlot) {
+  if (slot.channel) return slot.channel.audioEnabled === true;
+  return slot.stream?.enableAudio === true;
+}
+
+/** 有没有浏览器能用的播放地址（节点端口没探测到时是空对象）。 */
+function hasPlaybackURL(urls: Record<string, string | null> | null | undefined) {
+  const value = urls || {};
+  return Boolean(value.wsFlv || value.wssFlv || value.httpFlv || value.httpsFlv || value.hls || value.httpsHls);
+}
 const pollingProgressDegrees = computed(() => {
   if (!pollingSettings.intervalSeconds) return 0;
   return Math.round(Math.min(1, pollingRemainingSeconds.value / pollingSettings.intervalSeconds) * 360);
@@ -122,6 +186,7 @@ function channelIsUsed(channel: ChannelVO) {
 function resetSlot(slot: PlaybackSlot) {
   slot.token += 1;
   slot.channel = null;
+  slot.stream = null;
   slot.status = "idle";
   slot.result = null;
   slot.source = null;
@@ -129,6 +194,7 @@ function resetSlot(slot: PlaybackSlot) {
 }
 
 async function playSlot(target: PlaybackSlot, silentRequestError = false) {
+  if (target.stream) return playStreamSlot(target);
   if (!canStartPlayback.value || !target.channel) return false;
   const channel = target.channel;
   const token = target.token + 1;
@@ -159,6 +225,89 @@ async function playSlot(target: PlaybackSlot, silentRequestError = false) {
   }
 }
 
+/**
+ * 播一路推拉流。
+ *
+ * 和通道的区别：**没有点播会话**，地址由列表接口直接给（`playbackUrls`），
+ * 播放只是拿地址去握手。所以这里既不产生 `result`，也不上报客户端播放事实。
+ *
+ * 两类流的前置条件不一样：
+ * - 拉流代理可以「拉起」：ZLM 上没在跑就调 start，接口返回的运行态直接用来播放；
+ * - 推流接入只能「等」：对方不推就没有流，拉起是做不到的，只能提示。
+ */
+async function playStreamSlot(target: PlaybackSlot): Promise<boolean> {
+  const stream = target.stream;
+  if (!stream) return false;
+  const token = target.token + 1;
+  target.token = token;
+  target.status = "requesting";
+  target.result = null;
+  target.source = null;
+  target.error = "";
+
+  const stillSame = () => target.token === token && target.stream?.id === stream.id && target.stream?.kind === stream.kind;
+
+  try {
+    let current = stream;
+
+    if (current.kind === "pull") {
+      if (!current.enabled) throw new Error("代理已停用，启用后才能播放");
+      // ⛔ 只在「确实没在跑」时拉起：start 会重建代理，正在看的人会被全部踢掉。
+      if (!current.present || !current.online) {
+        const response = await startPullProxyStream(current.id);
+        if (!stillSame()) return false;
+        if (response.code !== 0 || !response.data) throw new Error(response.message || "拉起代理失败");
+        current = pullProxyToSource(response.data);
+        target.stream = current;
+        // 后端已经等过首帧（最多几秒）；还没出流就开播放器，握手必然失败，
+        // 用户看到的是 websocketError，比一句「还没就绪」更难懂。
+        if (!current.online) throw new Error("拉流还没就绪，稍等一下再点播放");
+      }
+    } else if (!current.online) {
+      target.status = "offline";
+      target.error = "对方还没有推流，等它推上来后再点一次";
+      return false;
+    }
+
+    if (!hasPlaybackURL(current.playbackUrls)) {
+      throw new Error("节点端口没探测到，拼不出播放地址；先检查节点配置");
+    }
+
+    const source = selectPlaybackSource(current.playbackUrls as PlaybackURLSet, undefined, window.location.protocol === "https:");
+    if (!stillSame()) return false;
+    if (!source) throw new Error("这路流没有浏览器可用的播放地址");
+    target.source = source;
+    target.status = "playing";
+    return true;
+  } catch (error: any) {
+    if (!stillSame()) return false;
+    target.status = "error";
+    target.error = error?.response?.data?.message || error?.message || "播放失败，请重试";
+    return false;
+  }
+}
+
+async function assignStream(stream: IngressStreamSource) {
+  if (!canUseIngressStreams.value) return;
+  playAllToken += 1;
+  if (pollingSettings.enabled) stopPolling();
+  if (usedStreamKeys.value.includes(ingressStreamKey(stream))) {
+    Message.warning(`${stream.name || stream.stream} 已在分屏中`);
+    return;
+  }
+  const target =
+    visibleSlots.value.find(slot => !slotOccupied(slot)) ||
+    (focusedSlot.value && slotOccupied(focusedSlot.value) && focusedSlot.value.index < layout.value ? focusedSlot.value : null);
+  if (!target) {
+    Message.warning("当前布局已满，请先聚焦一个格子再替换");
+    return;
+  }
+  target.channel = null;
+  target.stream = stream;
+  focusedIndex.value = target.index;
+  await playSlot(target);
+}
+
 async function assignChannel(channel: ChannelVO) {
   if (!canStartPlayback.value) return;
   playAllToken += 1;
@@ -172,12 +321,13 @@ async function assignChannel(channel: ChannelVO) {
     return;
   }
   const target =
-    visibleSlots.value.find(slot => !slot.channel) ||
-    (focusedSlot.value?.channel && focusedSlot.value.index < layout.value ? focusedSlot.value : null);
+    visibleSlots.value.find(slot => !slotOccupied(slot)) ||
+    (focusedSlot.value && slotOccupied(focusedSlot.value) && focusedSlot.value.index < layout.value ? focusedSlot.value : null);
   if (!target) {
     Message.warning("当前布局已满，请先聚焦一个格子再替换");
     return;
   }
+  target.stream = null;
   target.channel = channel;
   focusedIndex.value = target.index;
   await playSlot(target);
@@ -189,6 +339,11 @@ function removeSlot(slot: PlaybackSlot) {
 }
 
 async function retrySlot(slot: PlaybackSlot) {
+  if (slot.stream) {
+    if (!canUseIngressStreams.value) return;
+    await playSlot(slot);
+    return;
+  }
   if (!canStartPlayback.value || !slot.channel) return;
   await playSlot(slot);
 }
@@ -219,7 +374,7 @@ function setLayout(value: LayoutSize) {
 }
 
 function stopAll() {
-  const hadChannels = slots.some(slot => slot.channel);
+  const hadChannels = slots.some(slot => slotOccupied(slot));
   playAllToken += 1;
   stopPolling();
   slots.forEach(resetSlot);
@@ -510,9 +665,14 @@ function statusTone(slot: PlaybackSlot) {
 }
 
 function onPlayerError(slot: PlaybackSlot, message: string) {
-  if (!slot.channel) return;
+  if (!slotOccupied(slot)) return;
   slot.status = "error";
   slot.error = message || "播放器拉流失败";
+}
+
+/** 树组件在「推拉流」页签下点了刷新 —— 转给流列表（它的在线状态是实时查的）。 */
+function refreshStreams() {
+  ingressSourceRef.value?.refresh?.();
 }
 
 function reportClientPlaybackFact(slot: PlaybackSlot, fact: PlaybackClientFact) {
@@ -539,10 +699,16 @@ onBeforeUnmount(() => {
         ref="sourceTreeRef"
         v-model:view="sourceView"
         :used-channel-ids="usedChannelIds"
+        :show-streams="canUseIngressStreams"
         @select="assignChannel"
         @select-group="playFavoriteGroup"
         @favorite-saved="handleFavoriteSaved"
-      />
+        @refresh-streams="refreshStreams"
+      >
+        <template #streams>
+          <IngressSourceList ref="ingressSourceRef" :used-stream-keys="usedStreamKeys" @select="assignStream" />
+        </template>
+      </ChannelSourceTree>
       <BasicPtzPanel v-if="canRenderPtz" :channel="focusedSlot?.channel || null" @action-change="handlePtzActionChange" />
     </section>
 
@@ -657,23 +823,25 @@ onBeforeUnmount(() => {
           v-for="slot in visibleSlots"
           :key="slot.index"
           class="screen-slot"
-          :class="{ focused: focusedIndex === slot.index, empty: !slot.channel }"
+          :class="{ focused: focusedIndex === slot.index, empty: !slotOccupied(slot) }"
           data-test="screen-slot"
           tabindex="0"
           @click="focusSlot(slot)"
           @keydown.enter="focusSlot(slot)"
         >
-          <template v-if="slot.channel">
+          <template v-if="slotOccupied(slot)">
             <div class="slot-topline">
               <div class="slot-title">
                 <span class="status-dot" :class="statusTone(slot)" aria-hidden="true" /><span class="slot-channel-name">{{
-                  slot.channel.name || slot.channel.alias || slot.channel.channelId
+                  slotTitle(slot)
                 }}</span
                 ><span class="slot-status">{{ statusLabel(slot) }}</span
-                ><span v-if="slot.result?.node" class="slot-node-name">节点 {{ slot.result.node.name }}</span>
+                ><span v-if="slotNodeName(slot)" class="slot-node-name">节点 {{ slotNodeName(slot) }}</span>
               </div>
               <div class="slot-actions">
+                <!-- 控制台只认国标通道：推拉流没有点播会话、没有云台，打开也是空壳 -->
                 <button
+                  v-if="slot.channel"
                   class="slot-action"
                   type="button"
                   :data-test="`slot-console-${slot.index}`"
@@ -700,14 +868,14 @@ onBeforeUnmount(() => {
                 v-if="slot.status === 'playing' && slot.source"
                 :url="slot.source.url"
                 :zlm-webrtc="slot.source.zlmWebrtc"
-                :has-audio="slot.channel.audioEnabled"
+                :has-audio="slotAudioEnabled(slot)"
                 @error="onPlayerError(slot, $event)"
                 @first-frame="reportClientPlaybackFact(slot, $event)"
                 @player-error="reportClientPlaybackFact(slot, $event)"
               />
               <div v-else-if="slot.status === 'requesting'" class="slot-state">
                 <RefreshCw :size="24" class="spin" aria-hidden="true" /><strong>正在建立媒体链路</strong
-                ><span>{{ slot.channel.deviceId }} / {{ slot.channel.channelId }}</span>
+                ><span>{{ slotSubtitle(slot) }}</span>
               </div>
               <div v-else-if="slot.status === 'error'" class="slot-state error-state" role="alert">
                 <AlertTriangle :size="24" aria-hidden="true" /><strong>{{ slot.error }}</strong
@@ -717,11 +885,11 @@ onBeforeUnmount(() => {
               </div>
               <div v-else-if="slot.status === 'offline'" class="slot-state offline-state" role="status">
                 <AlertTriangle :size="24" aria-hidden="true" /><strong>{{ slot.error || "通道离线" }}</strong
-                ><span>{{ slot.channel.deviceId }} / {{ slot.channel.channelId }}</span>
+                ><span>{{ slotSubtitle(slot) }}</span>
               </div>
               <div v-else class="slot-state"><Square :size="24" aria-hidden="true" /><strong>画面暂不可用</strong></div>
               <div
-                v-if="slot.status === 'playing' && ptzMotion?.channelId === slot.channel.id"
+                v-if="slot.status === 'playing' && slot.channel && ptzMotion?.channelId === slot.channel.id"
                 class="ptz-direction-indicator"
                 data-test="ptz-direction-indicator"
                 :data-direction="ptzMotion.direction"

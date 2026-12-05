@@ -23,16 +23,60 @@ const message = vi.hoisted(() => ({
   error: vi.fn()
 }));
 const account = vi.hoisted(() => ({ permissions: ["*:*:*"] as string[] }));
+/** 菜单树：`/media/ingress` 在不在，决定左侧有没有「推拉流」页签。 */
+const routeStore = vi.hoisted(() => ({ routeList: [] as Array<{ path: string }> }));
+const pullProxyApi = vi.hoisted(() => ({ startPullProxyStream: vi.fn() }));
+const ingressList = vi.hoisted(() => ({ refreshed: 0 }));
 
 vi.mock("../device-mgmt/api", () => api);
 vi.mock("@/api/gb28181", () => playback);
+vi.mock("@/api/gb28181-zlm-pull-proxy", () => pullProxyApi);
 vi.mock("@/store/modules/user", () => ({ useUserStoreHook: () => ({ account }) }));
+vi.mock("@/store/modules/route-config", () => ({ useRouteConfigStore: () => routeStore }));
 vi.mock("@arco-design/web-vue", () => ({ Message: message }));
+vi.mock("./IngressSourceList.vue", () => ({
+  default: {
+    name: "IngressSourceList",
+    props: ["usedStreamKeys"],
+    emits: ["select"],
+    setup(_props: unknown, { expose }: { expose: (value: unknown) => void }) {
+      expose({ refresh: () => (ingressList.refreshed += 1) });
+      return {};
+    },
+    template: `
+            <div data-test="ingress-source-list" :data-used="JSON.stringify(usedStreamKeys || [])">
+                <button data-test="ingress-pull-online" @click="$emit('select', {
+                    kind: 'pull', id: 11, name: '大门拉流', app: 'pull', stream: 'gate', nodeId: 7, nodeName: 'zlm-220',
+                    enableAudio: true, enabled: true, online: true, present: true,
+                    playbackUrls: { wsFlv: 'ws://zlm/pull/gate.live.flv' }
+                })">大门拉流</button>
+                <button data-test="ingress-pull-stopped" @click="$emit('select', {
+                    kind: 'pull', id: 12, name: '仓库拉流', app: 'pull', stream: 'warehouse', nodeId: 7, nodeName: 'zlm-220',
+                    enableAudio: false, enabled: true, online: false, present: false,
+                    playbackUrls: { wsFlv: 'ws://zlm/pull/warehouse.live.flv' }
+                })">仓库拉流</button>
+                <button data-test="ingress-pull-disabled" @click="$emit('select', {
+                    kind: 'pull', id: 13, name: '停用拉流', app: 'pull', stream: 'off', nodeId: 7, nodeName: 'zlm-220',
+                    enableAudio: false, enabled: false, online: false, present: false, playbackUrls: {}
+                })">停用拉流</button>
+                <button data-test="ingress-push-online" @click="$emit('select', {
+                    kind: 'push', id: 21, name: 'OBS 推流', app: 'live', stream: 'obs', nodeId: 8, nodeName: 'zlm-b',
+                    enableAudio: false, enabled: true, online: true,
+                    playbackUrls: { wsFlv: 'ws://zlm/live/obs.live.flv' }
+                })">OBS 推流</button>
+                <button data-test="ingress-push-offline" @click="$emit('select', {
+                    kind: 'push', id: 22, name: '待推流', app: 'live', stream: 'idle', nodeId: 8, nodeName: 'zlm-b',
+                    enableAudio: true, enabled: true, online: false, playbackUrls: {}
+                })">待推流</button>
+            </div>
+        `
+  }
+}));
 vi.mock("../components/channel-tree/ChannelSourceTree.vue", () => ({
   default: {
     name: "ChannelSourceTree",
-    props: ["usedChannelIds", "view"],
-    emits: ["select", "selectGroup", "favoriteSaved"],
+    props: ["usedChannelIds", "view", "showStreams"],
+    emits: ["select", "selectGroup", "favoriteSaved", "refreshStreams"],
     setup(_props: unknown, { expose }: { expose: (value: unknown) => void }) {
       expose({
         openFavoriteDialogForChannels: (channels: ChannelVO[]) => {
@@ -43,7 +87,7 @@ vi.mock("../components/channel-tree/ChannelSourceTree.vue", () => ({
       return { favoriteDialog };
     },
     template: `
-            <div data-test="playback-source-tree" :data-view="view">
+            <div data-test="playback-source-tree" :data-view="view" :data-show-streams="String(Boolean(showStreams))">
                 <button data-test="source-channel-1" @click="$emit('select', {
                     id: 1, channelId: 'channel-1', deviceId: 'device-1', name: '东门', status: 1, audioEnabled: false
                 })">东门</button>
@@ -54,7 +98,9 @@ vi.mock("../components/channel-tree/ChannelSourceTree.vue", () => ({
                     id: 'group-1', name: '重点通道', channels: [{ id: 3, channelId: 'channel-3', deviceId: 'device-1', name: '后门', status: 1, audioEnabled: false }]
                 })">重点通道</button>
                 <button data-test="favorite-saved" @click="$emit('favoriteSaved', '重点设备', 1, 0)">收藏成功</button>
+                <button data-test="tree-refresh-streams" @click="$emit('refreshStreams')">刷新流</button>
                 <span v-if="favoriteDialog.opened" data-test="favorite-dialog-opened" />
+                <slot name="streams" />
             </div>
         `
   }
@@ -106,6 +152,38 @@ describe("multi-screen playback page", () => {
     message.info.mockReset();
     message.warning.mockReset();
     message.error.mockReset();
+    routeStore.routeList = [{ path: "/media/ingress" }];
+    ingressList.refreshed = 0;
+    pullProxyApi.startPullProxyStream.mockReset();
+    pullProxyApi.startPullProxyStream.mockResolvedValue({
+      code: 0,
+      data: {
+        id: 12,
+        name: "仓库拉流",
+        nodeId: 7,
+        nodeName: "zlm-220",
+        app: "pull",
+        stream: "warehouse",
+        sourceUrl: "rtsp://cam/******",
+        timeoutSec: 10,
+        rtpType: 0,
+        noneReader: "keep",
+        retryCount: 0,
+        enableAudio: false,
+        enableMp4: false,
+        enabled: true,
+        createdBy: 1,
+        createdAt: 0,
+        present: true,
+        online: true,
+        status: 0,
+        liveSecs: 1,
+        readerCount: 0,
+        bytesSpeed: 0,
+        rePullCount: 0,
+        playbackUrls: { wsFlv: "ws://zlm/pull/warehouse.live.flv" }
+      }
+    });
   });
 
   it("renders four stable slots and the dedicated playback source tree", async () => {
@@ -237,7 +315,8 @@ describe("multi-screen playback page", () => {
     expect(slotToplineRule).toMatch(/background:\s*rgb\(15 23 42 \/ 72%\)/);
     expect(source).toMatch(/\.screen-slot:hover\s+\.slot-topline,\s*\.screen-slot:focus-within\s+\.slot-topline/);
     expect(source).not.toContain('<footer class="slot-footer">');
-    expect(source).toContain('class="slot-node-name">节点 {{ slot.result.node.name }}</span>');
+    // 节点名对通道取点播结果、对推拉流取列表里的节点名，统一走 slotNodeName()
+    expect(source).toContain('v-if="slotNodeName(slot)" class="slot-node-name">节点 {{ slotNodeName(slot) }}</span>');
     expect(source).toContain('<SlidersHorizontal :size="15" aria-hidden="true" />');
     expect(source).not.toContain('aria-label="打开通道控制台" title="打开通道控制台" @click.stop="openConsole(slot)"><Maximize2');
 
@@ -796,5 +875,121 @@ describe("multi-screen playback page", () => {
     expect(message.success).toHaveBeenCalledWith("轮询设置已保存，间隔 45 秒");
 
     delete (HTMLElement.prototype as Partial<HTMLElement>).requestFullscreen;
+  });
+
+  it("shows the stream tab only when the account can reach the ingress workspace", async () => {
+    routeStore.routeList = [];
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+    expect(wrapper.get("[data-test=playback-source-tree]").attributes("data-show-streams")).toBe("false");
+    wrapper.unmount();
+
+    routeStore.routeList = [{ path: "/media/ingress" }];
+    const allowed = mount(MultiScreenPlayback);
+    await flushPromises();
+    expect(allowed.get("[data-test=playback-source-tree]").attributes("data-show-streams")).toBe("true");
+    allowed.unmount();
+  });
+
+  it("plays an online push stream straight from its playback urls", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=ingress-push-online]").trigger("click");
+    await flushPromises();
+
+    // 推拉流不走点播：没有 startPlay，也没有会话结果
+    expect(playback.startPlay).not.toHaveBeenCalled();
+    expect(pullProxyApi.startPullProxyStream).not.toHaveBeenCalled();
+    expect(wrapper.get(".mock-play-window").attributes("data-url")).toBe("ws://zlm/live/obs.live.flv");
+    expect(wrapper.get("[data-test=screen-slot]").text()).toContain("OBS 推流");
+    // 控制台只认国标通道，流格子不给入口
+    expect(wrapper.find("[data-test=slot-console-0]").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("explains why an offline push stream cannot be played instead of waiting for a first frame", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=ingress-push-offline]").trigger("click");
+    await flushPromises();
+
+    expect(wrapper.find(".mock-play-window").exists()).toBe(false);
+    expect(wrapper.get("[data-test=screen-slot]").text()).toContain("对方还没有推流");
+    expect(pullProxyApi.startPullProxyStream).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("starts a pull proxy that is not running before playing it", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=ingress-pull-stopped]").trigger("click");
+    await flushPromises();
+
+    expect(pullProxyApi.startPullProxyStream).toHaveBeenCalledWith(12);
+    expect(wrapper.get(".mock-play-window").attributes("data-url")).toBe("ws://zlm/pull/warehouse.live.flv");
+    wrapper.unmount();
+  });
+
+  it("plays a running pull proxy without rebuilding it", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=ingress-pull-online]").trigger("click");
+    await flushPromises();
+
+    // ⛔ start 会重建代理、把正在看的人全部踢掉，已经在跑就只能直接用地址
+    expect(pullProxyApi.startPullProxyStream).not.toHaveBeenCalled();
+    expect(wrapper.get(".mock-play-window").attributes("data-url")).toBe("ws://zlm/pull/gate.live.flv");
+    wrapper.unmount();
+  });
+
+  it("refuses to play a disabled pull proxy", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=ingress-pull-disabled]").trigger("click");
+    await flushPromises();
+
+    expect(pullProxyApi.startPullProxyStream).not.toHaveBeenCalled();
+    expect(wrapper.get("[data-test=screen-slot]").text()).toContain("代理已停用");
+    wrapper.unmount();
+  });
+
+  it("mixes a device channel and a stream on the same wall without duplicating streams", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=source-channel-1]").trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-test=ingress-pull-online]").trigger("click");
+    await flushPromises();
+
+    const slots = wrapper.findAll("[data-test=screen-slot]");
+    expect(slots[0].text()).toContain("东门");
+    expect(slots[1].text()).toContain("大门拉流");
+    // 通道走点播、流走现成地址，两条路径互不影响
+    expect(playback.startPlay).toHaveBeenCalledTimes(1);
+    expect(wrapper.findAll(".mock-play-window")).toHaveLength(2);
+
+    // 同一路流再点一次不能占第二格
+    await wrapper.get("[data-test=ingress-pull-online]").trigger("click");
+    await flushPromises();
+    expect(message.warning).toHaveBeenCalledWith("大门拉流 已在分屏中");
+    expect(wrapper.findAll(".mock-play-window")).toHaveLength(2);
+    // 已上屏的流要告知列表置灰
+    expect(wrapper.get("[data-test=ingress-source-list]").attributes("data-used")).toContain("7:pull:gate");
+    wrapper.unmount();
+  });
+
+  it("forwards the tree refresh button to the stream list when the stream tab is active", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=tree-refresh-streams]").trigger("click");
+    expect(ingressList.refreshed).toBe(1);
+    wrapper.unmount();
   });
 });

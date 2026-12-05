@@ -52,9 +52,10 @@ const channel = {
   audioEnabled: false
 };
 
-function mountTree(extraProps: Record<string, unknown> = {}) {
+function mountTree(extraProps: Record<string, unknown> = {}, slots: Record<string, string> = {}) {
   return mount(ChannelSourceTree, {
     props: { usedChannelIds: [], view: "devices", ...extraProps },
+    slots,
     global: {
       stubs: {
         "a-spin": { template: "<div><slot /></div>" },
@@ -799,6 +800,50 @@ describe("ChannelSourceTree", () => {
       expect.objectContaining({ directoryView: "business", directoryKey: "national:area:370000", status: "online" })
     );
     expect(wrapper.text()).toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("hides the stream tab unless the host page asks for it", async () => {
+    const wrapper = mountTree();
+    await flushPromises();
+    expect(wrapper.find("[data-test=source-view-streams]").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("swaps the tree body for the streams slot without touching the directory state", async () => {
+    const wrapper = mountTree({ showStreams: true }, { streams: `<div data-test="streams-body">推拉流列表</div>` });
+    await flushPromises();
+    expect(wrapper.find("[data-test=streams-body]").exists()).toBe(false);
+    expect(wrapper.find(".tree-search").exists()).toBe(true);
+
+    await wrapper.get("[data-test=source-view-streams]").trigger("click");
+    expect(wrapper.find("[data-test=streams-body]").exists()).toBe(true);
+    // 目录专属的搜索、状态统计、筛选都不该留在流视图里
+    expect(wrapper.find(".tree-search").exists()).toBe(false);
+    expect(wrapper.find(".tree-summary").exists()).toBe(false);
+    expect(wrapper.find("[data-test=device-filter-toggle]").exists()).toBe(false);
+    expect(wrapper.get(".tree-title").text()).toContain("接入流目录");
+
+    // 点回「当前」目录页签也必须真的退回流视图（同值早退会卡在列表上）
+    await wrapper.get("[data-test=source-view-devices]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-test=streams-body]").exists()).toBe(false);
+    expect(wrapper.find(".tree-search").exists()).toBe(true);
+    expect(wrapper.get(".tree-title").text()).toContain("设备目录");
+    wrapper.unmount();
+  });
+
+  it("forwards the refresh button to the stream list while the stream tab is active", async () => {
+    const wrapper = mountTree({ showStreams: true }, { streams: `<div data-test="streams-body" />` });
+    await flushPromises();
+    api.listDevices.mockClear();
+
+    await wrapper.get("[data-test=source-view-streams]").trigger("click");
+    await wrapper.get(".tree-refresh").trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("refreshStreams")).toHaveLength(1);
+    // 流视图下的刷新不该顺手再拉一遍设备列表
+    expect(api.listDevices).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 });

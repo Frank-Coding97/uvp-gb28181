@@ -9,6 +9,7 @@ import {
   ListFilter,
   MapPin,
   Play,
+  RadioTower,
   RefreshCw,
   Search,
   Star,
@@ -106,6 +107,14 @@ const props = defineProps<{
    * 只负责展开 + 滚动，**不 emit select**（通道已经由宿主页面选中了）。
    */
   revealChannel?: { channelId: number; deviceCode?: string } | null;
+  /**
+   * 是否在页签栏追加一个「推拉流」页签。
+   *
+   * 只有多屏播放传 true：推拉流是扁平列表（拉流代理 + 推流接入），不是设备目录树，
+   * 所以内容区不走 `visibleRows`，而是交给 `#streams` 插槽由宿主渲染。
+   * ⛔ 默认 false：设备录像页同样在用这个组件，它没有推拉流概念。
+   */
+  showStreams?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -113,6 +122,8 @@ const emit = defineEmits<{
   selectGroup: [group: FavoriteChannelGroup];
   favoriteSaved: [groupName: string, addedCount: number, skippedCount: number];
   "update:view": [view: SourceView];
+  /** 「推拉流」页签处于激活态时点了刷新 —— 由宿主去刷新自己的流列表。 */
+  refreshStreams: [];
 }>();
 
 const canViewDevices = computed(() => hasPermission("gb28181:device:view"));
@@ -120,6 +131,14 @@ const canManageFavorites = computed(() => hasPermission("gb28181:channel-favorit
 const view = ref<SourceView>(
   props.view === "favorites" && !canManageFavorites.value ? "administrative" : props.view || readPreference()
 );
+/**
+ * 「推拉流」页签是否激活。
+ *
+ * ⛔ 不复用 `view`：`SourceView` 的每个值都对应 `trees`/`loaded` 里的一棵树，
+ *    把 "streams" 塞进去会让所有按 view 取树的逻辑都要判空。这里只做一个
+ *    与目录视图并列的开关，激活时内容区换成插槽，目录状态原样保留。
+ */
+const streamsActive = ref(false);
 const trees = ref<Record<SourceView, SourceTreeNode[]>>({
   devices: [],
   administrative: [],
@@ -605,6 +624,9 @@ async function choose(node: SourceTreeNode) {
 }
 
 async function changeView(nextView: SourceView) {
+  // 点任意目录页签都意味着「离开推拉流」：先退出流视图再判同值，
+  // 否则在流视图下点回当前目录页签会命中 `nextView === view` 直接 return，界面卡在流列表上。
+  streamsActive.value = false;
   if (nextView === view.value) return;
   if (nextView === "favorites" && !canManageFavorites.value) return;
   view.value = nextView;
@@ -617,6 +639,20 @@ async function changeView(nextView: SourceView) {
     }
   }
   await loadRoot(nextView);
+}
+
+function activateStreams() {
+  if (!props.showStreams || streamsActive.value) return;
+  streamsActive.value = true;
+}
+
+/** 顶部刷新按钮：两种视图各刷各的，宿主拿不到树内部状态，所以这里分流。 */
+function handleRefresh() {
+  if (streamsActive.value) {
+    emit("refreshStreams");
+    return;
+  }
+  void refresh();
 }
 
 async function changeDevicePage(page: number) {
@@ -843,6 +879,8 @@ watch(
   nextView => {
     if (!nextView || nextView === view.value) return;
     if (nextView === "favorites" && !canManageFavorites.value) return;
+    // 宿主从外部指定了目录视图（v-model:view），推拉流视图要让位。
+    streamsActive.value = false;
     view.value = nextView;
     void loadRoot(nextView);
   }
@@ -860,8 +898,10 @@ defineExpose({ openFavoriteDialogForChannels });
 <template>
   <aside class="playback-source-tree" aria-label="设备树">
     <header class="tree-head">
-      <div class="tree-title"><FolderTree :size="14" aria-hidden="true" /><span>设备目录</span></div>
-      <div v-if="canViewDevices" class="tree-summary" role="group" aria-label="设备状态统计">
+      <div class="tree-title">
+        <FolderTree :size="14" aria-hidden="true" /><span>{{ streamsActive ? "接入流目录" : "设备目录" }}</span>
+      </div>
+      <div v-if="canViewDevices && !streamsActive" class="tree-summary" role="group" aria-label="设备状态统计">
         <span>
           <i class="filter-status-dot online" aria-hidden="true" />{{ deviceStatusLabel(true) }} {{ deviceOnlineTotal ?? "—" }}
         </span>
@@ -871,7 +911,7 @@ defineExpose({ openFavoriteDialogForChannels });
       </div>
       <div class="tree-head-actions">
         <button
-          v-if="view !== 'favorites'"
+          v-if="view !== 'favorites' && !streamsActive"
           class="tree-icon-button tree-filter-toggle"
           :class="{ active: hasDeviceFilters }"
           data-test="device-filter-toggle"
@@ -887,9 +927,9 @@ defineExpose({ openFavoriteDialogForChannels });
         <button
           class="tree-icon-button tree-refresh uvp-refresh-btn"
           type="button"
-          aria-label="刷新设备树"
-          title="刷新设备树"
-          @click="refresh()"
+          :aria-label="streamsActive ? '刷新推拉流列表' : '刷新设备树'"
+          :title="streamsActive ? '刷新推拉流列表' : '刷新设备树'"
+          @click="handleRefresh"
         >
           <RefreshCw :size="14" :class="{ spin: loading }" />
         </button>
@@ -909,195 +949,212 @@ defineExpose({ openFavoriteDialogForChannels });
       >
         <component :is="option.icon" :size="13" aria-hidden="true" /><span>{{ option.label }}</span>
       </button>
-    </div>
-
-    <div class="tree-search">
-      <!-- label 只包住「图标 + 输入框」：button 属于 labelable 元素，塞进 label 里
-           点清空会连带激活输入框，标准里也不允许。 -->
-      <label class="tree-search-field">
-        <Search :size="13" aria-hidden="true" />
-        <input
-          v-model="deviceKeyword"
-          data-test="device-search"
-          type="search"
-          aria-label="搜索设备名称或国标编号"
-          placeholder="搜索设备名称或国标编号"
-          @input="scheduleDeviceSearch"
-          @keydown.enter.prevent="applyDeviceSearch"
-        />
-      </label>
+      <!-- 推拉流是扁平列表，不进 `view`：激活时只把内容区换成宿主插槽，目录状态原样保留 -->
       <button
-        v-if="deviceKeyword"
-        data-test="clear-device-search"
+        v-if="showStreams"
+        data-test="source-view-streams"
         type="button"
-        aria-label="清空设备搜索"
-        title="清空设备搜索"
-        @click="clearDeviceSearch"
+        role="tab"
+        :aria-selected="streamsActive"
+        :class="{ active: streamsActive }"
+        @click="activateStreams"
       >
-        <X :size="13" />
+        <RadioTower :size="13" aria-hidden="true" /><span>推拉流</span>
       </button>
     </div>
 
-    <div v-if="view !== 'favorites' && filtersOpen" id="device-tree-filters" class="tree-filters" aria-label="设备筛选条件">
-      <div class="device-status-filter" role="group" aria-label="设备状态筛选">
+    <template v-if="streamsActive">
+      <slot name="streams" />
+    </template>
+    <template v-else>
+      <div class="tree-search">
+        <!-- label 只包住「图标 + 输入框」：button 属于 labelable 元素，塞进 label 里
+           点清空会连带激活输入框，标准里也不允许。 -->
+        <label class="tree-search-field">
+          <Search :size="13" aria-hidden="true" />
+          <input
+            v-model="deviceKeyword"
+            data-test="device-search"
+            type="search"
+            aria-label="搜索设备名称或国标编号"
+            placeholder="搜索设备名称或国标编号"
+            @input="scheduleDeviceSearch"
+            @keydown.enter.prevent="applyDeviceSearch"
+          />
+        </label>
         <button
-          data-test="device-status-all"
+          v-if="deviceKeyword"
+          data-test="clear-device-search"
           type="button"
-          :aria-pressed="deviceStatusFilter === ''"
-          :class="{ active: deviceStatusFilter === '' }"
-          @click="changeDeviceStatus('')"
+          aria-label="清空设备搜索"
+          title="清空设备搜索"
+          @click="clearDeviceSearch"
         >
-          全部
-        </button>
-        <button
-          data-test="device-status-online"
-          type="button"
-          :aria-pressed="deviceStatusFilter === 'online'"
-          :class="{ active: deviceStatusFilter === 'online' }"
-          @click="changeDeviceStatus('online')"
-        >
-          <i class="filter-status-dot online" aria-hidden="true" />在线
-        </button>
-        <button
-          data-test="device-status-offline"
-          type="button"
-          :aria-pressed="deviceStatusFilter === 'offline'"
-          :class="{ active: deviceStatusFilter === 'offline' }"
-          @click="changeDeviceStatus('offline')"
-        >
-          <i class="filter-status-dot offline" aria-hidden="true" />离线
+          <X :size="13" />
         </button>
       </div>
-    </div>
 
-    <div v-if="error" class="tree-error" role="alert">
-      {{ error }}<button type="button" @click="refresh()" class="uvp-refresh-text">重试</button>
-    </div>
-    <a-spin :loading="loading" class="tree-loading">
-      <div ref="treeContent" class="tree-content" role="tree">
-        <div
-          v-for="{ node, level } in visibleRows"
-          :key="node.key"
-          class="tree-row"
-          :class="{
-            used: node.kind === 'channel' && node.channel && isUsed(node.channel),
-            selected:
-              node.kind === 'channel' && node.channel && selectedChannelId != null && node.channel.id === selectedChannelId,
-            offline: (node.kind === 'device' || node.kind === 'channel') && node.status !== 1
-          }"
-          :style="{ paddingLeft: `${8 + level * 14}px` }"
-          :data-node-key="node.key"
-          role="treeitem"
-          :aria-expanded="node.hasChildren ? node.expanded : undefined"
-        >
+      <div v-if="view !== 'favorites' && filtersOpen" id="device-tree-filters" class="tree-filters" aria-label="设备筛选条件">
+        <div class="device-status-filter" role="group" aria-label="设备状态筛选">
           <button
-            class="twist-button"
-            :class="{ hidden: !node.hasChildren, expanded: node.expanded }"
+            data-test="device-status-all"
             type="button"
-            :disabled="!node.hasChildren || node.loading"
-            aria-label="展开或收起"
-            @click.stop="toggle(node)"
+            :aria-pressed="deviceStatusFilter === ''"
+            :class="{ active: deviceStatusFilter === '' }"
+            @click="changeDeviceStatus('')"
           >
-            <ChevronRight :size="12" />
-          </button>
-          <button class="tree-node" type="button" :disabled="!channelSelectable(node)" @click="choose(node)">
-            <component :is="nodeIcon(node)" :size="13" aria-hidden="true" />
-            <span class="node-name">{{ node.name }}</span>
-            <span v-if="node.kind === 'directory' || node.kind === 'favorite-group'" class="node-status">{{
-              nodeStatus(node)
-            }}</span>
-            <span
-              v-else
-              class="node-status-dot"
-              :class="node.status === 1 ? 'online' : 'offline'"
-              role="img"
-              :aria-label="nodeStatus(node)"
-              :title="nodeStatus(node)"
-            />
+            全部
           </button>
           <button
-            v-if="node.kind === 'channel' && node.channel && !isChannelFavorite(node.channel)"
-            class="favorite-toggle"
+            data-test="device-status-online"
             type="button"
-            aria-label="收藏通道"
-            title="收藏通道"
-            :disabled="!canManageFavorites"
-            @click.stop="openFavoriteDialog(node)"
+            :aria-pressed="deviceStatusFilter === 'online'"
+            :class="{ active: deviceStatusFilter === 'online' }"
+            @click="changeDeviceStatus('online')"
           >
-            <Star :size="14" aria-hidden="true" />
+            <i class="filter-status-dot online" aria-hidden="true" />在线
           </button>
-          <a-popconfirm
-            v-if="node.kind === 'channel' && node.favoriteGroupId"
-            :content="`确认移除“${node.channel ? displayChannelName(node.channel) : ''}”吗？`"
-            type="warning"
-            @ok="removeFavoriteChannel(node)"
-            :ok-button-props="{ status: 'danger' }"
-          >
-            <button
-              class="favorite-remove"
-              type="button"
-              aria-label="移除收藏通道"
-              title="移除收藏通道"
-              :disabled="!canManageFavorites"
-              @click.stop
-            >
-              <Trash2 :size="13" aria-hidden="true" />
-            </button>
-          </a-popconfirm>
           <button
-            v-if="node.kind === 'favorite-group' && node.favoriteGroup"
-            class="favorite-play"
+            data-test="device-status-offline"
             type="button"
-            :data-test="`favorite-group-play-${node.favoriteGroup.id}`"
-            aria-label="播放收藏组"
-            title="播放收藏组"
-            :disabled="!canManageFavorites"
-            @click.stop="emit('selectGroup', node.favoriteGroup)"
+            :aria-pressed="deviceStatusFilter === 'offline'"
+            :class="{ active: deviceStatusFilter === 'offline' }"
+            @click="changeDeviceStatus('offline')"
           >
-            <Play :size="14" aria-hidden="true" />
+            <i class="filter-status-dot offline" aria-hidden="true" />离线
           </button>
-          <a-popconfirm
-            v-if="node.kind === 'favorite-group' && node.favoriteGroup"
-            :content="`确认删除收藏组“${node.favoriteGroup.name}”吗？`"
-            type="warning"
-            @ok="removeFavoriteGroup(node)"
-            :ok-button-props="{ status: 'danger' }"
-          >
-            <button
-              class="favorite-remove"
-              type="button"
-              aria-label="删除收藏组"
-              title="删除收藏组"
-              :disabled="!canManageFavorites"
-              @click.stop
-            >
-              <Trash2 :size="13" aria-hidden="true" />
-            </button>
-          </a-popconfirm>
-        </div>
-        <div v-if="!loading && !visibleRows.length" class="tree-empty">
-          {{
-            view === "devices" && hasDeviceFilters
-              ? "当前筛选条件下暂无设备"
-              : view === "favorites"
-                ? "暂无收藏组"
-                : "暂无设备或通道"
-          }}
         </div>
       </div>
-    </a-spin>
-    <div v-if="view === 'devices' && canViewDevices" class="tree-pagination" :aria-label="`共 ${deviceListTotal} 台设备`">
-      <span class="device-total">共 {{ deviceListTotal }} 台</span>
-      <a-pagination
-        simple
-        size="mini"
-        :current="devicePage"
-        :page-size="devicePageSize"
-        :total="Math.max(1, deviceListTotal)"
-        :disabled="deviceListTotal <= devicePageSize"
-        @change="changeDevicePage"
-      />
-    </div>
+
+      <div v-if="error" class="tree-error" role="alert">
+        {{ error }}<button type="button" @click="refresh()" class="uvp-refresh-text">重试</button>
+      </div>
+      <a-spin :loading="loading" class="tree-loading">
+        <div ref="treeContent" class="tree-content" role="tree">
+          <div
+            v-for="{ node, level } in visibleRows"
+            :key="node.key"
+            class="tree-row"
+            :class="{
+              used: node.kind === 'channel' && node.channel && isUsed(node.channel),
+              selected:
+                node.kind === 'channel' && node.channel && selectedChannelId != null && node.channel.id === selectedChannelId,
+              offline: (node.kind === 'device' || node.kind === 'channel') && node.status !== 1
+            }"
+            :style="{ paddingLeft: `${8 + level * 14}px` }"
+            :data-node-key="node.key"
+            role="treeitem"
+            :aria-expanded="node.hasChildren ? node.expanded : undefined"
+          >
+            <button
+              class="twist-button"
+              :class="{ hidden: !node.hasChildren, expanded: node.expanded }"
+              type="button"
+              :disabled="!node.hasChildren || node.loading"
+              aria-label="展开或收起"
+              @click.stop="toggle(node)"
+            >
+              <ChevronRight :size="12" />
+            </button>
+            <button class="tree-node" type="button" :disabled="!channelSelectable(node)" @click="choose(node)">
+              <component :is="nodeIcon(node)" :size="13" aria-hidden="true" />
+              <span class="node-name">{{ node.name }}</span>
+              <span v-if="node.kind === 'directory' || node.kind === 'favorite-group'" class="node-status">{{
+                nodeStatus(node)
+              }}</span>
+              <span
+                v-else
+                class="node-status-dot"
+                :class="node.status === 1 ? 'online' : 'offline'"
+                role="img"
+                :aria-label="nodeStatus(node)"
+                :title="nodeStatus(node)"
+              />
+            </button>
+            <button
+              v-if="node.kind === 'channel' && node.channel && !isChannelFavorite(node.channel)"
+              class="favorite-toggle"
+              type="button"
+              aria-label="收藏通道"
+              title="收藏通道"
+              :disabled="!canManageFavorites"
+              @click.stop="openFavoriteDialog(node)"
+            >
+              <Star :size="14" aria-hidden="true" />
+            </button>
+            <a-popconfirm
+              v-if="node.kind === 'channel' && node.favoriteGroupId"
+              :content="`确认移除“${node.channel ? displayChannelName(node.channel) : ''}”吗？`"
+              type="warning"
+              @ok="removeFavoriteChannel(node)"
+              :ok-button-props="{ status: 'danger' }"
+            >
+              <button
+                class="favorite-remove"
+                type="button"
+                aria-label="移除收藏通道"
+                title="移除收藏通道"
+                :disabled="!canManageFavorites"
+                @click.stop
+              >
+                <Trash2 :size="13" aria-hidden="true" />
+              </button>
+            </a-popconfirm>
+            <button
+              v-if="node.kind === 'favorite-group' && node.favoriteGroup"
+              class="favorite-play"
+              type="button"
+              :data-test="`favorite-group-play-${node.favoriteGroup.id}`"
+              aria-label="播放收藏组"
+              title="播放收藏组"
+              :disabled="!canManageFavorites"
+              @click.stop="emit('selectGroup', node.favoriteGroup)"
+            >
+              <Play :size="14" aria-hidden="true" />
+            </button>
+            <a-popconfirm
+              v-if="node.kind === 'favorite-group' && node.favoriteGroup"
+              :content="`确认删除收藏组“${node.favoriteGroup.name}”吗？`"
+              type="warning"
+              @ok="removeFavoriteGroup(node)"
+              :ok-button-props="{ status: 'danger' }"
+            >
+              <button
+                class="favorite-remove"
+                type="button"
+                aria-label="删除收藏组"
+                title="删除收藏组"
+                :disabled="!canManageFavorites"
+                @click.stop
+              >
+                <Trash2 :size="13" aria-hidden="true" />
+              </button>
+            </a-popconfirm>
+          </div>
+          <div v-if="!loading && !visibleRows.length" class="tree-empty">
+            {{
+              view === "devices" && hasDeviceFilters
+                ? "当前筛选条件下暂无设备"
+                : view === "favorites"
+                  ? "暂无收藏组"
+                  : "暂无设备或通道"
+            }}
+          </div>
+        </div>
+      </a-spin>
+      <div v-if="view === 'devices' && canViewDevices" class="tree-pagination" :aria-label="`共 ${deviceListTotal} 台设备`">
+        <span class="device-total">共 {{ deviceListTotal }} 台</span>
+        <a-pagination
+          simple
+          size="mini"
+          :current="devicePage"
+          :page-size="devicePageSize"
+          :total="Math.max(1, deviceListTotal)"
+          :disabled="deviceListTotal <= devicePageSize"
+          @change="changeDevicePage"
+        />
+      </div>
+    </template>
     <div v-if="canManageFavorites && favoriteDialogVisible" class="favorite-dialog-backdrop" @click.self="closeFavoriteDialog">
       <section class="favorite-dialog" role="dialog" aria-modal="true" aria-labelledby="favorite-dialog-title">
         <header>
