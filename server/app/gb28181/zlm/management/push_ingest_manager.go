@@ -510,8 +510,11 @@ func normalizePushIngestFields(app, stream, name string) (string, string, string
 	return app, stream, name, nil
 }
 
-// validatePushIngestToken 只放行 URL 路径里安全的字符：app/stream 会被直接拼进
-// 推流地址，带 / 或空白会拼出一个看起来正常、实际打不开的地址。
+// validatePushIngestToken 只放行字母、数字、下划线与连字符。
+//
+// ⛔ app/stream 会被**原样拼进推流地址的路径**：中文、空白或 / ? # & % 都能拼出
+// 一个看起来正常、实际打不开的地址，对方照着推只会得到 404 或鉴权失败，
+// 而界面上一切正常 —— 这类错误排查成本极高，必须在入口挡掉。
 func validatePushIngestToken(field, value string, maxRunes int, fields map[string]string) error {
 	if value == "" {
 		fields[field] = "不能为空"
@@ -522,12 +525,22 @@ func validatePushIngestToken(field, value string, maxRunes int, fields map[strin
 		return nil
 	}
 	for _, r := range value {
-		if r <= ' ' || r == '/' || r == '?' || r == '#' || r == '&' || r == '%' || r == 0x7f {
-			fields[field] = "不能包含空白或 / ? # & % 等字符"
+		if !isPushIngestTokenRune(r) {
+			fields[field] = "只能使用字母、数字、下划线或连字符"
 			return nil
 		}
 	}
 	return nil
+}
+
+func isPushIngestTokenRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	case r == '-', r == '_':
+		return true
+	}
+	return false
 }
 
 // pushIngestRowError 把 repo 的 NotFound 翻成字段级 400。

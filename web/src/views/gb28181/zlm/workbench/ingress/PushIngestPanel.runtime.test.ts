@@ -258,3 +258,64 @@ describe("PushIngestPanel 停止", () => {
     expect(feedback.error).toHaveBeenCalled();
   });
 });
+
+describe("PushIngestPanel 流 ID 校验", () => {
+  it("strips everything that would break the push URL", async () => {
+    const wrapper = mountPanel();
+    const vm = wrapper.vm as any;
+
+    // 中文、空格、URL 保留字符、点号都会被拼进地址路径，拼出来能看不能推
+    expect(vm.sanitizePushIngestToken("摄像头 01")).toBe("01");
+    expect(vm.sanitizePushIngestToken("cam#1?x=2&y=%3")).toBe("cam1x2y3");
+    // 正常名字不能被误伤
+    expect(vm.sanitizePushIngestToken("CAM_01-room")).toBe("CAM_01-room");
+  });
+
+  it("refuses to create when nothing usable is left after filtering", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    vm.openCreate();
+    vm.form.nodeId = 1;
+    // 用户只输了中文，过滤后是空串
+    vm.form.stream = "";
+    await vm.submitCreate();
+
+    expect(api.create).not.toHaveBeenCalled();
+    expect(feedback.warning).toHaveBeenCalled();
+  });
+
+  it("creates with the sanitized identity when the name is legal", async () => {
+    api.create.mockResolvedValue({ code: 0, message: "", data: { id: 9 } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    vm.openCreate();
+    vm.form.nodeId = 1;
+    vm.form.app = "live";
+    vm.form.stream = "camera-01";
+    await vm.submitCreate();
+
+    expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ stream: "camera-01" }));
+  });
+});
+
+describe("PushIngestPanel 输入过滤", () => {
+  it("rewrites the input box even when filtering leaves the model unchanged", async () => {
+    const wrapper = mountPanel();
+    const vm = wrapper.vm as any;
+    vm.openCreate();
+    vm.form.stream = "abc";
+
+    const input = document.createElement("input");
+    input.value = "abc中";
+    vm.applyTokenInput("abc中", { target: input } as unknown as Event, "stream");
+
+    expect(vm.form.stream).toBe("abc");
+    // ⛔ 模型没变时 Vue 不会重渲染，必须手工把输入框改回去，
+    //    否则界面显示 abc中、实际提交 abc，用户完全看不出来。
+    expect(input.value).toBe("abc");
+  });
+});

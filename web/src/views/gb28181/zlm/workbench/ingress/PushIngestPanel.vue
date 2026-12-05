@@ -266,6 +266,67 @@ const deletingBusy = ref(false);
 const resetting = ref<ZLMPushIngest | null>(null);
 const resettingBusy = ref(false);
 
+// ---------------------------------------------------------------------------
+// app / stream 的字符约束
+//
+// ⛔ 这两个值会被**原样拼进推流地址的路径**，带中文、空格或 / ? # & % 会拼出一个
+//    看起来正常、实际打不开的地址；对方照着推只会得到 404 或鉴权失败。
+//    所以输入框直接过滤，表单再校验一层兜底（粘贴、程序赋值都挡得住）。
+// ---------------------------------------------------------------------------
+const PUSH_INGEST_TOKEN_DISALLOWED = /[^A-Za-z0-9_-]/g;
+const PUSH_INGEST_TOKEN_RULE = /^[A-Za-z0-9_-]+$/;
+
+function sanitizePushIngestToken(value: string) {
+  return value.replace(PUSH_INGEST_TOKEN_DISALLOWED, "");
+}
+
+/**
+ * 输入时把非法字符就地删掉。
+ *
+ * ⛔ 必须手工回写 DOM：过滤后如果结果和上一次的值相同（比如原来就是 "abc"，
+ *    用户又打了一个中文），Vue 认为 model 没变、不重渲染，输入框里会留着
+ *    "abc中"，而实际提交的是 "abc" —— 界面和真实值对不上，比不拦更糟。
+ */
+function applyTokenInput(value: string, event: Event | undefined, field: "app" | "stream") {
+  const sanitized = sanitizePushIngestToken(value ?? "");
+  form[field] = sanitized;
+  const target = event?.target as HTMLInputElement | undefined;
+  if (target && typeof target.value === "string" && target.value !== sanitized) {
+    target.value = sanitized;
+  }
+}
+
+// 两个具名 handler 而不是模板内联箭头：模板表达式里写参数类型注解会隐式 any。
+function onAppInput(value: string, event: Event) {
+  applyTokenInput(value, event, "app");
+}
+
+function onStreamInput(value: string, event: Event) {
+  applyTokenInput(value, event, "stream");
+}
+
+const streamRules = [
+  { required: true, message: "请填写流 ID" },
+  { match: PUSH_INGEST_TOKEN_RULE, message: "只能使用字母、数字、下划线或连字符" }
+];
+const appRules = [{ match: /^[A-Za-z0-9_-]*$/, message: "只能使用字母、数字、下划线或连字符" }];
+const formRef = ref<{ validate?: () => Promise<unknown> } | null>(null);
+
+/**
+ * 表单校验。拿不到表单实例（单测里组件是 stub）时直接放行，
+ * 由下面的显式判空兜底，别让测试环境变成「点了没反应」。
+ */
+async function validateForm() {
+  const instance = formRef.value;
+  if (!instance || typeof instance.validate !== "function") return true;
+  try {
+    await instance.validate();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function openCreate() {
   form.nodeId = filters.nodeId ?? (props.nodes.length === 1 ? props.nodes[0].id : undefined);
   form.app = "live";
@@ -279,8 +340,10 @@ async function submitCreate() {
     Message.warning("先选择节点");
     return;
   }
+  // 输入框已经过滤过非法字符，这里再校验一次：粘贴、程序赋值都可能绕过去。
+  if (!(await validateForm())) return;
   if (!form.stream.trim()) {
-    Message.warning("请填写 Stream");
+    Message.warning("请填写流 ID");
     return;
   }
   form.saving = true;
@@ -562,16 +625,35 @@ onBeforeUnmount(clearPollTimer);
     </div>
 
     <a-modal v-model:visible="form.visible" title="新增推流地址" :width="640" unmount-on-close modal-class="uvp-system-dialog">
-      <a-form :model="form" layout="vertical">
+      <a-form ref="formRef" :model="form" layout="vertical">
         <a-form-item label="节点" required extra="地址里的 IP 与端口取自这个节点。">
           <a-select v-model="form.nodeId" placeholder="选择节点" :options="nodeOptions" />
         </a-form-item>
         <div class="push-ingest-form-grid">
-          <a-form-item label="App" extra="留空按 live 处理。">
-            <a-input v-model="form.app" placeholder="live" allow-clear />
+          <a-form-item label="App" :rules="appRules" extra="留空按 live 处理；只能用字母、数字、下划线或连字符。">
+            <a-input
+              :model-value="form.app"
+              placeholder="live"
+              :max-length="64"
+              allow-clear
+              @input="onAppInput"
+              @clear="form.app = ''"
+            />
           </a-form-item>
-          <a-form-item label="Stream" required extra="推流方要推到的流 ID。">
-            <a-input v-model="form.stream" placeholder="camera-01" allow-clear />
+          <a-form-item
+            label="Stream"
+            required
+            :rules="streamRules"
+            extra="自定义，随便输；建议用字母、数字、下划线或连字符，例如 camera-01。"
+          >
+            <a-input
+              :model-value="form.stream"
+              placeholder="camera-01"
+              :max-length="128"
+              allow-clear
+              @input="onStreamInput"
+              @clear="form.stream = ''"
+            />
           </a-form-item>
         </div>
         <a-form-item label="备注" extra="选填，例如「三楼会议室 NVR」。">

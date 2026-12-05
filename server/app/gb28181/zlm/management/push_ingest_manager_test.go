@@ -212,7 +212,9 @@ func TestPushIngestFallsBackToZLMDefaultPortsWhenNodeConfigIsUnreadable(t *testi
 
 func TestPushIngestRejectsIdentitiesThatWouldBreakTheAddress(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	for _, stream := range []string{"", "a/b", "a b", "a?b", "a&b"} {
+	// ⛔ 中文、空格、URL 保留字符、点号都会被拼进推流地址的路径：
+	//    拼出来的地址看着正常、对方推上来却 404，界面上完全看不出问题。
+	for _, stream := range []string{"", "a/b", "a b", "a?b", "a&b", "摄像头", "cam#1", "cam%1", "cam.1"} {
 		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: stream})
 		require.Error(t, err, "stream=%q 必须被拒绝", stream)
 	}
@@ -220,6 +222,17 @@ func TestPushIngestRejectsIdentitiesThatWouldBreakTheAddress(t *testing.T) {
 	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, Stream: "cam-2"})
 	require.NoError(t, err)
 	require.Equal(t, PushIngestDefaultApp, created.App)
+	// 字母、数字、下划线、连字符是允许的，别把正常名字一起挡掉。
+	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "CAM_01-room"})
+	require.NoError(t, err)
+}
+
+func TestPushIngestRejectsReservedAppsAndNonASCIIAppNames(t *testing.T) {
+	manager := newPushIngestTestManager(&fakePushIngestStore{})
+	for _, app := range []string{"rtp", "talk", "直播"} {
+		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: app, Stream: "cam-1"})
+		require.Error(t, err, "app=%q 必须被拒绝", app)
+	}
 }
 
 func TestPushIngestRejectsDuplicateIdentityOnTheSameNode(t *testing.T) {
