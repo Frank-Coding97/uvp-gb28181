@@ -74,8 +74,8 @@ const sourceTemplates: SourceTemplate[] = [
 
 /** 断线重试给中文档位，别让用户对着 -1 猜含义。 */
 const retryPresets = [
-  { label: "无限重试（推荐）", value: -1 },
   { label: "不重试", value: 0 },
+  { label: "无限重试", value: -1 },
   { label: "最多 5 次", value: 5 },
   { label: "最多 10 次", value: 10 },
   { label: "最多 20 次", value: 20 }
@@ -178,7 +178,7 @@ const form = reactive({
   rtpType: 0,
   /** 新建默认按需拉流：没人看就关，下次有人看再拉，省带宽也省节点资源 */
   noneReader: "ondemand" as PullProxyNoneReader,
-  retryCount: -1,
+  retryCount: 0,
   enableAudio: false,
   enableMp4: false
 });
@@ -236,7 +236,7 @@ function openCreate() {
   form.timeoutSec = 10;
   form.rtpType = 0;
   form.noneReader = "ondemand";
-  form.retryCount = -1;
+  form.retryCount = 0;
   form.enableAudio = false;
   form.enableMp4 = false;
   endpoint.ip = "";
