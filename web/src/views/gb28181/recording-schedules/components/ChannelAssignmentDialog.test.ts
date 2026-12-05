@@ -268,4 +268,26 @@ describe("ChannelAssignmentDialog high fidelity workflow", () => {
     expect(source).toContain('title="通道数"');
     expect(source).toContain("record.channelCount");
   });
+
+  /**
+   * 回归护栏（2026-12-05 老板追加）：已分配通道要支持批量移除。
+   *   ① 已分配表必须接勾选（row-key=channelId，checkbox + 全选）；
+   *   ② 批量移除**逐条单独发送**（同一个 recording-mode=off 接口，没有批量事务），
+   *      因此必须用 allSettled 分别计数，一条失败不能把整体判成功；
+   *   ③ 勾选、翻页、查询、开窗重置都要清空已选 —— 否则会移除当前页看不见的行。
+   */
+  it("supports bulk removal of the selected assigned channels", () => {
+    expect(source).toContain("removeSelectedChannels");
+    expect(source).toContain('v-model:selected-keys="selectedAssignedKeys"');
+    expect(source).toContain(':row-selection="assignedRowSelection"');
+    expect(source).toContain('row-key="channelId"');
+    expect(source).toContain("批量移除");
+    // 逐条成败单独计数：不能 all 或 catch 后整体成功
+    expect(source).toContain("Promise.allSettled");
+    expect(source).toContain("BULK_REMOVE_CONCURRENCY");
+    expect(source).toContain("个移除失败");
+    // 清空已选的入口：翻页、页大小、查询、重置、开窗
+    expect(source).toContain("clearAssignedSelection()");
+    expect(source.match(/clearAssignedSelection\(\);/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+  });
 });

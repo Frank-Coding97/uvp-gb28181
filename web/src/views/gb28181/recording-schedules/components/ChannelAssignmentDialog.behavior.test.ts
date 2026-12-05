@@ -34,6 +34,8 @@ const plan = {
 type DialogVm = {
   pane: "assigned" | "assign";
   planChannelCount: number;
+  selectedAssignedKeys: number[];
+  bulkRemoving: boolean;
   removeChannel: (record: {
     channelId: number;
     name: string;
@@ -43,6 +45,7 @@ type DialogVm = {
     online: boolean;
     actualState: string;
   }) => Promise<void>;
+  removeSelectedChannels: () => Promise<void>;
 };
 
 function mountDialog(initialPane: "assigned" | "assign" = "assigned") {
@@ -127,5 +130,45 @@ describe("ChannelAssignmentDialog assignment pane behaviour", () => {
     // 移除后重读列表 + 让台账刷新 channelCount
     expect(api.listRecordingPlanExecutionChannels).toHaveBeenCalledTimes(1);
     expect(wrapper.emitted("changed")).toHaveLength(1);
+  });
+
+  it("bulk removes every selected channel in batches and counts each outcome", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as DialogVm;
+    api.listRecordingPlanExecutionChannels.mockClear().mockResolvedValue({ data: { list: [], total: 4, statusCounts: {} } });
+    // 7 个 > 单批上限 5 ⇒ 必须跨两批全部发出
+    api.setRecordingPlanChannelMode.mockImplementation((id: number) =>
+      id === 7 ? Promise.reject(new Error("通道已不存在")) : Promise.resolve({ data: null })
+    );
+
+    vm.selectedAssignedKeys = [5, 6, 7, 8, 9, 10, 11];
+    await vm.removeSelectedChannels();
+
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledTimes(7);
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(5, "off");
+    expect(api.setRecordingPlanChannelMode).toHaveBeenCalledWith(11, "off");
+    // 一条失败不能把整体说成成功，也不能吞掉它
+    expect(messages.warning).toHaveBeenCalledExactlyOnceWith("已移除 6 个通道，1 个移除失败，请刷新后重试失败的通道");
+    expect(messages.success).not.toHaveBeenCalled();
+    // 勾选与批量锁都要复位，否则按钮会一直转
+    expect(vm.selectedAssignedKeys).toEqual([]);
+    expect(vm.bulkRemoving).toBe(false);
+    expect(wrapper.emitted("changed")).toHaveLength(1);
+    // 计数以服务端回读为准（不是本地 7-6 猜出来的）
+    expect(vm.planChannelCount).toBe(4);
+  });
+
+  it("does not fire when nothing is selected", async () => {
+    const wrapper = mountDialog();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as DialogVm;
+
+    vm.selectedAssignedKeys = [];
+    await vm.removeSelectedChannels();
+
+    expect(api.setRecordingPlanChannelMode).not.toHaveBeenCalled();
+    expect(messages.success).not.toHaveBeenCalled();
+    expect(messages.warning).not.toHaveBeenCalled();
   });
 });

@@ -79,7 +79,7 @@
           </button>
         </div>
         <span class="pane-hint">{{
-          pane === "assigned" ? "这里列出已在本计划内的通道，可逐个移出计划" : "按设备或按通道选择，确认后立即生效"
+          pane === "assigned" ? "这里列出已在本计划内的通道，可勾选批量移出，也可逐个移除" : "按设备或按通道选择，确认后立即生效"
         }}</span>
       </div>
 
@@ -97,14 +97,40 @@
           >
         </div>
 
+        <!-- 批量操作行：只在有勾选时出现，常驻会把表格高度抢走（这段空间是留给数据的）。 -->
+        <div v-if="selectedAssignedKeys.length" class="selection-actions assigned-selection-actions">
+          <span class="assigned-selection-count">已选 {{ selectedAssignedKeys.length }} 个通道</span>
+          <a-popconfirm
+            type="warning"
+            ok-text="批量移除"
+            cancel-text="取消"
+            :ok-button-props="{ status: 'danger' }"
+            :disabled="bulkRemoving"
+            @ok="removeSelectedChannels"
+          >
+            <template #content>
+              <div class="uvp-confirm-title">从计划中移除选中的 {{ selectedAssignedKeys.length }} 个通道？</div>
+              <div class="uvp-confirm-desc">
+                这些通道将退出“{{ selectedPlan?.name }}”，录像模式会改为关闭。已录制的内容不受影响。
+              </div>
+            </template>
+            <a-button status="danger" :loading="bulkRemoving" :disabled="bulkRemoving">
+              <template #icon><Trash2 :size="14" /></template>批量移除
+            </a-button>
+          </a-popconfirm>
+          <a-link :disabled="bulkRemoving" @click="clearAssignedSelection">清空已选</a-link>
+        </div>
+
         <a-table
+          v-model:selected-keys="selectedAssignedKeys"
           class="uvp-data-table assignment-assigned-table"
           row-key="channelId"
           :data="assignedRows"
           :loading="assignedLoading"
           :pagination="assignedPagination"
           :bordered="false"
-          :scroll="{ x: 880, y: 1 }"
+          :row-selection="assignedRowSelection"
+          :scroll="{ x: 920, y: 1 }"
           @page-change="handleAssignedPageChange"
           @page-size-change="handleAssignedPageSizeChange"
         >
@@ -144,7 +170,7 @@
                   ok-text="移除"
                   cancel-text="取消"
                   :ok-button-props="{ status: 'danger' }"
-                  :disabled="removingChannelId !== null"
+                  :disabled="removingChannelId !== null || bulkRemoving"
                   @ok="removeChannel(record)"
                 >
                   <template #content>
@@ -153,7 +179,7 @@
                       通道“{{ record.name }}”将退出“{{ selectedPlan?.name }}”，其录像模式会改为关闭。已录制的内容不受影响。
                     </div>
                   </template>
-                  <a-link class="uvp-table-action uvp-table-action--delete" :disabled="removingChannelId !== null"
+                  <a-link class="uvp-table-action uvp-table-action--delete" :disabled="removingChannelId !== null || bulkRemoving"
                     ><template #icon><Trash2 :size="13" /></template>移除</a-link
                   >
                 </a-popconfirm>
@@ -392,6 +418,18 @@ const assignedKeyword = ref("");
 const appliedAssignedKeyword = ref("");
 const assignedPaginationState = reactive({ current: 1, pageSize: 20 });
 const removingChannelId = ref<number | null>(null);
+/** 已分配表的勾选（批量移除用）。 */
+const selectedAssignedKeys = ref<number[]>([]);
+const bulkRemoving = ref(false);
+/**
+ * 批量移除的并发上限：每一次移除都是独立的 PATCH（服务端单独事务），
+ * 全量并发会在通道多时把连接池打满，一批 5 个既有速度又不至于压垮服务端。
+ */
+const BULK_REMOVE_CONCURRENCY = 5;
+const assignedRowSelection = computed(() => ({
+  type: "checkbox" as const,
+  showCheckedAll: true
+}));
 /**
  * 计划当前已分配通道数：**以服务端返回为准**，本地只做「移除成功 -1」的即时反馈
  * （台账 props 在弹窗打开期间是快照，不跟着变）。
@@ -460,7 +498,8 @@ const footerSummary = computed(() => {
 });
 const footerHint = computed(() => {
   if (!selectedPlan.value) return "未找到当前录像计划";
-  if (pane.value === "assigned") return `本计划已分配 ${planChannelCount.value} 个通道；移除后该通道会退出计划，录像模式改为关闭`;
+  if (pane.value === "assigned")
+    return `本计划已分配 ${planChannelCount.value} 个通道；勾选后批量移除，或逐行移除——移除后通道退出计划、录像模式改为关闭`;
   return footerSummary.value;
 });
 const assignmentPagination = computed(() => ({
@@ -556,7 +595,7 @@ async function confirm() {
 /** 从计划里移除一个已分配通道：复用「录相模式切换」接口把通道模式置为关闭，
  * 服务端会同时删除计划绑定、清掉计划状态（见 AssignmentService.SetMode）。 */
 async function removeChannel(record: AssignedRow) {
-  if (!selectedPlan.value || removingChannelId.value !== null) return;
+  if (!selectedPlan.value || removingChannelId.value !== null || bulkRemoving.value) return;
   removingChannelId.value = record.channelId;
   try {
     await setRecordingPlanChannelMode(record.channelId, "off");
@@ -567,6 +606,50 @@ async function removeChannel(record: AssignedRow) {
   } finally {
     removingChannelId.value = null;
   }
+}
+
+/**
+ * 批量移除勾选的已分配通道。
+ *
+ * 与单行移除走同一个接口（`recording-mode = off`），差别只在**逐条成败单独计数**：
+ * 通道多时个别会失败（设备刚被删、通道被别处占用等），不能当作整体成功，
+ * 也不能因为一个失败就回滚其余已生效的移除（服务端每条都是独立事务，没有批量事务）。
+ */
+async function removeSelectedChannels() {
+  if (!selectedPlan.value || bulkRemoving.value) return;
+  const ids = [...selectedAssignedKeys.value];
+  if (!ids.length) return;
+  bulkRemoving.value = true;
+  let succeeded = 0;
+  let failed = 0;
+  try {
+    for (let start = 0; start < ids.length; start += BULK_REMOVE_CONCURRENCY) {
+      const batch = ids.slice(start, start + BULK_REMOVE_CONCURRENCY);
+      const results = await Promise.allSettled(batch.map(id => setRecordingPlanChannelMode(id, "off")));
+      for (const result of results) {
+        if (result.status === "fulfilled") succeeded += 1;
+        else failed += 1;
+      }
+    }
+  } finally {
+    bulkRemoving.value = false;
+    selectedAssignedKeys.value = [];
+    // 只按成功数递减，失败的通道仍在计划里（随后的 loadAssigned 会用服务端 total 校正）。
+    planChannelCount.value = Math.max(0, planChannelCount.value - succeeded);
+    if (succeeded && failed) {
+      Message.warning(`已移除 ${succeeded} 个通道，${failed} 个移除失败，请刷新后重试失败的通道`);
+    } else if (succeeded) {
+      Message.success(`已从该计划移除 ${succeeded} 个通道`);
+    } else {
+      Message.warning("批量移除失败，请刷新后重试");
+    }
+    if (succeeded) emit("changed");
+    await loadAssigned();
+  }
+}
+
+function clearAssignedSelection() {
+  selectedAssignedKeys.value = [];
 }
 
 function switchPane(next: AssignmentPane) {
@@ -602,6 +685,8 @@ function resetSearch() {
 function searchAssigned() {
   appliedAssignedKeyword.value = assignedKeyword.value;
   assignedPaginationState.current = 1;
+  // 查询后表格内容整体换掉，留着旧勾选会误删「看不见的行」。
+  clearAssignedSelection();
   void loadAssigned();
 }
 
@@ -609,6 +694,7 @@ function resetAssignedSearch() {
   assignedKeyword.value = "";
   appliedAssignedKeyword.value = "";
   assignedPaginationState.current = 1;
+  clearAssignedSelection();
   void loadAssigned();
 }
 
@@ -630,12 +716,15 @@ function handlePageSizeChange(pageSize: number) {
 
 function handleAssignedPageChange(current: number) {
   assignedPaginationState.current = current;
+  // 勾选只在当前页有效：翻页后留着旧勾选会让批量移除动到看不见的行。
+  clearAssignedSelection();
   void loadAssigned();
 }
 
 function handleAssignedPageSizeChange(pageSize: number) {
   assignedPaginationState.pageSize = pageSize;
   assignedPaginationState.current = 1;
+  clearAssignedSelection();
   void loadAssigned();
 }
 
@@ -697,6 +786,8 @@ watch(
     assignedPaginationState.current = 1;
     assignedData.value = [];
     assignedTotal.value = 0;
+    selectedAssignedKeys.value = [];
+    bulkRemoving.value = false;
     planChannelCount.value = selectedPlan.value?.channelCount ?? 0;
     if (pane.value === "assigned") void loadAssigned();
     else void loadOptions();
@@ -931,6 +1022,18 @@ watch(onlineFilter, () => {
   justify-content: flex-end;
   min-height: 26px;
   font-size: 12px;
+}
+
+/* 已分配视角的批量操作行：选中计数 + 批量移除（软红）+ 清空已选。 */
+.assigned-selection-actions {
+  gap: 12px;
+  min-height: 34px;
+  margin-bottom: 8px;
+}
+.assigned-selection-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uvp-text-secondary);
 }
 
 /* 表格区：表头/筛选等按内容固定，表格本体 `flex:1` 吃满剩余高度。
