@@ -58,6 +58,17 @@ type SourceLeaseChecker interface {
 	HasLease(streamID string) bool
 }
 
+// IngressSourcePolicy 是接入管理拉流代理在 hook 侧的判定能力。
+//
+// 两个方法都以 nodeID 精确定位配置行：同一个相机地址可能被建到不同节点，
+// 只看 app/stream 会把别的节点的策略套到这一路流上。
+type IngressSourcePolicy interface {
+	// NoneReaderDecision 返回 true 表示「无人观看也要保流」。
+	NoneReaderDecision(ctx context.Context, nodeID int64, app, stream string) (bool, error)
+	// Restore 按配置重建代理，返回 false 表示这路流不归它管。
+	Restore(ctx context.Context, nodeID int64, app, stream string) (bool, error)
+}
+
 type CombinedSourceLeaseChecker []SourceLeaseChecker
 
 func (checkers CombinedSourceLeaseChecker) HasLease(streamID string) bool {
@@ -233,6 +244,7 @@ type HookController struct {
 	stopper                        PlayStopper          // 无人观看/超时时调用,可为 nil(降级:仅返回 close=true,不发 BYE)
 	policy                         NoneReaderPolicy     // 通道级无人观看断流策略,可为 nil(兼容旧行为)
 	leaseChecker                   SourceLeaseChecker   // 级联 source lease,可为 nil
+	ingressPolicy                  IngressSourcePolicy  // 接入管理拉流代理策略,可为 nil
 	collector                      KeepaliveCollector   // on_server_keepalive 转发目标,可为 nil(降级:仅 200 OK)
 	resolver                       NodeUUIDResolver     // M2 多节点 UUID 反查,可为 nil(降级:单节点不 Bind)
 	binder                         StreamLocationBinder // M2 LocationMap 反向 Bind(防 service.Start 漏 Bind)
@@ -291,6 +303,13 @@ func (h *HookController) SetNoneReaderPolicy(p NoneReaderPolicy) {
 // the hook package to cascade/media.
 func (h *HookController) SetSourceLeaseChecker(checker SourceLeaseChecker) {
 	h.leaseChecker = checker
+}
+
+// SetIngressSourcePolicy injects the pull-proxy policy used by the
+// none-reader and stream-not-found hooks. The implementation lives in
+// zlm/management; the hook package stays free of that dependency.
+func (h *HookController) SetIngressSourcePolicy(policy IngressSourcePolicy) {
+	h.ingressPolicy = policy
 }
 
 // SetKeepaliveCollector 注入心跳收集器(bootstrap M2.1 装配 heartbeat.Collector 后调用)
@@ -546,9 +565,10 @@ func (h *HookController) OnStreamChanged(c *gin.Context) {
 
 // onStreamNoneReaderBody on_stream_none_reader 回调载荷
 type onStreamNoneReaderBody struct {
-	App    string `json:"app"`
-	Stream string `json:"stream"`
-	Schema string `json:"schema"`
+	App           string `json:"app"`
+	Stream        string `json:"stream"`
+	Schema        string `json:"schema"`
+	MediaServerID string `json:"mediaServerId"`
 }
 
 // OnStreamNoneReader 无人观看 → ZLM 询问是否关流。
@@ -559,6 +579,16 @@ func (h *HookController) OnStreamNoneReader(c *gin.Context) {
 	hookLog(c).Info("ZLM Hook on_stream_none_reader",
 		zap.String("event", "gb28181.hook.stream.none_reader"),
 		zap.String("app", body.App), zap.String("stream_id", body.Stream))
+
+	// 接入管理的拉流代理走独立分支：它的观看者是平台外部播放器，
+	// 既不该套通道级策略（通道表里根本没有这路流），也不能进 stopper
+	// （那是国标 BYE + closeRtpServer 的路径，对拉流代理无效）。
+	// ⛔ 必须早返回：落到下面任何一个分支都会把「保流」判成「关」。
+	if body.App == management.PullProxyApp {
+		h.handlePullProxyNoneReader(c, body)
+		return
+	}
+
 	if body.App == "rtp" && body.Stream != "" {
 		h.recordLifecycleFact(c, body.Stream, "", play.LifecycleEvent{
 			Stage: play.StageStop, EventName: play.EventHookNoneReader, FactState: play.FactInProgress,
@@ -570,7 +600,8 @@ func (h *HookController) OnStreamNoneReader(c *gin.Context) {
 	policyFailed := false
 	if h.leaseChecker != nil && body.Stream != "" && h.leaseChecker.HasLease(body.Stream) {
 		closeStream = false
-	} else if h.policy != nil && body.Stream != "" {
+	}
+	if closeStream && h.policy != nil && body.Stream != "" {
 		var err error
 		closeStream, err = h.policy.ShouldCloseOnNoneReader(c.Request.Context(), body.Stream)
 		if err != nil {
@@ -640,6 +671,59 @@ func (h *HookController) OnStreamNoneReader(c *gin.Context) {
 
 	response.SetBusinessResult(c, 0, true)
 	c.JSON(200, gin.H{"code": 0, "close": closeStream})
+}
+
+// handlePullProxyNoneReader 回答「接入管理的拉流代理无人观看时关不关」。
+//
+// keep（常驻保流）→ close=false，ZLM 继续拉；
+// ondemand（按需拉流）→ close=true，ZLM 关流，下一个播放器请求会触发
+// on_stream_not_found，由 Restore 按配置重新拉起。
+//
+// ⛔ 判定失败时回落到 close=true：一次数据库抖动不该把所有接入源钉成
+// 「永不关流」，宁可关掉等下次请求重建。
+func (h *HookController) handlePullProxyNoneReader(c *gin.Context, body onStreamNoneReaderBody) {
+	closeStream := true
+	if h.ingressPolicy != nil && body.Stream != "" {
+		if nodeID, ok := h.hookNodeID(c, body.MediaServerID); ok {
+			keep, err := h.ingressPolicy.NoneReaderDecision(c.Request.Context(), nodeID, body.App, body.Stream)
+			if err != nil {
+				hookLog(c).Warn("查询拉流代理无人观看策略失败,按关闭处理",
+					zap.String("event", "gb28181.hook.stream.pull_policy_failed"),
+					zap.String("app", body.App), zap.String("stream_id", body.Stream), logging.Error(err))
+			} else if keep {
+				closeStream = false
+				hookLog(c).Info("拉流代理无人观看,保持拉流",
+					zap.String("event", "gb28181.hook.stream.pull_kept"),
+					zap.String("app", body.App), zap.String("stream_id", body.Stream),
+					zap.Int64("node_id", nodeID))
+			} else {
+				hookLog(c).Info("拉流代理无人观看,按需关流",
+					zap.String("event", "gb28181.hook.stream.pull_released"),
+					zap.String("app", body.App), zap.String("stream_id", body.Stream),
+					zap.Int64("node_id", nodeID))
+			}
+		}
+	}
+	response.SetBusinessResult(c, 0, true)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "close": closeStream})
+}
+
+// hookNodeID 把 hook 载荷里的 mediaServerId 解析成本地节点主键。
+// 载荷没带时回落到 hook 鉴权阶段已经验证过的节点身份。
+func (h *HookController) hookNodeID(c *gin.Context, mediaServerID string) (int64, bool) {
+	if h.resolver == nil {
+		return 0, false
+	}
+	uuid := strings.TrimSpace(mediaServerID)
+	if uuid == "" {
+		if identity, ok := AuthenticatedHookNode(c); ok {
+			uuid = identity.MediaServerUUID
+		}
+	}
+	if uuid == "" {
+		return 0, false
+	}
+	return h.resolver.IDForUUID(uuid)
 }
 
 // onRtpServerTimeoutBody on_rtp_server_timeout 回调载荷
@@ -927,11 +1011,6 @@ type onStreamNotFoundBody struct {
 
 func (h *HookController) OnStreamNotFound(c *gin.Context) {
 	resolver, validator, dispatcher, settingsProvider := h.autoOnDemandDependencies()
-	if resolver == nil || validator == nil || dispatcher == nil || settingsProvider == nil || !dispatcher.Available() {
-		// 此处 body 还没解出来（运行时未装配），"哪条流"就是"还不知道" → 字段缺席。
-		h.denyAutoOnDemand(c, "", "runtime_unavailable")
-		return
-	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 	var body onStreamNotFoundBody
 	decoder := json.NewDecoder(c.Request.Body)
@@ -945,6 +1024,16 @@ func (h *HookController) OnStreamNotFound(c *gin.Context) {
 	}
 	if !hookPayloadNodeMatches(c, playauth.HookOnStreamNotFound, body.MediaServerID) {
 		h.denyAutoOnDemand(c, body.Stream, "payload_node_mismatch")
+		return
+	}
+	// 接入管理的拉流代理：按配置表重建代理（按需拉流）。
+	// ⛔ 必须在自动点播的 app=="rtp" 判定之前分流：这类流的 app 固定是 pull。
+	if body.App == management.PullProxyApp {
+		h.handlePullProxyNotFound(c, body)
+		return
+	}
+	if resolver == nil || validator == nil || dispatcher == nil || settingsProvider == nil || !dispatcher.Available() {
+		h.denyAutoOnDemand(c, body.Stream, "runtime_unavailable")
 		return
 	}
 	deviceID, channelID, err := play.ParseFixedStreamID(body.Stream)
@@ -1013,6 +1102,44 @@ func (h *HookController) OnStreamNotFound(c *gin.Context) {
 		zap.Int64("node_id", mediaNode.ID))
 	response.SetBusinessResult(c, 0, true)
 	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "success", "close": false})
+}
+
+// handlePullProxyNotFound 处理接入管理拉流代理的 on_stream_not_found。
+//
+// 播放器来要一路不存在的 pull 流时，按配置表把它重新拉起来。
+// 同步执行：addStreamProxy 通常在几百毫秒内返回，ZLM 的 hook 超时是秒级；
+// 异步反而会让「重建失败」永远只留在日志里，播放器只能盲重试。
+func (h *HookController) handlePullProxyNotFound(c *gin.Context, body onStreamNotFoundBody) {
+	if h.ingressPolicy == nil || body.Stream == "" {
+		h.denyAutoOnDemand(c, body.Stream, "runtime_unavailable")
+		return
+	}
+	nodeID, ok := h.hookNodeID(c, body.MediaServerID)
+	if !ok {
+		h.denyAutoOnDemand(c, body.Stream, "node_unavailable")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+	defer cancel()
+	handled, err := h.ingressPolicy.Restore(ctx, nodeID, body.App, body.Stream)
+	if err != nil {
+		hookLog(c).Warn("按需重建拉流代理失败",
+			zap.String("event", "gb28181.hook.stream.pull_restore_failed"),
+			zap.String("app", body.App), zap.String("stream_id", body.Stream),
+			zap.Int64("node_id", nodeID), logging.Error(err))
+		h.denyAutoOnDemand(c, body.Stream, "pull_restore_failed")
+		return
+	}
+	if !handled {
+		h.denyAutoOnDemand(c, body.Stream, "pull_proxy_unmanaged")
+		return
+	}
+	hookLog(c).Info("按需重建拉流代理",
+		zap.String("event", "gb28181.hook.stream.pull_restored"),
+		zap.String("app", body.App), zap.String("stream_id", body.Stream),
+		zap.Int64("node_id", nodeID))
+	response.SetBusinessResult(c, 0, true)
+	c.JSON(http.StatusOK, gin.H{"code": 0, "msg": "success"})
 }
 
 // OnPlay authorizes every real-time rtp pull when playback authorization is

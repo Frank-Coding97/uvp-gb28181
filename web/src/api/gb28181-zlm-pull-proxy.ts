@@ -1,0 +1,103 @@
+import { http } from "@/utils/http";
+import { baseUrlApi } from "./utils";
+import type { BaseResult } from "./types";
+
+/** 无人观看处理策略：keep = 常驻保流；ondemand = 按需拉流。 */
+export type PullProxyNoneReader = "keep" | "ondemand";
+
+export interface PullProxyItem {
+  id: number;
+  nodeId: number;
+  nodeName: string;
+  app: string;
+  stream: string;
+  /** 已脱敏的拉流地址（口令固定为 ******）。 */
+  sourceUrl: string;
+  timeoutSec: number;
+  /** 0 = TCP，1 = UDP。 */
+  rtpType: number;
+  noneReader: PullProxyNoneReader;
+  /** -1 表示无限重试。 */
+  retryCount: number;
+  enableAudio: boolean;
+  enableMp4: boolean;
+  enabled: boolean;
+  createdBy: number;
+  createdAt: number;
+  /** ZLM 侧此刻是否存在这个代理对象。 */
+  present: boolean;
+  online: boolean;
+  status: number;
+  statusText?: string;
+  liveSecs: number;
+  readerCount: number;
+  bytesSpeed: number;
+  rePullCount: number;
+  /** 可直接交给第三方播放器的地址；键为 wsFlv / httpFlv / hls 等。 */
+  playbackUrls: Record<string, string | null>;
+}
+
+export interface PullProxyPage {
+  list: PullProxyItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  truncated: boolean;
+}
+
+export interface PullProxyListQuery {
+  keyword?: string;
+  nodeId?: number;
+  status?: "all" | "online" | "offline" | "disabled";
+  page?: number;
+  pageSize?: number;
+}
+
+export interface PullProxyCreateRequest {
+  nodeId: number;
+  sourceUrl: string;
+  timeoutSec?: number;
+  rtpType?: number;
+  noneReader?: PullProxyNoneReader;
+  retryCount?: number;
+  enableAudio?: boolean;
+  enableMp4?: boolean;
+}
+
+/** 可编辑项。节点与源地址不可改（流 ID 是地址指纹，改地址等于换一路流）。 */
+export interface PullProxyUpdateRequest {
+  timeoutSec?: number;
+  rtpType?: number;
+  noneReader?: PullProxyNoneReader;
+  retryCount?: number;
+  enableAudio?: boolean;
+  enableMp4?: boolean;
+}
+
+export const listPullProxies = (query: PullProxyListQuery = {}, signal?: AbortSignal) => {
+  const params = Object.fromEntries(
+    Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== "")
+  );
+  const options: { params?: Record<string, unknown>; signal?: AbortSignal } = {};
+  if (Object.keys(params).length > 0) options.params = params;
+  if (signal) options.signal = signal;
+  return http.request<BaseResult<PullProxyPage>>(
+    "get",
+    baseUrlApi("gb28181/zlm/pull-proxies"),
+    Object.keys(options).length > 0 ? options : undefined
+  );
+};
+
+export const createPullProxy = (request: PullProxyCreateRequest) =>
+  http.request<BaseResult<PullProxyItem>>("post", baseUrlApi("gb28181/zlm/pull-proxies"), { data: request });
+
+export const updatePullProxy = (id: number, request: PullProxyUpdateRequest) =>
+  http.request<BaseResult<PullProxyItem>>("put", baseUrlApi(`gb28181/zlm/pull-proxies/${id}`), { data: request });
+
+export const setPullProxyEnabled = (id: number, enabled: boolean) =>
+  http.request<BaseResult<PullProxyItem>>("post", baseUrlApi(`gb28181/zlm/pull-proxies/${id}/enabled`), {
+    data: { enabled }
+  });
+
+export const deletePullProxy = (id: number) =>
+  http.request<BaseResult<{ id: number }>>("delete", baseUrlApi(`gb28181/zlm/pull-proxies/${id}`));

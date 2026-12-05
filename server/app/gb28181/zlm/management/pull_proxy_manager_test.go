@@ -1,0 +1,245 @@
+package management_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/management"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
+)
+
+type fakePullExecutor struct {
+	added     []zlm.StreamProxyRequest
+	addNodes  []int64
+	deleted   []string
+	listed    map[int64][]zlm.StreamProxyInfo
+	addErr    error
+	listErr   error
+	nextKey   string
+}
+
+func (f *fakePullExecutor) AddPull(_ context.Context, nodeID int64, request zlm.StreamProxyRequest) (*zlm.ProxyCreateResult, error) {
+	if f.addErr != nil {
+		return nil, f.addErr
+	}
+	f.added = append(f.added, request)
+	f.addNodes = append(f.addNodes, nodeID)
+	key := f.nextKey
+	if key == "" {
+		key = "__defaultVhost__/" + request.App + "/" + request.Stream
+	}
+	return &zlm.ProxyCreateResult{Key: key}, nil
+}
+
+func (f *fakePullExecutor) AddPush(context.Context, int64, zlm.StreamPusherProxyRequest) (*zlm.ProxyCreateResult, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (f *fakePullExecutor) ListPull(_ context.Context, nodeID int64, _ ...string) ([]zlm.StreamProxyInfo, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.listed[nodeID], nil
+}
+
+func (f *fakePullExecutor) ListPush(context.Context, int64, ...string) ([]zlm.StreamPusherProxyInfo, error) {
+	return nil, nil
+}
+
+func (f *fakePullExecutor) DeletePull(_ context.Context, _ int64, key string) (*zlm.ProxyDeleteResult, error) {
+	f.deleted = append(f.deleted, key)
+	return &zlm.ProxyDeleteResult{Key: key, Hit: true}, nil
+}
+
+func (f *fakePullExecutor) DeletePush(context.Context, int64, string) (*zlm.ProxyDeleteResult, error) {
+	return nil, errors.New("not implemented")
+}
+
+type fakePullNodes struct {
+	nodes []*node.Node
+}
+
+func (f fakePullNodes) List() []*node.Node { return f.nodes }
+
+func (f fakePullNodes) ServerConfig(context.Context, int64) (node.ServerConfig, error) {
+	return node.ServerConfig{HTTPPort: 8080, HLSEnabled: true}, nil
+}
+
+func newPullProxyManager(t *testing.T) (*management.PullProxyManager, *fakePullExecutor, *gorm.DB) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, db.AutoMigrate(&gbmodels.GbZLMPullProxy{}, &gbmodels.GbZLMManagedResource{}))
+
+	executor := &fakePullExecutor{}
+	nodes := fakePullNodes{nodes: []*node.Node{{ID: 3, Name: "node-a", State: node.StateActive}}}
+	manager := management.NewPullProxyManager(
+		executor,
+		repo.NewManagedResourceRepo(db),
+		repo.NewPullProxyRepo(db),
+		nodes,
+	)
+	return manager, executor, db
+}
+
+func TestPullProxyStreamIDIsStablePerSourceURL(t *testing.T) {
+	first := management.PullProxyStreamID("rtsp://user:pass@192.168.1.10:554/Streaming/Channels/101")
+	again := management.PullProxyStreamID("rtsp://user:pass@192.168.1.10:554/Streaming/Channels/101")
+	other := management.PullProxyStreamID("rtsp://user:pass@192.168.1.11:554/Streaming/Channels/101")
+
+	require.Equal(t, first, again, "同一地址必须永远生成同一个流 ID")
+	require.NotEqual(t, first, other)
+	require.Len(t, first, len(management.PullProxyStreamPrefix)+8)
+	require.Regexp(t, `^pull_[0-9a-f]{8}$`, first)
+}
+
+func TestPullProxyCreateWritesConfigAndUsesPlatformPolicy(t *testing.T) {
+	manager, executor, db := newPullProxyManager(t)
+	created, err := manager.Create(context.Background(), 42, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101",
+		TimeoutSec: 12, RTPType: 1, NoneReader: gbmodels.PullProxyNoneReaderKeep, RetryCount: -1,
+		EnableAudio: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, management.PullProxyApp, created.App)
+	require.Equal(t, management.PullProxyStreamID("rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101"), created.Stream)
+	require.True(t, created.Enabled)
+
+	require.Len(t, executor.added, 1)
+	request := executor.added[0]
+	require.Equal(t, int64(3), executor.addNodes[0])
+	require.Equal(t, -1, request.RetryCount)
+	require.Equal(t, 1, request.RTPType)
+	require.Equal(t, float64(12), request.TimeoutSec)
+	// auto_close 恒为 0：关不关由平台在 hook 里决定，ZLM 不能自己关。
+	require.NotNil(t, request.AutoClose)
+	require.Equal(t, 0, *request.AutoClose)
+	require.NotNil(t, request.EnableAudio)
+	require.Equal(t, 1, *request.EnableAudio)
+	require.NotNil(t, request.EnableMP4)
+	require.Equal(t, 0, *request.EnableMP4)
+
+	var stored gbmodels.GbZLMPullProxy
+	require.NoError(t, db.First(&stored).Error)
+	require.Equal(t, uint64(42), stored.CreatedBy)
+	require.Equal(t, "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", stored.SourceURL)
+
+	// 列表对外必须脱敏：口令不能回到浏览器。
+	require.NotContains(t, created.SourceURL, "secret")
+	require.Contains(t, created.SourceURL, "admin:******@")
+}
+
+func TestPullProxyCreateRejectsDuplicateSourceOnSameNode(t *testing.T) {
+	manager, _, _ := newPullProxyManager(t)
+	input := management.PullProxyCreateInput{NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10}
+	_, err := manager.Create(context.Background(), 1, input)
+	require.NoError(t, err)
+
+	_, err = manager.Create(context.Background(), 1, input)
+	require.Error(t, err)
+}
+
+func TestPullProxyNoneReaderDecisionFollowsStoredPolicy(t *testing.T) {
+	manager, _, _ := newPullProxyManager(t)
+	ctx := context.Background()
+
+	keep, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/keep", TimeoutSec: 10,
+		NoneReader: gbmodels.PullProxyNoneReaderKeep,
+	})
+	require.NoError(t, err)
+	onDemand, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/ondemand", TimeoutSec: 10,
+		NoneReader: gbmodels.PullProxyNoneReaderOnDemand,
+	})
+	require.NoError(t, err)
+
+	decision, err := manager.NoneReaderDecision(ctx, 3, management.PullProxyApp, keep.Stream)
+	require.NoError(t, err)
+	require.True(t, decision, "keep 策略必须保流")
+
+	decision, err = manager.NoneReaderDecision(ctx, 3, management.PullProxyApp, onDemand.Stream)
+	require.NoError(t, err)
+	require.False(t, decision, "ondemand 策略必须关流")
+
+	// 未登记的流不改变平台原有行为。
+	decision, err = manager.NoneReaderDecision(ctx, 3, management.PullProxyApp, "pull_00000000")
+	require.NoError(t, err)
+	require.False(t, decision)
+}
+
+func TestPullProxyRestoreSkipsDisabledAndRebuildsEnabled(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+
+	// 停用后不应被按需重拉。
+	_, err = manager.SetEnabled(ctx, created.ID, false)
+	require.NoError(t, err)
+	handled, err := manager.Restore(ctx, 3, management.PullProxyApp, created.Stream)
+	require.NoError(t, err)
+	require.False(t, handled)
+
+	// 重新启用后，on_stream_not_found 能把它拉起来。
+	_, err = manager.SetEnabled(ctx, created.ID, true)
+	require.NoError(t, err)
+	handled, err = manager.Restore(ctx, 3, management.PullProxyApp, created.Stream)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.NotEmpty(t, executor.added)
+}
+
+func TestPullProxyListMergesRuntimeStatePerNode(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{
+			Key: "__defaultVhost__/pull/" + created.Stream, Status: 0, StatusStr: "ok",
+			LiveSecs: 30, TotalReaderCount: 2, BytesSpeed: 1024,
+			Src: &zlm.ProxyMediaTuple{VHost: "__defaultVhost__", App: management.PullProxyApp, Stream: created.Stream},
+		}},
+	}
+	views, err := manager.List(ctx, management.PullProxyListQuery{})
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	require.True(t, views[0].Present)
+	require.True(t, views[0].Online)
+	require.Equal(t, 2, views[0].ReaderCount)
+	require.Equal(t, "node-a", views[0].NodeName)
+	require.NotEmpty(t, views[0].PlaybackURLs.HTTPFLV)
+}
+
+func TestPullProxyListKeepsRowWhenNodeIsUnreachable(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	_, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+
+	executor.listErr = errors.New("node down")
+	views, err := manager.List(ctx, management.PullProxyListQuery{})
+	require.NoError(t, err)
+	require.Len(t, views, 1, "节点不可达不能把配置行从列表里抹掉")
+	require.False(t, views[0].Present)
+	require.False(t, views[0].Online)
+}

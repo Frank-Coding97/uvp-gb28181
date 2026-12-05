@@ -2,6 +2,7 @@
 import MediaWorkspaceShell from "./MediaWorkspaceShell.vue";
 import { useMediaWorkspaceRoute } from "./useMediaWorkspaceRoute";
 import FFmpegPanel from "./ingress/FFmpegPanel.vue";
+import PullProxyPanel from "./ingress/PullProxyPanel.vue";
 import ProxyPanel from "./ingress/ProxyPanel.vue";
 import RTPPanel from "./ingress/RTPPanel.vue";
 
@@ -12,6 +13,11 @@ const views = [
   { key: "ffmpeg", label: "FFmpeg 源", description: "转码接入任务" },
   { key: "rtp", label: "RTP 服务", description: "端口与 SSRC" }
 ];
+
+// 拉流代理是「跨节点汇总」的列表页：节点是每一行的属性，不是页面范围。
+// 顶部节点选择器在这个视图下没有意义，还会让默认的「全部节点」变成不可用状态。
+// 推流 / FFmpeg / RTP 仍是节点级操作，保留选择器。
+const showScope = () => workspace.activeView.value !== "pull";
 </script>
 
 <template>
@@ -28,6 +34,7 @@ const views = [
     :auto-refresh="workspace.autoRefresh.value"
     :scope-loading="workspace.scopeLoading.value"
     :scope-error="workspace.scopeError.value ? '节点目录刷新失败' : ''"
+    :show-scope="showScope()"
     :allow-all="false"
     :requires-node="true"
     @update:active-view="workspace.setActiveView"
@@ -36,9 +43,9 @@ const views = [
     @refresh="workspace.refreshScope"
     @refresh-scope="workspace.refreshScope"
   >
-    <template #pull="{ active }"
-      ><ProxyPanel :active="active" kind="pull" :scope="workspace.scope.value" :nodes="workspace.nodes.value"
-    /></template>
+    <template #pull="{ active }">
+      <PullProxyPanel :active="active" :nodes="workspace.nodes.value" />
+    </template>
     <template #push="{ active }"
       ><ProxyPanel :active="active" kind="push" :scope="workspace.scope.value" :nodes="workspace.nodes.value"
     /></template>

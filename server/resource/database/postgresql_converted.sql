@@ -1,7 +1,7 @@
 -- UVP-GB28181 PostgreSQL release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: affb01a6f4442ee7d49c565b25edc29849deb559cac515cdfd472ec056bc11fa
+-- Schema fingerprint: manual_edit_pull_proxy_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 SET client_min_messages TO WARNING;
@@ -413,7 +413,6 @@ CREATE TABLE "gb_channel" (
   "latitude" NUMERIC(10,6) DEFAULT 0.000000,
   "position_source" VARCHAR(16) NOT NULL DEFAULT '',
   "position_updated_at" TIMESTAMP(3),
-  "catalog_present" BOOLEAN NOT NULL DEFAULT true,
   "status" SMALLINT DEFAULT 0,
   "stream_id" VARCHAR(64) NOT NULL DEFAULT '',
   "current_ssrc" VARCHAR(10) NOT NULL DEFAULT '',
@@ -2076,6 +2075,28 @@ COMMENT ON TABLE "gb_zlm_managed_resource" IS 'ZLM管理资源来源账本';
 CREATE INDEX "idx_gb_zlm_managed_resource_observed" ON "gb_zlm_managed_resource" ("node_id", "last_observed_at");
 CREATE INDEX "idx_gb_zlm_managed_resource_tombstone" ON "gb_zlm_managed_resource" ("node_id", "tombstoned_at");
 
+DROP TABLE IF EXISTS "gb_zlm_pull_proxy";
+CREATE TABLE "gb_zlm_pull_proxy" (
+  "id" BIGSERIAL PRIMARY KEY,
+  "node_id" BIGINT NOT NULL,
+  "app" VARCHAR(64) NOT NULL DEFAULT 'pull',
+  "stream" VARCHAR(128) NOT NULL,
+  "source_url" VARCHAR(1024) NOT NULL,
+  "timeout_sec" INTEGER NOT NULL DEFAULT 10,
+  "rtp_type" SMALLINT NOT NULL DEFAULT 0,
+  "none_reader" VARCHAR(16) NOT NULL DEFAULT 'keep',
+  "retry_count" INTEGER NOT NULL DEFAULT -1,
+  "enable_audio" SMALLINT NOT NULL DEFAULT 0,
+  "enable_mp4" SMALLINT NOT NULL DEFAULT 0,
+  "enabled" SMALLINT NOT NULL DEFAULT 1,
+  "created_by" BIGINT NOT NULL DEFAULT 0,
+  "created_at" TIMESTAMP(3) NOT NULL,
+  "updated_at" TIMESTAMP(3) NOT NULL,
+  CONSTRAINT "uk_gb_zlm_pull_proxy_identity" UNIQUE ("node_id", "app", "stream")
+);
+COMMENT ON TABLE "gb_zlm_pull_proxy" IS 'ZLM拉流代理配置';
+CREATE INDEX "idx_gb_zlm_pull_proxy_enabled" ON "gb_zlm_pull_proxy" ("node_id", "enabled");
+
 DROP TABLE IF EXISTS "meta_node";
 CREATE TABLE "meta_node" (
   "id" SERIAL PRIMARY KEY,
@@ -3525,7 +3546,16 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (684, '取消忽略更新版本', '/api/system/upgrade/notice/ignore', 'DELETE', '服务升级', '2026-10-29 11:26:25.000000', '2026-10-29 11:26:25.000000', NULL, 1),
 (685, '设置定时检查更新', '/api/system/upgrade/notice/auto-check', 'POST', '服务升级', '2026-10-29 12:18:23.000000', '2026-10-29 12:18:23.000000', NULL, 1),
 (686, '批量下载抓拍图像', '/api/gb28181/device-mgmt/snapshots/archive', 'GET', '图像库', '2026-11-04 16:41:24.000000', '2026-11-04 16:41:24.000000', NULL, 1),
-(687, '清空定时任务日志', '/api/sysJobResults/clear', 'POST', '日志中心', '2026-11-04 18:55:00.000000', '2026-11-04 18:55:00.000000', NULL, 1);
+(687, '清空定时任务日志', '/api/sysJobResults/clear', 'POST', '日志中心', '2026-11-04 18:55:00.000000', '2026-11-04 18:55:00.000000', NULL, 1),
+(688, 'Get channel video-share state', '/api/gb28181/channel-shares/:id', 'GET', 'Device management', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
+(689, 'Set channel video-share state', '/api/gb28181/channel-shares/:id', 'PUT', 'Device management', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
+(690, 'Acquire channel video-share link', '/api/gb28181/channel-shares/:id/link', 'POST', 'Device management', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
+(691, 'Regenerate channel video-share link', '/api/gb28181/channel-shares/:id/regenerate', 'POST', 'Device management', '2026-11-18 15:10:18.000000', '2026-11-18 15:10:18.000000', NULL, 1),
+(692, '查看拉流代理配置列表', '/api/gb28181/zlm/pull-proxies', 'GET', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
+(693, '新增拉流代理配置', '/api/gb28181/zlm/pull-proxies', 'POST', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
+(694, '编辑拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'PUT', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
+(695, '启停拉流代理', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
+(696, '删除拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -4063,7 +4093,16 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10356, 'p', 'role_1', '/api/system/upgrade/notice/ignore', 'DELETE', '*', '', ''),
 (10357, 'p', 'role_1', '/api/system/upgrade/notice/auto-check', 'POST', '*', '', ''),
 (10358, 'p', 'role_1', '/api/gb28181/device-mgmt/snapshots/archive', 'GET', '*', '', ''),
-(10359, 'p', 'role_1', '/api/sysJobResults/clear', 'POST', '*', '', '');
+(10359, 'p', 'role_1', '/api/sysJobResults/clear', 'POST', '*', '', ''),
+(10360, 'p', 'role_1', '/api/gb28181/channel-shares/:id', 'GET', '*', '', ''),
+(10361, 'p', 'role_1', '/api/gb28181/channel-shares/:id', 'PUT', '*', '', ''),
+(10362, 'p', 'role_1', '/api/gb28181/channel-shares/:id/link', 'POST', '*', '', ''),
+(10363, 'p', 'role_1', '/api/gb28181/channel-shares/:id/regenerate', 'POST', '*', '', ''),
+(10364, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies', 'GET', '*', '', ''),
+(10365, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies', 'POST', '*', '', ''),
+(10366, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'PUT', '*', '', ''),
+(10367, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '*', '', ''),
+(10368, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8136,8 +8175,8 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140377, 605),
 (140377, 653),
 (140378, 322),
-(140378, 324),
 (140378, 323),
+(140378, 324),
 (140379, 326),
 (140379, 327),
 (140379, 617),
@@ -8220,6 +8259,10 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140418, 431),
 (140418, 432),
 (140418, 433),
+(140418, 693),
+(140418, 694),
+(140418, 695),
+(140418, 696),
 (140419, 434),
 (140419, 435),
 (140419, 436),
@@ -8255,6 +8298,7 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140428, 409),
 (140428, 410),
 (140428, 411),
+(140428, 692),
 (140430, 394),
 (140430, 395),
 (140430, 396),
@@ -8308,14 +8352,14 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140452, 493),
 (140452, 597),
 (140452, 598),
-(140452, 599),
+(140452, 599);
+
+INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140452, 608),
 (140452, 609),
 (140452, 611),
 (140452, 678),
-(140452, 679);
-
-INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
+(140452, 679),
 (140452, 680),
 (140452, 681),
 (140453, 465),
@@ -8433,7 +8477,11 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140618, 685),
 (140619, 687),
 (140620, 686),
-(140621, 639);
+(140621, 639),
+(140622, 688),
+(140622, 689),
+(140622, 690),
+(140622, 691);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, false, NULL, 0);
 INSERT INTO "sys_role" ("id", "name", "sort", "status", "description", "parent_id", "created_at", "updated_at", "deleted_at", "created_by", "data_scope", "checked_depts") VALUES
@@ -8679,8 +8727,8 @@ INSERT INTO "sys_users" ("id", "username", "password", "email", "status", "dept_
 -- 自增水位：种子行用的是显式 id，PostgreSQL 的序列不会自己前进，
 -- 不补这一步，全新装环境第一次 INSERT 就会撞主键。
 SELECT setval(pg_get_serial_sequence('gb_sip_security_policy', 'id'), 1, true);
-SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 687, true);
-SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10359, true);
+SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 696, true);
+SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10368, true);
 SELECT setval(pg_get_serial_sequence('sys_department', 'id'), 1, true);
 SELECT setval(pg_get_serial_sequence('sys_dict', 'id'), 38, true);
 SELECT setval(pg_get_serial_sequence('sys_dict_item', 'id'), 299, true);

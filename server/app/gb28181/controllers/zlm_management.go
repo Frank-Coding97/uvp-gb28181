@@ -99,7 +99,10 @@ type ZLMManagementBundle struct {
 	Snapshot  ZLMSnapshotAPI
 	Sessions  ZLMSessionAPI
 	Proxies   ZLMProxyAPI
-	FFmpeg    ZLMFFmpegAPI
+	// PullProxies 是「接入管理」的拉流代理业务面：跨节点汇总、配置持久化、
+	// 按需重拉。与 Proxies（ZLM 资源浏览器）是两套语义，不要合并。
+	PullProxies ZLMPullProxyAPI
+	FFmpeg      ZLMFFmpegAPI
 	RTP       ZLMRTPAPI
 	Recording ZLMRecordingAPI
 }
@@ -430,4 +433,16 @@ func boundedBatchActionResult(results []string) string {
 		value += ",truncated"
 	}
 	return boundedSafeText(value, 128)
+}
+
+// ZLMPullProxyAPI 是接入管理拉流代理的业务面。
+//
+// 与 ZLMProxyAPI 的区别：后者是「ZLM 此刻有什么」的只读+受控删除视图，
+// 本接口管的是「用户想要什么」——配置落库、按需重拉、启停。
+type ZLMPullProxyAPI interface {
+	List(context.Context, management.PullProxyListQuery) ([]management.PullProxyView, error)
+	Create(context.Context, uint64, management.PullProxyCreateInput) (*management.PullProxyView, error)
+	Update(context.Context, uint64, management.PullProxyPatch) (*management.PullProxyView, error)
+	SetEnabled(context.Context, uint64, bool) (*management.PullProxyView, error)
+	Delete(context.Context, uint64) error
 }

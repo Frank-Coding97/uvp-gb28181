@@ -1,0 +1,644 @@
+package management
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	gbmodels "uvplatform.com/uvp-gb28181/app/gb28181/models"
+	"uvplatform.com/uvp-gb28181/app/gb28181/playurl"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
+	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
+)
+
+const (
+	// PullProxyApp 是接入管理创建的拉流代理固定使用的应用名。
+	// 与国标流的 rtp、预览的 live 区分开，运维一眼能看出这是外部拉流。
+	PullProxyApp = "pull"
+	// PullProxyStreamPrefix 是自动生成流 ID 的前缀。
+	PullProxyStreamPrefix = "pull_"
+
+	PullProxyDefaultTimeoutSec = 10
+	PullProxyMaxTimeoutSec     = 60
+	// PullProxyInfiniteRetry 与 ZLM 上游默认值一致：断线无限重试。
+	PullProxyInfiniteRetry = -1
+	PullProxyMaxRetryCount = 100
+)
+
+// PullProxyNodeSource 提供节点快照与媒体端口，用来校验目标节点和拼播放地址。
+type PullProxyNodeSource interface {
+	List() []*node.Node
+	ServerConfig(ctx context.Context, nodeID int64) (node.ServerConfig, error)
+}
+
+// PullProxyManager 管理「接入管理」里的拉流代理。
+//
+// 与通用 ProxyService 的分工：ProxyService 是 ZLM 资源的通用浏览器（面向运维，
+// 看的是 ZLM 此刻有什么）；本管理器是**产品功能**，管的是「用户想要什么」——
+// 配置持久化、按需重拉、播放地址下发。
+type PullProxyManager struct {
+	executor ProxyExecutor
+	ledger   *repo.ManagedResourceRepo
+	config   *repo.PullProxyRepo
+	nodes    PullProxyNodeSource
+	clock    func() time.Time
+}
+
+func NewPullProxyManager(
+	executor ProxyExecutor,
+	ledger *repo.ManagedResourceRepo,
+	config *repo.PullProxyRepo,
+	nodes PullProxyNodeSource,
+) *PullProxyManager {
+	return &PullProxyManager{executor: executor, ledger: ledger, config: config, nodes: nodes, clock: time.Now}
+}
+
+// PullProxyCreateInput 是创建表单的可写字段。应用名与流 ID 由服务端生成，
+// 源地址是用户唯一必须手填的项。
+type PullProxyCreateInput struct {
+	NodeID      int64  `json:"nodeId"`
+	SourceURL   string `json:"sourceUrl"`
+	TimeoutSec  int    `json:"timeoutSec"`
+	RTPType     int    `json:"rtpType"`
+	NoneReader  string `json:"noneReader"`
+	RetryCount  int    `json:"retryCount"`
+	EnableAudio bool   `json:"enableAudio"`
+	EnableMP4   bool   `json:"enableMp4"`
+}
+
+// PullProxyPatch 是可编辑字段。源地址与节点不可改：
+// 流 ID 是源地址的指纹，改地址等于换一路流，应当删除后重建。
+type PullProxyPatch struct {
+	TimeoutSec  int    `json:"timeoutSec"`
+	RTPType     int    `json:"rtpType"`
+	NoneReader  string `json:"noneReader"`
+	RetryCount  int    `json:"retryCount"`
+	EnableAudio bool   `json:"enableAudio"`
+	EnableMP4   bool   `json:"enableMp4"`
+}
+
+// PullProxyView 是列表/详情返回给前端的形状。
+//
+// 运行态字段全部实时来自 ZLM：配置行存在但代理不在，表示「按需模式下当前
+// 无人观看」，不是故障。
+type PullProxyView struct {
+	ID         uint64 `json:"id"`
+	NodeID     int64  `json:"nodeId"`
+	NodeName   string `json:"nodeName"`
+	App        string `json:"app"`
+	Stream     string `json:"stream"`
+	SourceURL  string `json:"sourceUrl"`
+	TimeoutSec int    `json:"timeoutSec"`
+	RTPType    int    `json:"rtpType"`
+	NoneReader string `json:"noneReader"`
+	RetryCount int    `json:"retryCount"`
+	EnableAudio bool  `json:"enableAudio"`
+	EnableMP4   bool  `json:"enableMp4"`
+	Enabled     bool  `json:"enabled"`
+	CreatedBy   uint64 `json:"createdBy"`
+	CreatedAt   int64  `json:"createdAt"`
+
+	// Present 表示 ZLM 侧此刻存在这个代理对象。
+	Present     bool   `json:"present"`
+	Online      bool   `json:"online"`
+	Status      int    `json:"status"`
+	StatusText  string `json:"statusText,omitempty"`
+	LiveSecs    int64  `json:"liveSecs"`
+	ReaderCount int    `json:"readerCount"`
+	BytesSpeed  uint64 `json:"bytesSpeed"`
+	RePullCount int    `json:"rePullCount"`
+
+	PlaybackURLs playurl.URLs `json:"playbackUrls"`
+}
+
+// PullProxyListQuery 是跨节点列表的查询条件。
+type PullProxyListQuery struct {
+	NodeID  int64
+	Enabled *bool
+	Keyword string
+}
+
+// Create 校验并创建一路拉流代理。
+func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in PullProxyCreateInput) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	if actorUserID == 0 {
+		return nil, NewValidationError(map[string]string{"actor": "is required"})
+	}
+	if in.NodeID <= 0 {
+		return nil, NewValidationError(map[string]string{"nodeId": "is required"})
+	}
+	mediaNode, err := m.requireActiveNode(ctx, in.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := parseProxyURL(in.SourceURL, pullProxySchemes)
+	if err != nil {
+		return nil, NewValidationError(map[string]string{"sourceUrl": "必须是受支持的拉流地址"})
+	}
+	normalized, err := normalizePullProxyConfig(in.TimeoutSec, in.RTPType, in.NoneReader, in.RetryCount)
+	if err != nil {
+		return nil, err
+	}
+	stream := PullProxyStreamID(in.SourceURL)
+	if _, err := m.config.GetByIdentity(ctx, in.NodeID, PullProxyApp, stream); err == nil {
+		return nil, NewValidationError(map[string]string{"sourceUrl": "该地址在本节点已创建过拉流代理"})
+	} else if !errors.Is(err, repo.ErrPullProxyNotFound) {
+		return nil, err
+	}
+
+	key, err := m.addProxy(ctx, in.NodeID, stream, in.SourceURL, normalized, in.EnableAudio, in.EnableMP4)
+	if err != nil {
+		return nil, err
+	}
+
+	row := &gbmodels.GbZLMPullProxy{
+		NodeID:      in.NodeID,
+		App:         PullProxyApp,
+		Stream:      stream,
+		SourceURL:   in.SourceURL,
+		TimeoutSec:  normalized.TimeoutSec,
+		RTPType:     normalized.RTPType,
+		NoneReader:  normalized.NoneReader,
+		RetryCount:  normalized.RetryCount,
+		EnableAudio: in.EnableAudio,
+		EnableMP4:   in.EnableMP4,
+		Enabled:     true,
+		CreatedBy:   actorUserID,
+	}
+	if err := m.config.Create(ctx, row); err != nil {
+		// ZLM 已经建好了代理，配置落库失败必须回滚，否则会出现
+		// 「ZLM 里有一条没人管、删不掉的流」。
+		m.deleteProxyBestEffort(ctx, in.NodeID, key)
+		return nil, err
+	}
+	m.registerLedgerBestEffort(ctx, actorUserID, in.NodeID, key, stream, parsed, in.SourceURL)
+
+	view := m.viewFromRow(*row, mediaNode)
+	view.SourceURL = redactPullProxyURL(in.SourceURL)
+	view.Present, view.Online, view.StatusText = true, true, "created"
+	view.PlaybackURLs = m.playbackURLs(ctx, in.NodeID, mediaNode, stream)
+	return &view, nil
+}
+
+// Update 修改可编辑配置。无人观看策略或音频/录制变化需要重建代理才生效，
+// 这里对运行中的代理做「删旧建新」，保证 ZLM 侧参数与配置一致。
+func (m *PullProxyManager) Update(ctx context.Context, id uint64, patch PullProxyPatch) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := normalizePullProxyConfig(patch.TimeoutSec, patch.RTPType, patch.NoneReader, patch.RetryCount)
+	if err != nil {
+		return nil, err
+	}
+	needsRebuild := normalized.NoneReader != row.NoneReader ||
+		normalized.RTPType != row.RTPType ||
+		normalized.TimeoutSec != row.TimeoutSec ||
+		normalized.RetryCount != row.RetryCount ||
+		patch.EnableAudio != row.EnableAudio ||
+		patch.EnableMP4 != row.EnableMP4
+
+	updated, err := m.config.UpdateConfig(ctx, id, gbmodels.GbZLMPullProxy{
+		TimeoutSec:  normalized.TimeoutSec,
+		RTPType:     normalized.RTPType,
+		NoneReader:  normalized.NoneReader,
+		RetryCount:  normalized.RetryCount,
+		EnableAudio: patch.EnableAudio,
+		EnableMP4:   patch.EnableMP4,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if needsRebuild && updated.Enabled {
+		if err := m.rebuildProxy(ctx, *updated); err != nil {
+			return nil, err
+		}
+	}
+	mediaNode, _ := m.requireActiveNode(ctx, updated.NodeID)
+	view := m.viewFromRow(*updated, mediaNode)
+	view.SourceURL = redactPullProxyURL(updated.SourceURL)
+	view.PlaybackURLs = m.playbackURLs(ctx, updated.NodeID, mediaNode, updated.Stream)
+	m.fillRuntime(ctx, &view)
+	return &view, nil
+}
+
+// SetEnabled 启停代理。停用只删 ZLM 侧代理对象，配置行保留，因此可以随时重新启用。
+func (m *PullProxyManager) SetEnabled(ctx context.Context, id uint64, enabled bool) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		if !row.Enabled {
+			if err := m.rebuildProxy(ctx, *row); err != nil {
+				return nil, err
+			}
+		} else if err := m.rebuildProxy(ctx, *row); err != nil {
+			// 已启用但代理不在（节点重启、被按需回收）时同样重建。
+			return nil, err
+		}
+	} else {
+		m.removeProxy(ctx, row.NodeID, row.App, row.Stream)
+	}
+	if err := m.config.SetEnabled(ctx, id, enabled); err != nil {
+		return nil, err
+	}
+	row.Enabled = enabled
+	mediaNode, _ := m.requireActiveNode(ctx, row.NodeID)
+	view := m.viewFromRow(*row, mediaNode)
+	view.SourceURL = redactPullProxyURL(row.SourceURL)
+	view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
+	m.fillRuntime(ctx, &view)
+	return &view, nil
+}
+
+// Delete 删除代理与配置行。
+func (m *PullProxyManager) Delete(ctx context.Context, id uint64) error {
+	if err := m.requireDependencies(); err != nil {
+		return err
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	m.removeProxy(ctx, row.NodeID, row.App, row.Stream)
+	if err := m.config.Delete(ctx, id); err != nil {
+		return err
+	}
+	m.tombstoneLedgerBestEffort(ctx, row.NodeID, row.App, row.Stream)
+	return nil
+}
+
+// List 汇总所有节点的拉流代理：配置来自本库，运行态逐个节点问 ZLM。
+//
+// 单个节点不可达不会让整页失败：该节点的行仍然返回（Present=false），
+// 由前端展示为「节点离线」。
+func (m *PullProxyManager) List(ctx context.Context, query PullProxyListQuery) ([]PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	rows, err := m.config.List(ctx, repo.PullProxyFilter{NodeID: query.NodeID, Enabled: query.Enabled, Keyword: query.Keyword})
+	if err != nil {
+		return nil, err
+	}
+	nodes := m.nodeIndex(ctx)
+	runtimeByNode := make(map[int64]map[string]zlm.StreamProxyInfo)
+	for _, row := range rows {
+		if _, loaded := runtimeByNode[row.NodeID]; loaded {
+			continue
+		}
+		items, err := m.executor.ListPull(ctx, row.NodeID)
+		if err != nil {
+			runtimeByNode[row.NodeID] = map[string]zlm.StreamProxyInfo{}
+			continue
+		}
+		index := make(map[string]zlm.StreamProxyInfo, len(items))
+		for _, item := range items {
+			if item.Src == nil {
+				continue
+			}
+			index[item.Src.App+"/"+item.Src.Stream] = item
+		}
+		runtimeByNode[row.NodeID] = index
+	}
+
+	views := make([]PullProxyView, 0, len(rows))
+	for _, row := range rows {
+		mediaNode := nodes[row.NodeID]
+		view := m.viewFromRow(row, mediaNode)
+		view.SourceURL = redactPullProxyURL(row.SourceURL)
+		if item, ok := runtimeByNode[row.NodeID][row.App+"/"+row.Stream]; ok {
+			applyProxyRuntime(&view, item)
+		}
+		if mediaNode != nil {
+			view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
+// ---------------------------------------------------------------------------
+// hook 侧能力
+// ---------------------------------------------------------------------------
+
+// NoneReaderDecision 回答「这路接入源无人观看时关不关」。
+//
+// 返回 keep=false 表示让 ZLM 关流（按需模式），关掉之后下一次播放器请求会
+// 触发 on_stream_not_found，由 Restore 重新拉起。
+// 未登记的流一律返回 keep=false，即维持平台原有策略，不改变现网行为。
+func (m *PullProxyManager) NoneReaderDecision(ctx context.Context, nodeID int64, app, stream string) (bool, error) {
+	if m == nil || m.config == nil || nodeID <= 0 {
+		return false, nil
+	}
+	row, err := m.config.GetByIdentity(ctx, nodeID, app, stream)
+	if err != nil {
+		if errors.Is(err, repo.ErrPullProxyNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !row.Enabled {
+		return false, nil
+	}
+	return row.NoneReader == gbmodels.PullProxyNoneReaderKeep, nil
+}
+
+// Restore 按配置重建代理，供 on_stream_not_found 在按需模式下调用。
+//
+// 返回 false 表示这路流不归本管理器管（未登记或已停用），调用方应继续走
+// 原有的自动点播判定。
+func (m *PullProxyManager) Restore(ctx context.Context, nodeID int64, app, stream string) (bool, error) {
+	if m == nil || m.config == nil || nodeID <= 0 {
+		return false, nil
+	}
+	row, err := m.config.GetByIdentity(ctx, nodeID, app, stream)
+	if err != nil {
+		if errors.Is(err, repo.ErrPullProxyNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !row.Enabled {
+		return false, nil
+	}
+	return true, m.rebuildProxy(ctx, *row)
+}
+
+// ---------------------------------------------------------------------------
+// 内部实现
+// ---------------------------------------------------------------------------
+
+type pullProxyConfig struct {
+	TimeoutSec int
+	RTPType    int
+	NoneReader string
+	RetryCount int
+}
+
+func normalizePullProxyConfig(timeoutSec, rtpType int, noneReader string, retryCount int) (pullProxyConfig, error) {
+	fields := map[string]string{}
+	if timeoutSec == 0 {
+		timeoutSec = PullProxyDefaultTimeoutSec
+	}
+	if timeoutSec < 1 || timeoutSec > PullProxyMaxTimeoutSec {
+		fields["timeoutSec"] = fmt.Sprintf("必须在 1-%d 秒之间", PullProxyMaxTimeoutSec)
+	}
+	if rtpType != 0 && rtpType != 1 {
+		fields["rtpType"] = "只能是 0（TCP）或 1（UDP）"
+	}
+	noneReader = strings.TrimSpace(noneReader)
+	if noneReader == "" {
+		noneReader = gbmodels.PullProxyNoneReaderKeep
+	}
+	if noneReader != gbmodels.PullProxyNoneReaderKeep && noneReader != gbmodels.PullProxyNoneReaderOnDemand {
+		fields["noneReader"] = "只能是 keep 或 ondemand"
+	}
+	if retryCount < PullProxyInfiniteRetry || retryCount > PullProxyMaxRetryCount {
+		fields["retryCount"] = fmt.Sprintf("必须在 -1（无限）到 %d 之间", PullProxyMaxRetryCount)
+	}
+	if len(fields) > 0 {
+		return pullProxyConfig{}, NewValidationError(fields)
+	}
+	return pullProxyConfig{TimeoutSec: timeoutSec, RTPType: rtpType, NoneReader: noneReader, RetryCount: retryCount}, nil
+}
+
+// PullProxyStreamID 由源地址生成稳定流 ID：同一地址永远同一个 ID，
+// 删除重建、平台重启都不变，第三方播放器手里的地址因此长期有效。
+func PullProxyStreamID(sourceURL string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(sourceURL)))
+	return PullProxyStreamPrefix + hex.EncodeToString(sum[:])[:8]
+}
+
+func (m *PullProxyManager) requireDependencies() error {
+	if m == nil || m.executor == nil || m.config == nil || m.nodes == nil {
+		return NewInternalError("", "pull proxy manager dependencies are not configured")
+	}
+	return nil
+}
+
+func (m *PullProxyManager) requireActiveNode(ctx context.Context, nodeID int64) (*node.Node, error) {
+	for _, candidate := range m.nodes.List() {
+		if candidate == nil || candidate.ID != nodeID {
+			continue
+		}
+		if !candidate.IsActive() {
+			return nil, NewValidationError(map[string]string{"nodeId": "节点当前不可用"})
+		}
+		return candidate, nil
+	}
+	return nil, NewValidationError(map[string]string{"nodeId": "节点不存在"})
+}
+
+func (m *PullProxyManager) nodeIndex(ctx context.Context) map[int64]*node.Node {
+	nodes := m.nodes.List()
+	index := make(map[int64]*node.Node, len(nodes))
+	for _, candidate := range nodes {
+		if candidate != nil {
+			index[candidate.ID] = candidate
+		}
+	}
+	return index
+}
+
+func (m *PullProxyManager) addProxy(ctx context.Context, nodeID int64, stream, sourceURL string, cfg pullProxyConfig, enableAudio, enableMP4 bool) (string, error) {
+	// auto_close 恒为 0：两种无人观看策略都由平台在 hook 里决定，
+	// 不让 ZLM 自行关流，否则「按需重拉」会退化成「关了就再也起不来」。
+	autoClose := 0
+	audio := boolToInt(enableAudio)
+	mp4 := boolToInt(enableMP4)
+	result, err := m.executor.AddPull(ctx, nodeID, zlm.StreamProxyRequest{
+		VHost: "__defaultVhost__", App: PullProxyApp, Stream: stream, URL: sourceURL,
+		RetryCount: cfg.RetryCount, RTPType: cfg.RTPType, TimeoutSec: float64(cfg.TimeoutSec),
+		AutoClose: &autoClose, EnableAudio: &audio, EnableMP4: &mp4,
+	})
+	if err != nil {
+		return "", normalizeProxyError(err, nodeID)
+	}
+	if result == nil || strings.TrimSpace(result.Key) == "" {
+		return "", NewInternalError(nodeIDString(nodeID), "ZLM 未返回代理 key")
+	}
+	return strings.TrimSpace(result.Key), nil
+}
+
+// rebuildProxy 删掉 ZLM 侧旧代理后按配置重建。
+//
+// ⛔ 必须先删：addStreamProxy 对已存在的 key 会失败，而按需模式关流之后
+// 代理对象可能仍留在 ZLM 列表里（取决于 auto_del），不先删就会「启用了却拉不起来」。
+func (m *PullProxyManager) rebuildProxy(ctx context.Context, row gbmodels.GbZLMPullProxy) error {
+	cfg := pullProxyConfig{
+		TimeoutSec: row.TimeoutSec,
+		RTPType:    row.RTPType,
+		NoneReader: row.NoneReader,
+		RetryCount: row.RetryCount,
+	}
+	m.removeProxy(ctx, row.NodeID, row.App, row.Stream)
+	if _, err := m.addProxy(ctx, row.NodeID, row.Stream, row.SourceURL, cfg, row.EnableAudio, row.EnableMP4); err != nil {
+		return err
+	}
+	return nil
+}
+
+// removeProxy 删除 ZLM 侧代理，找不到视为已删除。
+func (m *PullProxyManager) removeProxy(ctx context.Context, nodeID int64, app, stream string) {
+	if m == nil || m.executor == nil {
+		return
+	}
+	key, ok := m.findProxyKey(ctx, nodeID, app, stream)
+	if !ok {
+		return
+	}
+	m.deleteProxyBestEffort(ctx, nodeID, key)
+}
+
+func (m *PullProxyManager) deleteProxyBestEffort(ctx context.Context, nodeID int64, key string) {
+	if key == "" {
+		return
+	}
+	// 补偿删除必须独立于请求 context：请求被取消时仍要把 ZLM 侧清干净。
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, _ = m.executor.DeletePull(cleanupCtx, nodeID, key)
+}
+
+func (m *PullProxyManager) findProxyKey(ctx context.Context, nodeID int64, app, stream string) (string, bool) {
+	items, err := m.executor.ListPull(ctx, nodeID)
+	if err != nil {
+		return "", false
+	}
+	for _, item := range items {
+		if item.Src != nil && item.Src.App == app && item.Src.Stream == stream && item.Key != "" {
+			return item.Key, true
+		}
+	}
+	return "", false
+}
+
+func (m *PullProxyManager) registerLedgerBestEffort(ctx context.Context, actorUserID uint64, nodeID int64, key, stream string, parsed *url.URL, sourceURL string) {
+	if m.ledger == nil {
+		return
+	}
+	media := MediaIdentity{Schema: parsed.Scheme, Vhost: "__defaultVhost__", App: PullProxyApp, Stream: stream}
+	identity := proxyLedgerIdentity(ProxyKindPull, nodeID, key, media)
+	fingerprint := proxyLedgerFingerprint(ProxyKindPull, identity, sourceURL)
+	_, _ = m.ledger.Register(ctx, repo.ManagedResourceRegistration{
+		Identity: identity, CreatedBy: actorUserID, Fingerprint: fingerprint,
+		Summary: "pull source " + redactPullProxyURL(sourceURL),
+	})
+}
+
+func (m *PullProxyManager) tombstoneLedgerBestEffort(ctx context.Context, nodeID int64, app, stream string) {
+	if m.ledger == nil {
+		return
+	}
+	rows, err := m.ledger.List(ctx, repo.ManagedResourceFilter{NodeID: nodeID, ResourceType: ProxyResourceTypePull, App: app, Stream: stream})
+	if err != nil {
+		return
+	}
+	for _, row := range rows {
+		if row.TombstonedAt != nil {
+			continue
+		}
+		identity := repo.ManagedResourceIdentity{
+			NodeID: row.NodeID, ResourceType: row.ResourceType, ResourceKey: row.ResourceKey,
+			Schema: row.Schema, Vhost: row.Vhost, App: row.App, Stream: row.Stream,
+		}
+		_, _ = m.ledger.Tombstone(ctx, identity, m.clock().UTC())
+	}
+}
+
+func (m *PullProxyManager) viewFromRow(row gbmodels.GbZLMPullProxy, mediaNode *node.Node) PullProxyView {
+	view := PullProxyView{
+		ID: row.ID, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
+		TimeoutSec: row.TimeoutSec, RTPType: row.RTPType, NoneReader: row.NoneReader,
+		RetryCount: row.RetryCount, EnableAudio: row.EnableAudio, EnableMP4: row.EnableMP4,
+		Enabled: row.Enabled, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
+	}
+	if mediaNode != nil {
+		view.NodeName = mediaNode.Name
+	}
+	return view
+}
+
+// fillRuntime 给单行视图补上 ZLM 运行态（列表页用批量索引，单行用这个）。
+func (m *PullProxyManager) fillRuntime(ctx context.Context, view *PullProxyView) {
+	if view == nil || m.executor == nil {
+		return
+	}
+	items, err := m.executor.ListPull(ctx, view.NodeID)
+	if err != nil {
+		return
+	}
+	for _, item := range items {
+		if item.Src != nil && item.Src.App == view.App && item.Src.Stream == view.Stream {
+			applyProxyRuntime(view, item)
+			return
+		}
+	}
+}
+
+func applyProxyRuntime(view *PullProxyView, item zlm.StreamProxyInfo) {
+	view.Present = true
+	view.Status = item.Status
+	view.StatusText = safeProxyStatusText(item.StatusStr)
+	view.LiveSecs = maxInt64(item.LiveSecs)
+	view.ReaderCount = maxInt(item.TotalReaderCount)
+	view.BytesSpeed = item.BytesSpeed
+	view.RePullCount = maxInt(item.RePullCount)
+	// status==0 是 ZLM 的「拉流成功」；非 0 是最近一次失败码，
+	// 代理对象还在但流是断的，不能报成在线。
+	view.Online = item.Status == 0
+}
+
+func (m *PullProxyManager) playbackURLs(ctx context.Context, nodeID int64, mediaNode *node.Node, stream string) playurl.URLs {
+	if mediaNode == nil || m.nodes == nil {
+		return playurl.URLs{}
+	}
+	cfg, err := m.nodes.ServerConfig(ctx, nodeID)
+	if err != nil {
+		return playurl.URLs{}
+	}
+	return playurl.Build(mediaNode.EffectivePlaybackHost(), cfg, PullProxyApp, stream)
+}
+
+// redactPullProxyURL 保留协议、账号、主机与路径，只把口令换成固定掩码。
+//
+// ⛔ 不能复用 ProxyURLSummary：它只给 scheme+host，运维看不出这是哪个相机的
+// 哪条子码流，等于把「地址」这一列做废了。
+func redactPullProxyURL(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	auth := ""
+	if parsed.User != nil {
+		username := parsed.User.Username()
+		if username == "" {
+			auth = "******@"
+		} else {
+			auth = username + ":******@"
+		}
+	}
+	return parsed.Scheme + "://" + auth + parsed.Host + parsed.EscapedPath()
+}
+
+func boolToInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}

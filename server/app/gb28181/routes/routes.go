@@ -575,6 +575,12 @@ func SetHookLifecycleRecorder(recorder gbplay.StreamLifecycleRecorder) {
 	hookController.SetLifecycleRecorder(recorder)
 }
 
+// SetIngressSourcePolicy 注入接入管理拉流代理策略：无人观看判定 + 按需重建。
+// 由 bootstrap 在 ZLM 管理核心装配完成后调用；传 nil 表示回到「一律关流」的旧行为。
+func SetIngressSourcePolicy(policy gbhandler.IngressSourcePolicy) {
+	hookController.SetIngressSourcePolicy(policy)
+}
+
 func SetHookAuthResolver(resolver gbhandler.HookAuthNodeResolver) {
 	hookAuthenticator.SetResolver(resolver)
 }
@@ -1239,6 +1245,13 @@ func registerZLMManagementRoutes(zlm *gin.RouterGroup) {
 	zlm.GET("/nodes/:id/sessions/network", func(c *gin.Context) { currentZLMManagementController().NetworkSessions(c) })
 	zlm.GET("/nodes/:id/sessions/viewers", func(c *gin.Context) { currentZLMManagementController().SessionViewers(c) })
 	zlm.POST("/nodes/:id/sessions/kick", func(c *gin.Context) { currentZLMManagementController().KickSession(c) })
+
+	// 接入管理：跨节点的拉流代理配置（与上面的 ZLM 资源浏览器是两套语义）。
+	zlm.GET("/pull-proxies", func(c *gin.Context) { currentZLMManagementController().PullProxyConfigs(c) })
+	zlm.POST("/pull-proxies", func(c *gin.Context) { currentZLMManagementController().CreatePullProxyConfig(c) })
+	zlm.PUT("/pull-proxies/:id", func(c *gin.Context) { currentZLMManagementController().UpdatePullProxyConfig(c) })
+	zlm.POST("/pull-proxies/:id/enabled", func(c *gin.Context) { currentZLMManagementController().SetPullProxyEnabled(c) })
+	zlm.DELETE("/pull-proxies/:id", func(c *gin.Context) { currentZLMManagementController().DeletePullProxyConfig(c) })
 
 	zlm.GET("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().PullProxies(c) })
 	zlm.POST("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().CreatePullProxy(c) })

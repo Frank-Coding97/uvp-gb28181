@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: affb01a6f4442ee7d49c565b25edc29849deb559cac515cdfd472ec056bc11fa
+-- Schema fingerprint: manual_edit_pull_proxy_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -480,7 +480,6 @@ BEGIN
     [latitude] DECIMAL(10,6) DEFAULT 0.000000,
     [position_source] NVARCHAR(16) NOT NULL DEFAULT N'',
     [position_updated_at] DATETIME2(3),
-    [catalog_present] BIT NOT NULL CONSTRAINT [df_gb_channel_catalog_present] DEFAULT 1,
     [status] TINYINT DEFAULT 0,
     [stream_id] NVARCHAR(64) NOT NULL DEFAULT N'',
     [current_ssrc] NVARCHAR(10) NOT NULL DEFAULT N'',
@@ -2344,6 +2343,31 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_mana
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_managed_resource') AND name=N'idx_gb_zlm_managed_resource_tombstone')
   CREATE INDEX [idx_gb_zlm_managed_resource_tombstone] ON [gb_zlm_managed_resource] ([node_id], [tombstoned_at]);
 
+IF OBJECT_ID(N'gb_zlm_pull_proxy', N'U') IS NOT NULL DROP TABLE [gb_zlm_pull_proxy];
+IF OBJECT_ID(N'gb_zlm_pull_proxy', N'U') IS NULL
+BEGIN
+  CREATE TABLE [gb_zlm_pull_proxy] (
+    [id] BIGINT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+    [node_id] BIGINT NOT NULL,
+    [app] NVARCHAR(64) NOT NULL DEFAULT N'pull',
+    [stream] NVARCHAR(128) NOT NULL,
+    [source_url] NVARCHAR(1024) NOT NULL,
+    [timeout_sec] INT NOT NULL DEFAULT 10,
+    [rtp_type] TINYINT NOT NULL DEFAULT 0,
+    [none_reader] NVARCHAR(16) NOT NULL DEFAULT N'keep',
+    [retry_count] INT NOT NULL DEFAULT -1,
+    [enable_audio] TINYINT NOT NULL DEFAULT 0,
+    [enable_mp4] TINYINT NOT NULL DEFAULT 0,
+    [enabled] TINYINT NOT NULL DEFAULT 1,
+    [created_by] BIGINT NOT NULL DEFAULT 0,
+    [created_at] DATETIME2(3) NOT NULL,
+    [updated_at] DATETIME2(3) NOT NULL,
+    CONSTRAINT [uk_gb_zlm_pull_proxy_identity] UNIQUE ([node_id], [app], [stream])
+  );
+END;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_pull_proxy') AND name=N'idx_gb_zlm_pull_proxy_enabled')
+  CREATE INDEX [idx_gb_zlm_pull_proxy_enabled] ON [gb_zlm_pull_proxy] ([node_id], [enabled]);
+
 IF OBJECT_ID(N'meta_node', N'U') IS NOT NULL DROP TABLE [meta_node];
 IF OBJECT_ID(N'meta_node', N'U') IS NULL
 BEGIN
@@ -3786,7 +3810,16 @@ INSERT INTO [sys_api] ([id], [title], [path], [method], [api_group], [created_at
 (684, N'取消忽略更新版本', N'/api/system/upgrade/notice/ignore', N'DELETE', N'服务升级', N'2026-10-29 11:26:25.000000', N'2026-10-29 11:26:25.000000', NULL, 1),
 (685, N'设置定时检查更新', N'/api/system/upgrade/notice/auto-check', N'POST', N'服务升级', N'2026-10-29 12:18:23.000000', N'2026-10-29 12:18:23.000000', NULL, 1),
 (686, N'批量下载抓拍图像', N'/api/gb28181/device-mgmt/snapshots/archive', N'GET', N'图像库', N'2026-11-04 16:41:24.000000', N'2026-11-04 16:41:24.000000', NULL, 1),
-(687, N'清空定时任务日志', N'/api/sysJobResults/clear', N'POST', N'日志中心', N'2026-11-04 18:55:00.000000', N'2026-11-04 18:55:00.000000', NULL, 1);
+(687, N'清空定时任务日志', N'/api/sysJobResults/clear', N'POST', N'日志中心', N'2026-11-04 18:55:00.000000', N'2026-11-04 18:55:00.000000', NULL, 1),
+(688, N'Get channel video-share state', N'/api/gb28181/channel-shares/:id', N'GET', N'Device management', N'2026-11-18 15:10:18.000000', N'2026-11-18 15:10:18.000000', NULL, 1),
+(689, N'Set channel video-share state', N'/api/gb28181/channel-shares/:id', N'PUT', N'Device management', N'2026-11-18 15:10:18.000000', N'2026-11-18 15:10:18.000000', NULL, 1),
+(690, N'Acquire channel video-share link', N'/api/gb28181/channel-shares/:id/link', N'POST', N'Device management', N'2026-11-18 15:10:18.000000', N'2026-11-18 15:10:18.000000', NULL, 1),
+(691, N'Regenerate channel video-share link', N'/api/gb28181/channel-shares/:id/regenerate', N'POST', N'Device management', N'2026-11-18 15:10:18.000000', N'2026-11-18 15:10:18.000000', NULL, 1),
+(692, N'查看拉流代理配置列表', N'/api/gb28181/zlm/pull-proxies', N'GET', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
+(693, N'新增拉流代理配置', N'/api/gb28181/zlm/pull-proxies', N'POST', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
+(694, N'编辑拉流代理配置', N'/api/gb28181/zlm/pull-proxies/:id', N'PUT', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
+(695, N'启停拉流代理', N'/api/gb28181/zlm/pull-proxies/:id/enabled', N'POST', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1),
+(696, N'删除拉流代理配置', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'流媒体管理', N'2026-12-05 11:00:00.000000', N'2026-12-05 11:00:00.000000', NULL, 1);
 SET IDENTITY_INSERT [sys_api] OFF;
 SET IDENTITY_INSERT [sys_casbin_rule] ON;
 INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]) VALUES
@@ -4326,7 +4359,16 @@ INSERT INTO [sys_casbin_rule] ([id], [ptype], [v0], [v1], [v2], [v3], [v4], [v5]
 (10356, N'p', N'role_1', N'/api/system/upgrade/notice/ignore', N'DELETE', N'*', N'', N''),
 (10357, N'p', N'role_1', N'/api/system/upgrade/notice/auto-check', N'POST', N'*', N'', N''),
 (10358, N'p', N'role_1', N'/api/gb28181/device-mgmt/snapshots/archive', N'GET', N'*', N'', N''),
-(10359, N'p', N'role_1', N'/api/sysJobResults/clear', N'POST', N'*', N'', N'');
+(10359, N'p', N'role_1', N'/api/sysJobResults/clear', N'POST', N'*', N'', N''),
+(10360, N'p', N'role_1', N'/api/gb28181/channel-shares/:id', N'GET', N'*', N'', N''),
+(10361, N'p', N'role_1', N'/api/gb28181/channel-shares/:id', N'PUT', N'*', N'', N''),
+(10362, N'p', N'role_1', N'/api/gb28181/channel-shares/:id/link', N'POST', N'*', N'', N''),
+(10363, N'p', N'role_1', N'/api/gb28181/channel-shares/:id/regenerate', N'POST', N'*', N'', N''),
+(10364, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies', N'GET', N'*', N'', N''),
+(10365, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies', N'POST', N'*', N'', N''),
+(10366, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id', N'PUT', N'*', N'', N''),
+(10367, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id/enabled', N'POST', N'*', N'', N''),
+(10368, N'p', N'role_1', N'/api/gb28181/zlm/pull-proxies/:id', N'DELETE', N'*', N'', N'');
 SET IDENTITY_INSERT [sys_casbin_rule] OFF;
 INSERT INTO [sys_civil_code] ([code], [name], [short_name], [parent_code], [level], [pinyin], [created_at], [updated_at]) VALUES
 (N'110000', N'北京市', N'北京市', N'', 1, N'', N'2026-07-18 17:27:38.000000', N'2026-07-18 17:27:38.000000'),
@@ -8408,8 +8450,8 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140377, 605),
 (140377, 653),
 (140378, 322),
-(140378, 324),
 (140378, 323),
+(140378, 324),
 (140379, 326),
 (140379, 327),
 (140379, 617),
@@ -8492,6 +8534,10 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140418, 431),
 (140418, 432),
 (140418, 433),
+(140418, 693),
+(140418, 694),
+(140418, 695),
+(140418, 696),
 (140419, 434),
 (140419, 435),
 (140419, 436),
@@ -8527,6 +8573,7 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140428, 409),
 (140428, 410),
 (140428, 411),
+(140428, 692),
 (140430, 394),
 (140430, 395),
 (140430, 396),
@@ -8580,14 +8627,14 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140452, 493),
 (140452, 597),
 (140452, 598),
-(140452, 599),
+(140452, 599);
+
+INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140452, 608),
 (140452, 609),
 (140452, 611),
 (140452, 678),
-(140452, 679);
-
-INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
+(140452, 679),
 (140452, 680),
 (140452, 681),
 (140453, 465),
@@ -8705,7 +8752,11 @@ INSERT INTO [sys_menu_api] ([menu_id], [api_id]) VALUES
 (140618, 685),
 (140619, 687),
 (140620, 686),
-(140621, 639);
+(140621, 639),
+(140622, 688),
+(140622, 689),
+(140622, 690),
+(140622, 691);
 INSERT INTO [sys_openapi_security_state] ([id], [must_auth_locked], [locked_at], [lock_version]) VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT [sys_role] ON;

@@ -2,6 +2,7 @@ package gb28181
 
 import (
 	"context"
+	"errors"
 
 	"go.uber.org/zap"
 
@@ -27,6 +28,9 @@ type zlmManagementCoreRuntime struct {
 	restart         *gbzlmsvc.RestartCoordinator
 	overview        *gbzlmmanagement.OverviewSampler
 	ffmpegTemplates gbzlmmanagement.FFmpegTemplateRegistry
+	// pullProxies 是「接入管理」的拉流代理业务面，同时供 hook 的
+	// 无人观看判定与按需重建使用。
+	pullProxies *gbzlmmanagement.PullProxyManager
 }
 
 type zlmManagementBusinessRuntime struct {
@@ -73,9 +77,20 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 			app.ZapLog.Named("zlm.metrics").Warn("ZLM 媒体实时速率采样失败", zap.String("event", "zlm.metrics.sample_failed"), zap.Error(err))
 		}
 	})
+	pullProxies := gbzlmmanagement.NewPullProxyManager(
+		gbzlmmanagement.NewNodeProxyExecutor(executor),
+		ledger,
+		gbzlmrepo.NewPullProxyRepo(app.DB()),
+		pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache},
+	)
+	// hook 侧必须在核心装配时就有策略：无人观看回调和按需重建都走它。
+	// 传 nil 会让拉流代理退回「没人看就关、关了不会自己起来」的旧行为。
+	gbroutes.SetIngressSourcePolicy(pullProxies)
+
 	zlmManagementCore = &zlmManagementCoreRuntime{
 		registry: zlmRegistry, executor: executor,
 		runtime: runtime, ledger: ledger, restart: restart, overview: overview,
+		pullProxies: pullProxies,
 		// No production allow-list source exists yet. An explicit empty set
 		// keeps FFmpeg listing available while create rejects every template
 		// instead of accepting arbitrary command text.
@@ -129,6 +144,7 @@ func clearZLMManagementController() {
 
 func teardownZLMManagementCore() {
 	clearZLMManagementController()
+	gbroutes.SetIngressSourcePolicy(nil)
 	gbroutes.SetRestartStartedNotifier(nil)
 	if zlmManagementCore != nil && zlmManagementCore.overview != nil {
 		zlmManagementCore.overview.Close()
@@ -193,6 +209,10 @@ func newZLMManagementBundle(core *zlmManagementCoreRuntime, business zlmManageme
 		bundle.Overview = core.overview
 	}
 
+	if core.pullProxies != nil {
+		bundle.PullProxies = core.pullProxies
+	}
+
 	if core.ledger != nil {
 		proxyExecutor := gbzlmmanagement.NewNodeProxyExecutor(core.executor)
 		ingressCapabilities := gbzlmmanagement.NewIngressCapabilityReader(core.runtime)
@@ -236,4 +256,27 @@ func newZLMManagementBundle(core *zlmManagementCoreRuntime, business zlmManageme
 		})
 	}
 	return bundle
+}
+
+// pullProxyNodeSource 把节点注册表与媒体端口缓存接到拉流代理管理器上。
+//
+// ⛔ 端口配置来自 ZLM 运行时（`[http] port` 等），不能从节点表推断：
+// 节点表只存 API 端口，播放端口由 ZLM 配置决定，猜错就会下发一个连不上的地址。
+type pullProxyNodeSource struct {
+	registry *node.Registry
+	configs  *zlm.ServerConfigCache
+}
+
+func (s pullProxyNodeSource) List() []*node.Node {
+	if s.registry == nil {
+		return nil
+	}
+	return s.registry.List()
+}
+
+func (s pullProxyNodeSource) ServerConfig(ctx context.Context, nodeID int64) (node.ServerConfig, error) {
+	if s.configs == nil {
+		return node.ServerConfig{}, errors.New("media server config cache is not configured")
+	}
+	return s.configs.Refresh(ctx, nodeID)
 }

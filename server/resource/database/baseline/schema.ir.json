@@ -3,10 +3,10 @@
   "meta": {
     "source_database": "uvp_gb28181",
     "source_server_version": "8.0.46",
-    "live_table_count": 118,
-    "included_table_count": 117,
+    "live_table_count": 119,
+    "included_table_count": 118,
     "excluded_table_count": 20,
-    "schema_fingerprint": "affb01a6f4442ee7d49c565b25edc29849deb559cac515cdfd472ec056bc11fa",
+    "schema_fingerprint": "manual_edit_pull_proxy_2026_12_05",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -16650,6 +16650,190 @@
             },
             {
               "name": "tombstoned_at",
+              "prefix": null
+            }
+          ]
+        }
+      ],
+      "foreign_keys": [],
+      "checks": [],
+      "seeded": false
+    },
+    {
+      "name": "gb_zlm_pull_proxy",
+      "comment": "ZLM拉流代理配置",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": null,
+          "extra": "auto_increment",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "node_id",
+          "type": "bigint",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "app",
+          "type": "varchar(64)",
+          "nullable": false,
+          "default": "pull",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "stream",
+          "type": "varchar(128)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "source_url",
+          "type": "varchar(1024)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "timeout_sec",
+          "type": "int",
+          "nullable": false,
+          "default": "10",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "rtp_type",
+          "type": "tinyint unsigned",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "none_reader",
+          "type": "varchar(16)",
+          "nullable": false,
+          "default": "keep",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "retry_count",
+          "type": "int",
+          "nullable": false,
+          "default": "-1",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "enable_audio",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "enable_mp4",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "enabled",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "1",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "created_by",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "created_at",
+          "type": "datetime(3)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime(3)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        }
+      ],
+      "primary_key": [
+        {
+          "name": "id",
+          "prefix": null
+        }
+      ],
+      "uniques": [
+        {
+          "name": "uk_gb_zlm_pull_proxy_identity",
+          "columns": [
+            {
+              "name": "node_id",
+              "prefix": null
+            },
+            {
+              "name": "app",
+              "prefix": null
+            },
+            {
+              "name": "stream",
+              "prefix": null
+            }
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_gb_zlm_pull_proxy_enabled",
+          "columns": [
+            {
+              "name": "node_id",
+              "prefix": null
+            },
+            {
+              "name": "enabled",
               "prefix": null
             }
           ]

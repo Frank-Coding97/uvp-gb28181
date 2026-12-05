@@ -29,6 +29,14 @@ type StreamProxyRequest struct {
 	RetryCount int
 	RTPType    int
 	TimeoutSec float64
+	// AutoClose 是 ZLM 的 auto_close：1 表示无人观看时 ZLM 自行关流，
+	// 0 表示回调平台由平台决定。用指针区分「不指定」和「显式传 0」——
+	// ZLM 的 auto_close 默认值随版本变化，拉流代理必须显式声明。
+	AutoClose *int
+	// EnableAudio / EnableMP4 同理：ZLM 的 enable_audio 默认是 1，
+	// 想关音频就必须显式传 0，不能靠省略。
+	EnableAudio *int
+	EnableMP4   *int
 }
 
 // StreamPusherProxyRequest describes a ZLM push-stream proxy.
@@ -232,6 +240,15 @@ func (c *Client) AddStreamProxy(ctx context.Context, in StreamProxyRequest) (*Pr
 	}
 	if err := addOptionalProxyParams(params, in.RetryCount, in.RTPType, in.TimeoutSec); err != nil {
 		return nil, err
+	}
+	if in.AutoClose != nil {
+		params["auto_close"] = strconv.Itoa(*in.AutoClose)
+	}
+	if in.EnableAudio != nil {
+		params["enable_audio"] = strconv.Itoa(*in.EnableAudio)
+	}
+	if in.EnableMP4 != nil {
+		params["enable_mp4"] = strconv.Itoa(*in.EnableMP4)
 	}
 	var response struct {
 		baseResp
