@@ -28,61 +28,48 @@ const props = withDefaults(
   { active: true, nodes: () => [] }
 );
 
-type TemplateGlyph = "camera" | "custom";
-
 interface SourceTemplate {
   key: string;
   label: string;
-  hint: string;
-  /** 品牌色：图标与选中态边框用它 */
+  /** 卡片上的厂商缩写，两个海康版本靠下方名称区分 */
+  abbr: string;
+  /** 亮色下的品牌色：缩写、选中边框用它 */
   brand: string;
-  /** 未选中时图标底色（品牌色的浅色版，手写避免依赖 color-mix） */
-  soft: string;
-  glyph: TemplateGlyph;
+  /** 暗色下用的品牌色（同色相提亮，保证在深底上有对比度） */
+  brandDark: string;
   /** 地址路径，{ch} 为通道号占位；自定义没有固定路径，由用户直接填完整地址 */
   path?: string;
 }
 
 /** 常用安防厂家模板：用户只填 IP / 端口 / 账号 / 密码，路径自动拼。 */
 const sourceTemplates: SourceTemplate[] = [
-  { key: "custom", label: "自定义", hint: "直接填写完整地址", brand: "#4e5561", soft: "#e7ebef", glyph: "custom" },
+  { key: "custom", label: "自定义", abbr: "自", brand: "#4e5561", brandDark: "#a3aebd" },
   {
     key: "hik-new",
     label: "海康（新版）",
-    hint: "Streaming/Channels",
+    abbr: "HK",
     brand: "#d81e06",
-    soft: "#fdecea",
-    glyph: "camera",
+    brandDark: "#ff6f5e",
     path: "/Streaming/Channels/{ch}01"
   },
   {
     key: "hik-old",
     label: "海康（老版）",
-    hint: "h264/ch1/main",
+    abbr: "HK",
     brand: "#a8201a",
-    soft: "#fbeae8",
-    glyph: "camera",
+    brandDark: "#e8736a",
     path: "/h264/ch{ch}/main/av_stream"
   },
   {
     key: "dahua",
     label: "大华",
-    hint: "cam/realmonitor",
+    abbr: "DH",
     brand: "#1a5fd0",
-    soft: "#e9effb",
-    glyph: "camera",
+    brandDark: "#6fa6ff",
     path: "/cam/realmonitor?channel={ch}&subtype=0"
   },
-  {
-    key: "uniview",
-    label: "宇视",
-    hint: "media/video",
-    brand: "#0f8b8d",
-    soft: "#e4f4f4",
-    glyph: "camera",
-    path: "/media/video{ch}"
-  },
-  { key: "tiandy", label: "天地伟业", hint: "通道/码流", brand: "#c2740a", soft: "#fdf2e4", glyph: "camera", path: "/{ch}/1" }
+  { key: "uniview", label: "宇视", abbr: "YS", brand: "#0f8b8d", brandDark: "#4ed3d5", path: "/media/video{ch}" },
+  { key: "tiandy", label: "天地伟业", abbr: "TD", brand: "#c2740a", brandDark: "#f2b055", path: "/{ch}/1" }
 ];
 
 /** 断线重试给中文档位，别让用户对着 -1 猜含义。 */
@@ -95,8 +82,8 @@ const retryPresets = [
 ];
 
 const noneReaderOptions = [
-  { label: "常驻保流", value: "keep", hint: "没人看也不断开，地址长期可用" },
-  { label: "按需拉流", value: "ondemand", hint: "没人看就关流，有人播放时自动重连" }
+  { label: "常驻保流", value: "keep" },
+  { label: "按需拉流", value: "ondemand" }
 ];
 
 const canManage = computed(() => hasPermission("gb28181:zlm:proxy:manage"));
@@ -192,8 +179,7 @@ const form = reactive({
   noneReader: "keep" as PullProxyNoneReader,
   retryCount: -1,
   enableAudio: false,
-  enableMp4: false,
-  enabled: true
+  enableMp4: false
 });
 
 /** 厂家模板下拆开填的几项；切换厂家时保留，只换路径。 */
@@ -245,7 +231,6 @@ function openCreate() {
   form.retryCount = -1;
   form.enableAudio = false;
   form.enableMp4 = false;
-  form.enabled = true;
   endpoint.ip = "";
   endpoint.port = 554;
   endpoint.username = "admin";
@@ -264,7 +249,6 @@ function openEdit(record: PullProxyItem) {
   form.retryCount = record.retryCount;
   form.enableAudio = record.enableAudio;
   form.enableMp4 = record.enableMp4;
-  form.enabled = record.enabled;
   form.visible = true;
 }
 
@@ -308,7 +292,7 @@ function validateForm(): string | null {
   return null;
 }
 
-async function submitForm() {
+async function submitForm(enable = true) {
   const invalid = validateForm();
   if (invalid) {
     Message.warning(invalid);
@@ -338,7 +322,7 @@ async function submitForm() {
         retryCount: form.retryCount,
         enableAudio: form.enableAudio,
         enableMp4: form.enableMp4,
-        enabled: form.enabled
+        enabled: enable
       });
       if (response.code !== 0 || !response.data) throw new Error(response.message || "创建失败");
       Message.success(`代理已创建：${response.data.stream}`);
@@ -356,7 +340,12 @@ async function submitForm() {
 // 启停 / 删除
 // ---------------------------------------------------------------------------
 
+/** 正在切换的代理 id：滑钮切到一半要禁用，否则连点会发两次相反请求 */
+const togglingId = ref<number | null>(null);
+
 async function toggleEnabled(record: PullProxyItem) {
+  if (togglingId.value !== null) return;
+  togglingId.value = record.id;
   try {
     const response = await setPullProxyEnabled(record.id, !record.enabled);
     if (response.code !== 0) throw new Error(response.message || "操作失败");
@@ -364,6 +353,8 @@ async function toggleEnabled(record: PullProxyItem) {
     refresh();
   } catch (error) {
     Message.error(zlmErrorPresentation(error).label);
+  } finally {
+    togglingId.value = null;
   }
 }
 
@@ -505,7 +496,7 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1300 }"
+      :scroll="{ x: 1360 }"
     >
       <template #columns>
         <a-table-column title="流 ID" :width="170">
@@ -528,6 +519,17 @@ function changePageSize(size: number) {
             <div class="subtle">{{ noneReaderText(record.noneReader) }}</div>
           </template>
         </a-table-column>
+        <a-table-column title="启用" :width="90" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.enabled"
+              :loading="togglingId === record.id"
+              :disabled="!canManage || togglingId !== null"
+              @change="toggleEnabled(record)"
+            />
+          </template>
+        </a-table-column>
         <a-table-column title="运行" :width="170">
           <template #cell="{ record }">
             <div>{{ record.present ? formatZLMDuration(record.liveSecs) : "—" }}</div>
@@ -539,7 +541,7 @@ function changePageSize(size: number) {
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="240" fixed="right">
+        <a-table-column title="操作" :width="200" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <a-link class="uvp-table-action uvp-table-action--view" @click="openAddress(record)">
@@ -550,9 +552,6 @@ function changePageSize(size: number) {
                 <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">
                   <template #icon><Pencil :size="14" /></template>
                   <span>编辑</span>
-                </a-link>
-                <a-link class="uvp-table-action" @click="toggleEnabled(record)">
-                  <span>{{ record.enabled ? "停用" : "启用" }}</span>
                 </a-link>
                 <a-link class="uvp-table-action uvp-table-action--delete" @click="deleting = record">
                   <template #icon><Trash2 :size="14" /></template>
@@ -579,15 +578,7 @@ function changePageSize(size: number) {
     </div>
 
     <!-- 创建 / 编辑 -->
-    <a-modal
-      v-model:visible="form.visible"
-      :title="formTitle"
-      :width="720"
-      unmount-on-close
-      modal-class="uvp-system-dialog"
-      :ok-loading="form.saving"
-      @ok="submitForm"
-    >
+    <a-modal v-model:visible="form.visible" :title="formTitle" :width="720" unmount-on-close modal-class="uvp-system-dialog">
       <a-form :model="form" layout="vertical" class="pull-proxy-form">
         <!-- 第一行：厂家模板卡片（自定义排第一且默认选中） -->
         <a-form-item v-if="!form.editing" label="设备厂家">
@@ -598,31 +589,11 @@ function changePageSize(size: number) {
               type="button"
               class="pull-proxy-templates__card"
               :class="{ 'is-active': form.templateKey === template.key }"
-              :style="`--tpl-brand:${template.brand};--tpl-soft:${template.soft}`"
-              :title="`${template.label} · ${template.hint}`"
+              :style="`--tpl-light:${template.brand};--tpl-dark:${template.brandDark}`"
+              :title="template.label"
               @click="selectTemplate(template.key)"
             >
-              <span class="pull-proxy-templates__glyph">
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.7"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <g v-if="template.glyph === 'custom'">
-                    <path d="M4 20h16" />
-                    <path d="M14.6 4.7l3.7 3.7L8.7 18.1l-4 1 1-4z" />
-                  </g>
-                  <g v-else>
-                    <rect x="2.6" y="6.4" width="12.2" height="10.2" rx="2.2" />
-                    <path d="M14.8 10.7 21 7.2v9.6l-6.2-3.5z" />
-                    <circle cx="7.4" cy="11.5" r="1.5" />
-                  </g>
-                </svg>
-              </span>
+              <span class="pull-proxy-templates__glyph">{{ template.abbr }}</span>
               <span class="pull-proxy-templates__label">{{ template.label }}</span>
               <svg
                 v-if="form.templateKey === template.key"
@@ -644,17 +615,11 @@ function changePageSize(size: number) {
         <!-- 编辑：源地址不可改 -->
         <a-form-item v-if="form.editing" label="拉流地址">
           <a-input :model-value="form.sourceUrl" readonly />
-          <template #extra>
-            <span class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</span>
-          </template>
         </a-form-item>
 
         <!-- 自定义：直接填完整地址 -->
         <a-form-item v-else-if="form.templateKey === 'custom'" label="拉流地址">
           <a-input v-model="form.sourceUrl" placeholder="rtsp://用户名:密码@192.168.1.64:554/..." allow-clear />
-          <template #extra>
-            <span class="subtle">填完整的 RTSP 地址；不确定格式可先选上面的厂家模板。</span>
-          </template>
         </a-form-item>
 
         <!-- 厂家模板：填 IP / 端口 / 账号，地址自动生成 -->
@@ -702,9 +667,6 @@ function changePageSize(size: number) {
           </a-form-item>
           <a-form-item label="超时时间（秒）">
             <a-input-number v-model="form.timeoutSec" :min="1" :max="60" />
-            <template #extra>
-              <span class="subtle">拉流握手超时，一般 10 秒够用</span>
-            </template>
           </a-form-item>
         </div>
 
@@ -714,15 +676,9 @@ function changePageSize(size: number) {
               <a-radio :value="0">TCP</a-radio>
               <a-radio :value="1">UDP</a-radio>
             </a-radio-group>
-            <template #extra>
-              <span class="subtle">跨网段或丢包多时选 TCP</span>
-            </template>
           </a-form-item>
           <a-form-item label="断线重试">
             <a-select v-model="form.retryCount" :options="retryOptions" />
-            <template #extra>
-              <span class="subtle">相机掉线后自动重连的次数</span>
-            </template>
           </a-form-item>
         </div>
 
@@ -730,33 +686,27 @@ function changePageSize(size: number) {
           <a-radio-group v-model="form.noneReader" direction="vertical">
             <a-radio v-for="option in noneReaderOptions" :key="option.value" :value="option.value">
               {{ option.label }}
-              <span class="subtle">— {{ option.hint }}</span>
             </a-radio>
           </a-radio-group>
         </a-form-item>
 
-        <div class="pull-proxy-form__row pull-proxy-form__row--three">
-          <a-form-item label="启用">
-            <a-switch v-model="form.enabled" :disabled="Boolean(form.editing)" />
-            <template #extra>
-              <span v-if="!form.editing" class="subtle">关闭则只保存配置</span>
-            </template>
-          </a-form-item>
+        <div class="pull-proxy-form__row">
           <a-form-item label="开启音频">
             <a-switch v-model="form.enableAudio" />
           </a-form-item>
           <a-form-item label="开启录制">
             <a-switch v-model="form.enableMp4" />
-            <template #extra>
-              <span class="subtle">ZLM 本地 MP4，非云端录像</span>
-            </template>
           </a-form-item>
         </div>
-
-        <div v-if="form.editing" class="subtle">
-          修改超时、传输模式、无人观看或音频/录制会重建代理，正在观看的播放器会短暂断开。
-        </div>
       </a-form>
+
+      <template #footer>
+        <a-button @click="form.visible = false">取消</a-button>
+        <a-button :loading="form.saving" @click="submitForm(false)">
+          {{ form.editing ? "保存" : "仅保存" }}
+        </a-button>
+        <a-button v-if="!form.editing" type="primary" :loading="form.saving" @click="submitForm(true)"> 保存并启用 </a-button>
+      </template>
     </a-modal>
 
     <!-- 播放地址 -->
@@ -875,9 +825,6 @@ function changePageSize(size: number) {
 .pull-proxy-form__row--host {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
 }
-.pull-proxy-form__row--three {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
 .pull-proxy-form__copy {
   font-size: 12px;
 }
@@ -889,7 +836,12 @@ function changePageSize(size: number) {
   gap: 8px;
   width: 100%;
 }
+
+/* ⛔ 卡片底色一律走 color-mix 叠在主题背景上：
+   写死浅色 hex 在暗色下会变成一块白板（踩过，「自定义」卡片尤其明显）。 */
 .pull-proxy-templates__card {
+  --tpl-brand: var(--tpl-light);
+
   position: relative;
   display: flex;
   flex-direction: column;
@@ -911,28 +863,29 @@ function changePageSize(size: number) {
   border-color: var(--tpl-brand);
 }
 .pull-proxy-templates__card.is-active {
-  background: var(--tpl-soft);
+  background: color-mix(in srgb, var(--tpl-brand) 8%, var(--uvp-search-control-bg));
   border-color: var(--tpl-brand);
-  box-shadow: 0 0 0 2px var(--tpl-soft);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tpl-brand) 16%, transparent);
 }
+
+/* 厂商缩写块：未选中是品牌色淡底，选中转实心 */
 .pull-proxy-templates__glyph {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--tpl-brand);
-  background: var(--tpl-soft);
+  letter-spacing: 0.02em;
+  background: color-mix(in srgb, var(--tpl-brand) 12%, transparent);
   border-radius: 8px;
 }
 .pull-proxy-templates__card.is-active .pull-proxy-templates__glyph {
   color: #ffffff;
   background: var(--tpl-brand);
-}
-.pull-proxy-templates__glyph svg {
-  width: 18px;
-  height: 18px;
 }
 .pull-proxy-templates__label {
   max-width: 100%;
@@ -950,6 +903,14 @@ function changePageSize(size: number) {
   width: 11px;
   height: 11px;
   color: var(--tpl-brand);
+}
+
+/* 暗色：换成同色相提亮的品牌色，否则深红/深蓝在深底上看不清 */
+
+/* ⛔ `:global(父) .子` 这种写法会被 scoped 编译丢掉后半段（只剩 body 选择器），
+   必须把整条选择器塞进 :global()。类名是本页独有，不加 scope 属性不会误伤。 */
+:global(body[arco-theme="dark"] .pull-proxy-templates__card) {
+  --tpl-brand: var(--tpl-dark);
 }
 
 /* 输入框沿用 ZLM 各页统一的「搜索控件」外观（白底 / #dce6f2 边框 / 10px 圆角），
