@@ -81,11 +81,6 @@ const retryPresets = [
   { label: "最多 20 次", value: 20 }
 ];
 
-const noneReaderOptions = [
-  { label: "常驻保流", value: "keep" },
-  { label: "按需拉流", value: "ondemand" }
-];
-
 const canManage = computed(() => hasPermission("gb28181:zlm:proxy:manage"));
 
 const statusOptions = [
@@ -192,6 +187,13 @@ const endpoint = reactive({
 });
 
 const formTitle = computed(() => (form.editing ? "编辑拉流代理" : "创建拉流代理"));
+/** 无人观看策略只有两档，用滑钮表达：开 = 按需拉流，关 = 常驻保流。 */
+const onDemandPull = computed({
+  get: () => form.noneReader === "ondemand",
+  set: (value: boolean) => {
+    form.noneReader = value ? "ondemand" : "keep";
+  }
+});
 const activeTemplate = computed(() => sourceTemplates.find(item => item.key === form.templateKey) ?? sourceTemplates[0]);
 const generatedStream = computed(() => form.editing?.stream ?? "保存后按地址自动生成");
 const nodeOptions = computed(() => props.nodes.map(node => ({ label: node.name || `节点 #${node.id}`, value: node.id })));
@@ -682,15 +684,10 @@ function changePageSize(size: number) {
           </a-form-item>
         </div>
 
-        <a-form-item label="无人观看的处理">
-          <a-radio-group v-model="form.noneReader" direction="vertical">
-            <a-radio v-for="option in noneReaderOptions" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </a-radio>
-          </a-radio-group>
-        </a-form-item>
-
-        <div class="pull-proxy-form__row">
+        <div class="pull-proxy-form__row pull-proxy-form__row--switches">
+          <a-form-item label="无人观看时按需拉流">
+            <a-switch v-model="onDemandPull" />
+          </a-form-item>
           <a-form-item label="开启音频">
             <a-switch v-model="form.enableAudio" />
           </a-form-item>
@@ -824,6 +821,9 @@ function changePageSize(size: number) {
 }
 .pull-proxy-form__row--host {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+.pull-proxy-form__row--switches {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .pull-proxy-form__copy {
   font-size: 12px;
@@ -968,7 +968,8 @@ function changePageSize(size: number) {
 
 @media (width <= 900px) {
   .pull-proxy-form__row,
-  .pull-proxy-form__row--host {
+  .pull-proxy-form__row--host,
+  .pull-proxy-form__row--switches {
     grid-template-columns: 1fr;
   }
   .pull-proxy-templates {
