@@ -184,8 +184,6 @@ const loading = ref(false);
 const loadError = ref<unknown>(null);
 const errorText = computed(() => zlmErrorPresentation(loadError.value).label);
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
-
 function query(): PullProxyListQuery {
   return {
     keyword: filters.keyword.trim() || undefined,
@@ -227,17 +225,6 @@ watch(
     if (next) void load();
   }
 );
-
-onMounted(() => {
-  void load();
-  pollTimer = setInterval(() => {
-    if (props.active && !form.visible && !player.visible && !loading.value) void load();
-  }, 8_000);
-});
-
-onBeforeUnmount(() => {
-  if (pollTimer) clearInterval(pollTimer);
-});
 
 // ---------------------------------------------------------------------------
 // 创建 / 编辑
@@ -693,6 +680,61 @@ function changePageSize(size: number) {
   page.current = 1;
   void load();
 }
+
+// ---------------------------------------------------------------------------
+// 自动刷新：刷新按钮上走 10 秒倒计时
+//
+// ⛔ 别改回「静默轮询」：按钮上看不出下一次什么时候刷，用户刚手动刷完又会被刷一次。
+// ⛔ 弹窗（创建/编辑、播放控制台）开着时必须停表：自动刷新会把用户正在操作的那一行换掉，
+//    播放控制台手里的 record 也随之失效。
+// ---------------------------------------------------------------------------
+const AUTO_REFRESH_SECONDS = 10;
+const refreshCountdown = ref(AUTO_REFRESH_SECONDS);
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+const autoRefreshPaused = computed(() => !props.active || form.visible || player.visible);
+const refreshButtonLabel = computed(() => (autoRefreshPaused.value ? "刷新" : `刷新（${refreshCountdown.value}s）`));
+const refreshButtonAriaLabel = computed(() =>
+  autoRefreshPaused.value ? "刷新拉流代理列表" : `刷新拉流代理列表，自动刷新倒计时 ${refreshCountdown.value} 秒`
+);
+
+function clearPollTimer() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function tickRefreshCountdown() {
+  if (refreshCountdown.value > 1) {
+    refreshCountdown.value -= 1;
+    return;
+  }
+  refreshCountdown.value = AUTO_REFRESH_SECONDS;
+  // 上一拍还在飞就跳过这一拍：叠在一起只会让两张表的行互相覆盖
+  if (loading.value) return;
+  void load();
+}
+
+function scheduleAutoRefresh() {
+  clearPollTimer();
+  refreshCountdown.value = AUTO_REFRESH_SECONDS;
+  if (autoRefreshPaused.value) return;
+  pollTimer = setInterval(tickRefreshCountdown, 1_000);
+}
+
+/** 手动刷新：先请求，再把倒计时重置回 10 秒，否则刚点完一两秒又被自动刷一次。 */
+function handleManualRefresh() {
+  refresh();
+  scheduleAutoRefresh();
+}
+
+watch(autoRefreshPaused, scheduleAutoRefresh);
+
+onMounted(() => {
+  void load();
+  scheduleAutoRefresh();
+});
+
+onBeforeUnmount(clearPollTimer);
 </script>
 
 <template>
@@ -710,9 +752,14 @@ function changePageSize(size: number) {
         <a-select v-model="filters.status" style="width: 150px" :options="statusOptions" />
       </template>
       <template #extra>
-        <a-button class="uvp-page-action-btn uvp-refresh-btn" :loading="loading" @click="refresh()">
+        <a-button
+          class="uvp-page-action-btn uvp-refresh-btn pull-proxy-refresh"
+          :loading="loading"
+          :aria-label="refreshButtonAriaLabel"
+          @click="handleManualRefresh"
+        >
           <template #icon><RefreshCw :size="14" /></template>
-          刷新
+          {{ refreshButtonLabel }}
         </a-button>
         <a-button v-if="canManage" class="uvp-page-action-btn uvp-create-btn" type="primary" @click="openCreate">
           <template #icon><Plus :size="14" /></template>
@@ -1012,6 +1059,12 @@ function changePageSize(size: number) {
      不挡住的话内容区右侧就长出一条贯穿全高的竖向滚动条。
      表体滚动交给 a-table 的 scroll.y，这里只负责裁掉那 1px。 */
   overflow: hidden;
+}
+
+/* 按钮文案在「刷新」与「刷新（10s）」之间切换，不锁宽度会每十秒抖一下 */
+.pull-proxy-refresh {
+  justify-content: center;
+  min-width: 104px;
 }
 
 /* 筛选栏一律用 s-layout-search（控件 40px 高、浅底、10px 圆角、聚焦蓝边都在组件里），
