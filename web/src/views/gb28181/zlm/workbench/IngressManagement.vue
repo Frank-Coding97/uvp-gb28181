@@ -15,9 +15,10 @@ const views = [
 ];
 
 // 拉流代理是「跨节点汇总」的列表页：节点是每一行的属性，不是页面范围。
-// 顶部节点选择器在这个视图下没有意义，还会让默认的「全部节点」变成不可用状态。
-// 推流 / FFmpeg / RTP 仍是节点级操作，保留选择器。
-const showScope = () => workspace.activeView.value !== "pull";
+// 推流代理同样是节点级列表，节点选择器已放进面板的筛选栏（与拉流代理同一套观感），
+// 顶部再放一个只会出现两个互不同步的节点状态。
+// FFmpeg / RTP 仍是纯节点级操作，保留顶部选择器。
+const showScope = () => workspace.activeView.value !== "pull" && workspace.activeView.value !== "push";
 </script>
 
 <template>
@@ -47,7 +48,13 @@ const showScope = () => workspace.activeView.value !== "pull";
       <PullProxyPanel :active="active" :nodes="workspace.nodes.value" />
     </template>
     <template #push="{ active }"
-      ><ProxyPanel :active="active" kind="push" :scope="workspace.scope.value" :nodes="workspace.nodes.value"
+      ><ProxyPanel
+        :active="active"
+        kind="push"
+        :scope="workspace.scope.value"
+        :nodes="workspace.nodes.value"
+        node-filter
+        @update:scope="workspace.setScope"
     /></template>
     <template #ffmpeg="{ active }"
       ><FFmpegPanel :active="active" :scope="workspace.scope.value" :nodes="workspace.nodes.value"

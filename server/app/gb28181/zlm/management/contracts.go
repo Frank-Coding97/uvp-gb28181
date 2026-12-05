@@ -116,9 +116,14 @@ func isASCIIDigit(r rune) bool {
 }
 
 // PageRequest is the common request shape for management lists.
+//
+// Keyword/Managed 是代理列表的筛选条件，零值表示不过滤。只有代理列表会解析
+// 它们（controllers.parseProxyListQuery），其它列表拿到零值，行为不变。
 type PageRequest struct {
-	Page     int `json:"page"`
-	PageSize int `json:"pageSize"`
+	Page     int    `json:"page"`
+	PageSize int    `json:"pageSize"`
+	Keyword  string `json:"keyword,omitempty"`
+	Managed  string `json:"managed,omitempty"`
 }
 
 // Normalize applies the fixed default and upper bound. Invalid non-positive

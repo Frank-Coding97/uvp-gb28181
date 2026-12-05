@@ -313,6 +313,42 @@ func parsePageQuery(c *gin.Context, allowed ...string) (management.PageRequest, 
 	return page.Normalize(), nil
 }
 
+// maxProxyKeywordRunes 限制代理列表关键字长度。列表是内存过滤，不设上限时
+// 一个超长串也能跑，但白名单式校验更早暴露前端拼错参数的问题。
+const maxProxyKeywordRunes = 64
+
+// parseProxyListQuery 在分页参数之外解析代理列表的筛选条件。
+// 白名单里没有的键一律 400 —— 前端写错参数名会立刻暴露，而不是静默忽略。
+func parseProxyListQuery(c *gin.Context) (management.PageRequest, error) {
+	page, err := parsePageQuery(c, "keyword", "managed")
+	if err != nil {
+		return page, err
+	}
+	keyword, present, err := querySingle(c, "keyword")
+	if err != nil {
+		return page, err
+	}
+	if present {
+		keyword = strings.TrimSpace(keyword)
+		if utf8.RuneCountInString(keyword) > maxProxyKeywordRunes {
+			return page, management.NewValidationError(map[string]string{"keyword": "is too long"})
+		}
+		page.Keyword = keyword
+	}
+	managed, present, err := querySingle(c, "managed")
+	if err != nil {
+		return page, err
+	}
+	if present {
+		managed = strings.ToLower(strings.TrimSpace(managed))
+		if managed != management.ProxyManagedFilterManaged && managed != management.ProxyManagedFilterExternal {
+			return page, management.NewValidationError(map[string]string{"managed": "must be managed or external"})
+		}
+		page.Managed = managed
+	}
+	return page, nil
+}
+
 func parseMediaQuery(c *gin.Context, allowed ...string) (management.MediaIdentity, error) {
 	allowedSet := make(map[string]struct{}, len(allowed)+4)
 	for _, key := range allowed {

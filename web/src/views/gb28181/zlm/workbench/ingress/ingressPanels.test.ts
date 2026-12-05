@@ -30,7 +30,16 @@ describe("ingress panels", () => {
   });
 
   it("starts every ingress panel with actions instead of a redundant title block", () => {
-    for (const file of ["ProxyPanel.vue", "FFmpegPanel.vue", "RTPPanel.vue"]) {
+    // 推流代理已改成「筛选栏 + 直接表格」：操作区挂在 s-layout-search 的 #extra 里，
+    // 不再有独立的 .panel-toolbar（2026-12-05）。
+    const proxy = readFileSync(resolve(root, "ProxyPanel.vue"), "utf8");
+    expect(proxy).not.toMatch(/<header class="panel-toolbar">\s*<div><h2>/);
+    expect(proxy).toContain("<s-layout-search");
+    expect(proxy).toContain("<template #extra>");
+    // 筛选栏在表格之前，表格不再包在卡片里
+    expect(proxy.indexOf("<s-layout-search")).toBeLessThan(proxy.indexOf("uvp-data-table"));
+
+    for (const file of ["FFmpegPanel.vue", "RTPPanel.vue"]) {
       const source = readFileSync(resolve(root, file), "utf8");
       expect(source, file).not.toMatch(/<header class="panel-toolbar">\s*<div><h2>/);
       expect(source, file).toMatch(/\.panel-toolbar\s*\{[^}]*justify-content:\s*flex-end;/s);
@@ -48,7 +57,7 @@ describe("ingress panels", () => {
   it("uses the system list button and a card-free pagination bar", () => {
     for (const file of ["ProxyPanel.vue", "FFmpegPanel.vue", "RTPPanel.vue"]) {
       const source = readFileSync(resolve(root, file), "utf8");
-      expect(source, file).toContain('class="uvp-page-action-btn uvp-refresh-btn"');
+      expect(source, file).toContain("uvp-page-action-btn uvp-refresh-btn");
       expect(source, file).toContain('class="uvp-page-action-btn uvp-create-btn"');
       // 分页器挂在卡片外的独立分页条上，不再由表格自带（否则会被卡片边框框住）
       expect(source, file).toContain(':pagination="false"');
@@ -59,7 +68,14 @@ describe("ingress panels", () => {
       expect(source, file).toContain("show-page-size");
       expect(source, file).toContain("show-jumper");
       expect(source, file).toContain(':page-size-options="[10, 20, 50, 100]"');
-      // 分页条必须在 data-panel 卡片之外
+    }
+    // 推流代理直接是表格，不再套一层卡片容器
+    const proxy = readFileSync(resolve(root, "ProxyPanel.vue"), "utf8");
+    expect(proxy).not.toContain('class="data-panel"');
+
+    // FFmpeg / RTP 仍保留卡片：分页条必须在卡片之外
+    for (const file of ["FFmpegPanel.vue", "RTPPanel.vue"]) {
+      const source = readFileSync(resolve(root, file), "utf8");
       const panelStart = source.indexOf('class="data-panel"');
       const panelEnd = source.indexOf("</section>", panelStart);
       expect(source.indexOf('class="ingress-pagination'), file).toBeGreaterThan(panelEnd);

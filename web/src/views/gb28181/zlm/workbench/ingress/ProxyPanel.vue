@@ -17,6 +17,7 @@ import {
   type ZLMProxy,
   type ZLMProxyDeletePreflight,
   type ZLMProxyDeleteRequest,
+  type ZLMProxyListQuery,
   type ZLMProxyPage,
   type ZLMPushProxyCreateRequest
 } from "@/api/gb28181-zlm-ingress";
@@ -46,6 +47,8 @@ const props = withDefaults(
     kind?: ProxyTab;
     showTabs?: boolean;
     refreshKey?: number;
+    /** 节点选择器是否放进面板内的筛选栏（工作台用）。老页面仍用外壳的 scope 条。 */
+    nodeFilter?: boolean;
   }>(),
   {
     active: true,
@@ -53,12 +56,34 @@ const props = withDefaults(
     nodes: () => [],
     kind: "pull",
     showTabs: false,
-    refreshKey: 0
+    refreshKey: 0,
+    nodeFilter: false
   }
 );
 
+const emit = defineEmits<{ "update:scope": [scope: MediaScope] }>();
+
 const activeTab = ref<ProxyTab>(props.kind);
 const pages = reactive({ pull: { page: 1, pageSize: 10 }, push: { page: 1, pageSize: 10 } });
+
+// 筛选条件在服务端生效（列表由后端分页，只过滤当前页会得到「这一页没有」的假空）。
+// 来源筛选不用 online：ZLM 能列出来的代理对象一律视为在线，拿它筛永远是全选/全空。
+const filters = reactive<{ keyword: string; managed: "" | "managed" | "external" }>({ keyword: "", managed: "" });
+const managedOptions = [
+  { label: "全部来源", value: "" },
+  { label: "管理台", value: "managed" },
+  { label: "业务/未知", value: "external" }
+];
+const nodeOptions = computed(() => props.nodes.map(node => ({ label: node.name || `节点 #${node.id}`, value: node.id })));
+/** 面板内节点选择器：直接写回宿主的 scope，避免页面里出现两个节点状态。
+ *  「全部节点」没有对应 option（推流代理是节点级列表），映射成空值让下拉显示占位提示，
+ *  否则 Arco 会把 modelValue 原样印成 "all"。 */
+const scopeModel = computed<number | undefined>({
+  get: () => (props.scope === "all" ? undefined : props.scope),
+  set: value => {
+    if (typeof value === "number") emit("update:scope", value);
+  }
+});
 const data = reactive<{ pull: ZLMProxyPage | null; push: ZLMProxyPage | null }>({ pull: null, push: null });
 const observedCapability = reactive<Record<ProxyTab, ZLMCapabilityState>>({ pull: "unknown", push: "unknown" });
 const loading = ref(false);
@@ -104,10 +129,14 @@ const { refresh, nextAt } = useZLMRuntimePolling<PollPayload>({
     loading.value = true;
     const kind = currentKind.value;
     const paging = pages[kind];
+    const query: ZLMProxyListQuery = { page: paging.page, pageSize: paging.pageSize };
+    const keyword = filters.keyword.trim();
+    if (keyword) query.keyword = keyword;
+    if (filters.managed) query.managed = filters.managed;
     const response =
       kind === "pull"
-        ? await listZLMPullProxies(currentNodeId, paging, signal)
-        : await listZLMPushProxies(currentNodeId, paging, signal);
+        ? await listZLMPullProxies(currentNodeId, query, signal)
+        : await listZLMPushProxies(currentNodeId, query, signal);
     if (response.code !== 0 || !response.data) throw new Error(response.message || "代理列表加载失败");
     return { kind, data: response.data };
   },
@@ -176,6 +205,15 @@ watch(
   () => props.refreshKey,
   (next, previous) => {
     if (next !== previous && canPoll.value) refresh();
+  }
+);
+
+// 筛选条件变化时回到第 1 页：留在第 3 页上看一个只剩 2 条的结果只会显示空表。
+watch(
+  () => [filters.keyword, filters.managed],
+  () => {
+    pages[currentKind.value].page = 1;
+    if (canPoll.value) refresh();
   }
 );
 
@@ -290,29 +328,6 @@ function changePageSize(pageSize: number) {
 
 <template>
   <section class="ingress-panel" aria-label="代理接入管理">
-    <header class="panel-toolbar">
-      <div class="toolbar-actions">
-        <a-button
-          class="uvp-page-action-btn uvp-refresh-btn"
-          :loading="loading"
-          :disabled="!canPoll"
-          :aria-label="refreshCountdown === null ? '刷新代理列表' : `刷新代理列表，自动刷新倒计时 ${refreshCountdown} 秒`"
-          @click="refresh"
-          ><template #icon><RefreshCw :size="15" /></template>{{ refreshButtonLabel }}</a-button
-        >
-        <a-button
-          class="uvp-page-action-btn uvp-create-btn"
-          type="primary"
-          :disabled="!props.active || !canManage || !capabilityView.actionable || scopeBlocked"
-          @click="openCreate"
-          ><template #icon><Plus :size="15" /></template>创建代理</a-button
-        >
-      </div>
-    </header>
-
-    <div v-if="scopeBlocked" class="scope-warning" role="status">
-      <strong>全部节点范围</strong><span>代理列表和所有节点级写操作都需要先选择一个具体节点。</span>
-    </div>
     <a-tabs v-if="showTabs" v-model:active-key="activeTab" class="proxy-tabs">
       <a-tab-pane key="pull" title="拉流代理"
         ><template #title
@@ -326,82 +341,107 @@ function changePageSize(pageSize: number) {
       >
     </a-tabs>
 
-    <section class="data-panel">
-      <div v-if="loadError && !currentData" class="state-box state-box--error" role="alert">
-        <ShieldAlert :size="28" /><strong>{{ errorPresentation.label }}</strong
-        ><a-button @click="refresh" class="uvp-refresh-btn">重新加载</a-button>
-      </div>
-      <div v-else-if="scopeBlocked" class="state-box" role="status">
-        <strong>请选择具体节点</strong><span>全部节点模式不会发起逐节点代理查询。</span>
-      </div>
-      <template v-else>
-        <div v-if="currentData?.truncated" class="result-notice">节点返回内容已截断，请缩小范围。</div>
-        <a-table :data="rows" :loading="loading" :pagination="false" row-key="key" class="uvp-data-table" :scroll="{ x: 1000 }">
-          <template #columns>
-            <a-table-column title="媒体身份" :width="200"
-              ><template #cell="{ record }"
-                ><strong class="media-key" :title="`${record.media.app}/${record.media.stream}`"
-                  >{{ record.media.app }}/{{ record.media.stream }}</strong
-                >
-                <div class="subtle">{{ record.media.schema }} · {{ record.media.vhost }}</div></template
-              ></a-table-column
-            >
-            <a-table-column title="地址摘要" :width="220" ellipsis tooltip
-              ><template #cell="{ record }"
-                ><code>{{ proxyAddressText(record.source || record.target) }}</code>
-                <div class="subtle">
-                  {{
-                    (record.source || record.target)?.hasUserInfo || (record.source || record.target)?.hasSensitiveQuery
-                      ? "认证信息已隐藏"
-                      : "不返回路径与查询参数"
-                  }}
-                </div></template
-              ></a-table-column
-            >
-            <a-table-column title="真实状态" :width="130"
-              ><template #cell="{ record }"
-                ><a-tag :color="record.online ? 'green' : 'red'">{{ record.online ? "在线" : "失败/离线" }}</a-tag>
-                <div class="subtle" :title="record.statusText || `code ${record.status}`">
-                  {{ record.statusText || `code ${record.status}` }}
-                </div></template
-              ></a-table-column
-            >
-            <a-table-column title="运行信息" :width="140"
-              ><template #cell="{ record }"
-                ><div>{{ formatZLMDuration(record.liveSecs) }}</div>
-                <div class="subtle" :title="`${formatZLMByteRate(record.bytesSpeed)} · ${record.totalReaderCount} 读者`">
-                  {{ formatZLMByteRate(record.bytesSpeed) }} · {{ record.totalReaderCount }} 读者
-                </div></template
-              ></a-table-column
-            >
-            <a-table-column title="重试" :width="110"
-              ><template #cell="{ record }"
-                >拉 {{ record.rePullCount }} / 推 {{ record.rePublishCount }}</template
-              ></a-table-column
-            >
-            <a-table-column title="来源" :width="100"
-              ><template #cell="{ record }"
-                ><a-tag :color="record.managed ? 'blue' : 'orange'">{{
-                  record.managed ? "管理台" : "业务/未知"
-                }}</a-tag></template
-              ></a-table-column
-            >
-            <a-table-column title="操作" fixed="right" :width="100" align="center"
-              ><template #cell="{ record }"
-                ><div class="uvp-table-actions">
-                  <a-link
-                    class="uvp-table-action uvp-table-action--delete"
-                    :disabled="!props.active || !canManage || capability !== 'supported' || !record.managed || scopeBlocked"
-                    @click="openDelete(record)"
-                    ><template #icon><Trash2 :size="14" /></template>删除</a-link
-                  >
-                </div></template
-              ></a-table-column
-            >
-          </template>
-        </a-table>
+    <!-- 筛选栏一律用 s-layout-search（控件 40px 高、浅底、10px 圆角、聚焦蓝边都在组件里），
+         ⛔ 不要在这里再写控件尺寸/配色：页面级规则特异性会压过组件。 -->
+    <s-layout-search class="proxy-search">
+      <template #fields>
+        <a-input v-model="filters.keyword" allow-clear placeholder="搜索媒体身份或地址" style="width: 280px" />
+        <a-select v-if="nodeFilter" v-model="scopeModel" placeholder="选择节点" style="width: 180px" :options="nodeOptions" />
+        <a-select v-model="filters.managed" style="width: 150px" :options="managedOptions" />
       </template>
-    </section>
+      <template #extra>
+        <a-button
+          class="uvp-page-action-btn uvp-refresh-btn proxy-refresh-btn"
+          :loading="loading"
+          :disabled="!canPoll"
+          :aria-label="refreshCountdown === null ? '刷新代理列表' : `刷新代理列表，自动刷新倒计时 ${refreshCountdown} 秒`"
+          @click="refresh"
+          ><template #icon><RefreshCw :size="15" /></template>{{ refreshButtonLabel }}</a-button
+        >
+        <a-button
+          class="uvp-page-action-btn uvp-create-btn"
+          type="primary"
+          :disabled="!props.active || !canManage || !capabilityView.actionable || scopeBlocked"
+          @click="openCreate"
+          ><template #icon><Plus :size="15" /></template>创建代理</a-button
+        >
+      </template>
+    </s-layout-search>
+
+    <div v-if="scopeBlocked" class="scope-warning" role="status">
+      <strong>全部节点范围</strong><span>代理列表和所有节点级写操作都需要先选择一个具体节点。</span>
+    </div>
+
+    <div v-if="loadError && !currentData" class="state-box state-box--error" role="alert">
+      <ShieldAlert :size="28" /><strong>{{ errorPresentation.label }}</strong
+      ><a-button @click="refresh" class="uvp-refresh-btn">重新加载</a-button>
+    </div>
+    <div v-else-if="scopeBlocked" class="state-box" role="status">
+      <strong>请选择具体节点</strong><span>全部节点模式不会发起逐节点代理查询。</span>
+    </div>
+    <template v-else>
+      <div v-if="currentData?.truncated" class="result-notice">节点返回内容已截断，请缩小范围。</div>
+      <a-table :data="rows" :loading="loading" :pagination="false" row-key="key" class="uvp-data-table" :scroll="{ x: 1000 }">
+        <template #columns>
+          <a-table-column title="媒体身份" :width="200"
+            ><template #cell="{ record }"
+              ><strong class="media-key" :title="`${record.media.app}/${record.media.stream}`"
+                >{{ record.media.app }}/{{ record.media.stream }}</strong
+              >
+              <div class="subtle">{{ record.media.schema }} · {{ record.media.vhost }}</div></template
+            ></a-table-column
+          >
+          <a-table-column title="地址摘要" :width="220" ellipsis tooltip
+            ><template #cell="{ record }"
+              ><code>{{ proxyAddressText(record.source || record.target) }}</code>
+              <div class="subtle">
+                {{
+                  (record.source || record.target)?.hasUserInfo || (record.source || record.target)?.hasSensitiveQuery
+                    ? "认证信息已隐藏"
+                    : "不返回路径与查询参数"
+                }}
+              </div></template
+            ></a-table-column
+          >
+          <a-table-column title="真实状态" :width="130"
+            ><template #cell="{ record }"
+              ><a-tag :color="record.online ? 'green' : 'red'">{{ record.online ? "在线" : "失败/离线" }}</a-tag>
+              <div class="subtle" :title="record.statusText || `code ${record.status}`">
+                {{ record.statusText || `code ${record.status}` }}
+              </div></template
+            ></a-table-column
+          >
+          <a-table-column title="运行信息" :width="140"
+            ><template #cell="{ record }"
+              ><div>{{ formatZLMDuration(record.liveSecs) }}</div>
+              <div class="subtle" :title="`${formatZLMByteRate(record.bytesSpeed)} · ${record.totalReaderCount} 读者`">
+                {{ formatZLMByteRate(record.bytesSpeed) }} · {{ record.totalReaderCount }} 读者
+              </div></template
+            ></a-table-column
+          >
+          <a-table-column title="重试" :width="110"
+            ><template #cell="{ record }">拉 {{ record.rePullCount }} / 推 {{ record.rePublishCount }}</template></a-table-column
+          >
+          <a-table-column title="来源" :width="100"
+            ><template #cell="{ record }"
+              ><a-tag :color="record.managed ? 'blue' : 'orange'">{{ record.managed ? "管理台" : "业务/未知" }}</a-tag></template
+            ></a-table-column
+          >
+          <a-table-column title="操作" fixed="right" :width="100" align="center"
+            ><template #cell="{ record }"
+              ><div class="uvp-table-actions">
+                <a-link
+                  class="uvp-table-action uvp-table-action--delete"
+                  :disabled="!props.active || !canManage || capability !== 'supported' || !record.managed || scopeBlocked"
+                  @click="openDelete(record)"
+                  ><template #icon><Trash2 :size="14" /></template>删除</a-link
+                >
+              </div></template
+            ></a-table-column
+          >
+        </template>
+      </a-table>
+    </template>
     <div v-if="!loadError && !scopeBlocked && currentData" class="ingress-pagination uvp-pagination-bar">
       <a-pagination
         :current="currentData.page"
@@ -470,28 +510,12 @@ function changePageSize(pageSize: number) {
   padding-bottom: 12px;
   color: var(--zlm-text-2);
 }
-.panel-toolbar {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: flex-end;
-}
-.toolbar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  justify-content: flex-end;
-}
-.toolbar-actions :deep(.arco-btn) {
-  box-sizing: border-box;
 
-  /* 104 = 「刷新（10s）」这种带倒计时的文案宽度，锁住才不会每十秒抖一下 */
+/* 按钮文案在「刷新」与「刷新（10s）」之间切换，不锁宽度会每十秒抖一下。
+   ⛔ 高度/配色由 s-layout-search 与 uvp-buttons 真源管，这里只锁宽度。 */
+.proxy-refresh-btn {
+  justify-content: center;
   min-width: 104px;
-  height: 40px;
-  padding-inline: 14px;
-  font-weight: 600;
-  border-radius: 10px;
 }
 .scope-warning {
   display: flex;
@@ -511,13 +535,6 @@ function changePageSize(pageSize: number) {
   display: inline-flex;
   gap: 6px;
   align-items: center;
-}
-.data-panel {
-  padding: 14px;
-  background: var(--uvp-panel-bg);
-  border: 1px solid var(--uvp-panel-border);
-  border-radius: var(--uvp-panel-radius);
-  box-shadow: var(--uvp-panel-shadow);
 }
 .ingress-pagination {
   display: flex;

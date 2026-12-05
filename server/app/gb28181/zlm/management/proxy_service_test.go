@@ -314,6 +314,52 @@ func TestProxyListRestoresSchemaOnlyFromUniqueLedgerProvenance(t *testing.T) {
 	require.Empty(t, page.List[0].Media.Schema)
 }
 
+// 列表筛选必须发生在分页之前：先分页再过滤会留下空页，且 total 与实际行数不符。
+func TestProxyListFiltersByKeywordAndManagedBeforePaging(t *testing.T) {
+	executor := &proxyExecutorFake{listPush: []zlm.StreamPusherProxyInfo{
+		{Key: "push-a", URL: "rtmp://push.example/live/cam-a", Status: 1,
+			Src: &zlm.ProxyMediaTuple{VHost: "__defaultVhost__", App: "live", Stream: "cam-a"}},
+		{Key: "push-b", URL: "rtmp://push.example/live/cam-b", Status: 1,
+			Src: &zlm.ProxyMediaTuple{VHost: "__defaultVhost__", App: "live", Stream: "cam-b"}},
+		{Key: "push-c", URL: "rtmp://other.example/live/cam-c", Status: 1,
+			Src: &zlm.ProxyMediaTuple{VHost: "__defaultVhost__", App: "other", Stream: "cam-c"}},
+	}}
+	ledger := &proxyLedgerFake{rows: []gbmodels.GbZLMManagedResource{{
+		NodeID: 7, ResourceType: string(ProxyKindPush), ResourceKey: "push-b",
+		Schema: "rtmp", Vhost: "__defaultVhost__", App: "live", Stream: "cam-b",
+	}}}
+	service := newProxyTestService(executor, ledger, nil, proxyCapabilitiesForAll())
+
+	all, err := service.ListPushProxies(context.Background(), 7)
+	require.NoError(t, err)
+	require.EqualValues(t, 3, all.Total, "不带筛选条件时行为不变")
+
+	byKeyword, err := service.ListPushProxies(context.Background(), 7, PageRequest{Keyword: "CAM-B"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, byKeyword.Total)
+	require.Equal(t, "push-b", byKeyword.List[0].Key, "关键字应忽略大小写匹配 app/stream")
+
+	byHost, err := service.ListPushProxies(context.Background(), 7, PageRequest{Keyword: "other.example"})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, byHost.Total)
+	require.Equal(t, "push-c", byHost.List[0].Key, "脱敏后的地址摘要也应可搜")
+
+	managed, err := service.ListPushProxies(context.Background(), 7, PageRequest{Managed: ProxyManagedFilterManaged})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, managed.Total)
+	require.Equal(t, "push-b", managed.List[0].Key)
+
+	external, err := service.ListPushProxies(context.Background(), 7, PageRequest{Managed: ProxyManagedFilterExternal})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, external.Total)
+
+	paged, err := service.ListPushProxies(context.Background(), 7,
+		PageRequest{Managed: ProxyManagedFilterExternal, Page: 1, PageSize: 1})
+	require.NoError(t, err)
+	require.Len(t, paged.List, 1)
+	require.EqualValues(t, 2, paged.Total, "total 是过滤后的总数，不是过滤前的")
+}
+
 func validPullRequest() PullProxyRequest {
 	return PullProxyRequest{
 		NodeID:    7,

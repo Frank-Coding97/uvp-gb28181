@@ -90,3 +90,36 @@ describe("ProxyPanel 刷新按钮倒计时", () => {
     expect(api.listPush).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("ProxyPanel 筛选", () => {
+  it("把关键字与来源交给后端，并在筛选变化时回到第一页", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listPush).toHaveBeenLastCalledWith(1, { page: 1, pageSize: 10 }, expect.anything());
+
+    (wrapper.vm as any).changePage(3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listPush).toHaveBeenLastCalledWith(1, { page: 3, pageSize: 10 }, expect.anything());
+
+    const vm = wrapper.vm as any;
+    vm.filters.keyword = "  cam-a  ";
+    vm.filters.managed = "external";
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.listPush).toHaveBeenLastCalledWith(
+      1,
+      { page: 1, pageSize: 10, keyword: "cam-a", managed: "external" },
+      expect.anything()
+    );
+  });
+
+  it("节点选择器直接写回宿主 scope，不在面板里另存一份", async () => {
+    const wrapper = shallowMount(ProxyPanel, {
+      props: { active: true, kind: "push", scope: "all", nodes: [{ id: 1, name: "节点 1" }] as any, nodeFilter: true }
+    });
+    wrappers.push(wrapper);
+    await vi.advanceTimersByTimeAsync(0);
+
+    (wrapper.vm as any).scopeModel = 2;
+    expect(wrapper.emitted("update:scope")?.[0]).toEqual([2]);
+  });
+});

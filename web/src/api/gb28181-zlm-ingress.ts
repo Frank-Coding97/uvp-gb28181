@@ -51,6 +51,17 @@ export interface ZLMProxyPage extends ZLMPage<ZLMProxy> {
   capability: ZLMCapabilityState;
 }
 
+/**
+ * 代理列表的查询条件。筛选在后端做（列表本身是后端分页的），
+ * 只过滤当前页会得到「这一页没有」的假空。
+ */
+export interface ZLMProxyListQuery extends ZLMPageQuery {
+  /** 匹配 app/stream、代理 key、脱敏后的地址摘要（scheme://host:port） */
+  keyword?: string;
+  /** 来源：managed = 管理台创建，external = 业务/未知 */
+  managed?: "managed" | "external";
+}
+
 export interface ZLMPullProxyCreateRequest {
   media: ZLMMediaIdentity;
   sourceUrl: string;
@@ -195,7 +206,7 @@ function proxyDeleteBody(nodeId: number, key: string, request: ZLMProxyDeleteReq
   return { ...request, nodeId, key };
 }
 
-export const listZLMPullProxies = (nodeId: number, page: ZLMPageQuery = {}, signal?: AbortSignal) =>
+export const listZLMPullProxies = (nodeId: number, page: ZLMProxyListQuery = {}, signal?: AbortSignal) =>
   http.request<BaseResult<ZLMProxyPage>>(
     "get",
     baseUrlApi(`gb28181/zlm/nodes/${nodeId}/proxies/pull`),
@@ -228,7 +239,7 @@ export const deleteZLMPullProxy = (nodeId: number, key: string, request: ZLMProx
     { data: proxyDeleteBody(nodeId, key, request) }
   );
 
-export const listZLMPushProxies = (nodeId: number, page: ZLMPageQuery = {}, signal?: AbortSignal) =>
+export const listZLMPushProxies = (nodeId: number, page: ZLMProxyListQuery = {}, signal?: AbortSignal) =>
   http.request<BaseResult<ZLMProxyPage>>(
     "get",
     baseUrlApi(`gb28181/zlm/nodes/${nodeId}/proxies/push`),

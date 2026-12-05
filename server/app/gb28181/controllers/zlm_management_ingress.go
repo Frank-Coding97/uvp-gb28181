@@ -38,7 +38,7 @@ func (controller *ZLMManagementController) PushProxies(c *gin.Context) {
 		writeManagementError(c, err)
 		return
 	}
-	page, err := parsePageQuery(c)
+	page, err := parseProxyListQuery(c)
 	if err != nil {
 		writeManagementError(c, err)
 		return

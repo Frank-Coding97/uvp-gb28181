@@ -515,8 +515,68 @@ func (s *ProxyService) listProxies(ctx context.Context, kind ProxyKind, nodeID i
 		view.Capability = capability
 		views = append(views, view)
 	}
+	views = filterProxyViews(views, pageRequest)
 	result := Paginate(views, pageRequest)
 	return ProxyPage{Page: result, Capability: capability}, nil
+}
+
+// 代理列表的「来源」筛选值。空串表示不过滤。
+//
+// ⛔ 不要用 online 做筛选：ZLM 列表里的条目 Online 恒为 true（能列出来就说明
+// 代理对象还在），拿它当筛选项永远是「全选 / 全空」。
+const (
+	ProxyManagedFilterManaged  = "managed"
+	ProxyManagedFilterExternal = "external"
+)
+
+// filterProxyViews 在分页之前做关键字 / 来源筛选。
+//
+// ⛔ 必须在 Paginate 之前：先分页再过滤会留下「第 2 页只剩 1 条」的空洞，
+// 而且 total 会变成「未过滤总数」，前端分页器与实际行数对不上。
+func filterProxyViews(views []ProxyView, request PageRequest) []ProxyView {
+	keyword := strings.ToLower(strings.TrimSpace(request.Keyword))
+	managed := strings.TrimSpace(request.Managed)
+	if keyword == "" && managed == "" {
+		return views
+	}
+	filtered := make([]ProxyView, 0, len(views))
+	for _, view := range views {
+		if managed == ProxyManagedFilterManaged && !view.Managed {
+			continue
+		}
+		if managed == ProxyManagedFilterExternal && view.Managed {
+			continue
+		}
+		if keyword != "" && !proxyMatchesKeyword(view, keyword) {
+			continue
+		}
+		filtered = append(filtered, view)
+	}
+	return filtered
+}
+
+// proxyMatchesKeyword 只匹配「人能在列表里看见的字段」：媒体身份、代理 key、
+// 以及脱敏后的地址摘要（scheme://host:port）。原始 URL 路径与查询参数不参与
+// 匹配 —— 它们本来就不下发给前端，能搜到等于把隐藏内容变成了探测口。
+func proxyMatchesKeyword(view ProxyView, keyword string) bool {
+	candidates := []string{
+		view.Key,
+		view.Media.Vhost,
+		view.Media.App,
+		view.Media.Stream,
+		view.Media.App + "/" + view.Media.Stream,
+	}
+	for _, summary := range []*ProxyURLSummary{view.Source, view.Target} {
+		if summary != nil {
+			candidates = append(candidates, summary.Display, summary.Host)
+		}
+	}
+	for _, candidate := range candidates {
+		if candidate != "" && strings.Contains(strings.ToLower(candidate), keyword) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ProxyService) GetPullProxy(ctx context.Context, nodeID int64, key string) (*ProxyView, error) {
