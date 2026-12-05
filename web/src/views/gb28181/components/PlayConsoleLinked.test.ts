@@ -1902,7 +1902,8 @@ describe("PlayConsoleLinked 双区联动", () => {
     expect(wrapper.get("[data-testid='stream-brief']").text()).toContain("累计 3");
     await wrapper.get("[data-testid='probe-start']").trigger("click");
     await flushPromises();
-    expect(api.createStreamProbe).toHaveBeenCalledWith("stream-1", 3000);
+    // 第三个参数是 ZLM 应用名：点播流固定 rtp（拉流代理走 pull）
+    expect(api.createStreamProbe).toHaveBeenCalledWith("stream-1", 3000, "rtp");
     expect(api.getStreamProbeOperation).toHaveBeenCalledWith("probe-op-1");
     // 轨道明细里不再重复 codec(流信息块已有编码),改断言探针独有的采样帧与精确 FPS
     expect(wrapper.get("[data-testid='linked-detail-probe']").text()).toContain("76");
@@ -2351,7 +2352,7 @@ describe("PlayConsoleLinked 双区联动", () => {
     await nextTick();
     expect(wrapper.get("[data-testid='probe-start']").text()).toContain("开始 10 秒检测");
     await wrapper.get("[data-testid='probe-start']").trigger("click");
-    expect(api.createStreamProbe).toHaveBeenCalledWith("stream-1", 10000);
+    expect(api.createStreamProbe).toHaveBeenCalledWith("stream-1", 10000, "rtp");
     expect(wrapper.get("[data-testid='probe-start']").attributes("disabled")).toBeDefined();
     expect(duration.attributes("disabled")).toBeDefined();
 

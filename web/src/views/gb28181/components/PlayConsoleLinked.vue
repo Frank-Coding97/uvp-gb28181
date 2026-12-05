@@ -151,6 +151,19 @@ interface PlaybackChannel {
   audioEnabled?: boolean;
 }
 
+/** 拉流代理的播放参数：没有设备/通道，地址由代理配置直接给出。 */
+export interface PullProxyPlayback {
+  id: number;
+  name: string;
+  stream: string;
+  /** ZLM 应用名，拉流代理固定为 pull。 */
+  app: string;
+  nodeId: number;
+  nodeName: string;
+  enableAudio: boolean;
+  playbackUrls: Record<string, string | null>;
+}
+
 const props = withDefaults(
   defineProps<{
     visible: boolean;
@@ -164,10 +177,16 @@ const props = withDefaults(
      *    序号是显式的"这是新的一次开播"，细节见 store 里的 `openSeq`。
      */
     openSeq?: number;
+    /**
+     * 拉流代理模式：不经过点播接口，直接用代理的播放地址开播。
+     * 传了它就不再需要 `channel`，侧栏只剩「视频探针」（云台、画面设置不适用）。
+     */
+    pullProxy?: PullProxyPlayback | null;
   }>(),
   {
     displayMode: "expanded",
-    openSeq: 0
+    openSeq: 0,
+    pullProxy: null
   }
 );
 const emit = defineEmits<{
@@ -178,6 +197,9 @@ const emit = defineEmits<{
 const MINI_PLAYER_WIDTH = 400;
 const MINI_PLAYER_MARGIN = 16;
 const isMinimized = computed(() => props.displayMode === "minimized");
+
+/** 拉流代理模式：没有设备/通道，云台与画面设置都不适用。 */
+const isPullMode = computed(() => Boolean(props.pullProxy?.stream));
 
 function miniPlayerDimensions() {
   const viewportWidth = window.innerWidth > 0 ? window.innerWidth : 1024;
@@ -323,6 +345,8 @@ function reportClientPlaybackFact(fact: PlaybackClientFact) {
 }
 
 function channelContextKey(channel: PlaybackChannel | null = props.channel) {
+  // 拉流代理没有通道 id，用流 ID 当上下文键：换一路代理必须重开会话。
+  if (props.pullProxy?.stream) return `pull:${props.pullProxy.stream}`;
   if (!channel) return "";
   return `${channel.id}:${channel.deviceId}:${channel.channelId}`;
 }
@@ -337,25 +361,28 @@ const canStartPlayback = computed(() => hasPermission("gb28181:play:start"));
 const canMonitorPlayback = computed(() => hasPermission("gb28181:play:monitor"));
 const canDiagnosePlayback = computed(() => hasPermission("gb28181:play:diagnose"));
 const canSharePlayback = computed(() => hasPermission("gb28181:play:share"));
-const canViewPtz = computed(() => hasPermission("gb28181:ptz:view"));
+// ⛔ 云台/设备控制类权限在拉流代理模式下必须收掉：代理没有设备通道，
+//    放行只会让侧栏去请求一个不存在的 channelId。
+const canViewPtz = computed(() => !isPullMode.value && hasPermission("gb28181:ptz:view"));
 const canControlPtz = computed(() => hasPermission("gb28181:ptz:control"));
 const canSavePtzPreset = computed(() => hasPermission("gb28181:ptz:preset:save"));
 const canCallPtzPreset = computed(() => hasPermission("gb28181:ptz:preset:call"));
 const canDeletePtzPreset = computed(() => hasPermission("gb28181:ptz:preset:delete"));
 const canControlPtzCruise = computed(() => hasPermission("gb28181:ptz:cruise"));
 const canUpdatePtzHome = computed(() => hasPermission("gb28181:ptz:home"));
-const canControlDevice = computed(() => hasPermission("gb28181:device:control"));
-const canTalk = computed(() => hasPermission("gb28181:talk:control"));
+const canControlDevice = computed(() => !isPullMode.value && hasPermission("gb28181:device:control"));
+const canTalk = computed(() => !isPullMode.value && hasPermission("gb28181:talk:control"));
 const canReadPtzSpeed = computed(() => hasPermission("gb28181:sip:config:view"));
 const canPtzPanel = computed(
   () =>
-    canViewPtz.value ||
-    canControlPtz.value ||
-    canSavePtzPreset.value ||
-    canCallPtzPreset.value ||
-    canDeletePtzPreset.value ||
-    canControlPtzCruise.value ||
-    canUpdatePtzHome.value
+    !isPullMode.value &&
+    (canViewPtz.value ||
+      canControlPtz.value ||
+      canSavePtzPreset.value ||
+      canCallPtzPreset.value ||
+      canDeletePtzPreset.value ||
+      canControlPtzCruise.value ||
+      canUpdatePtzHome.value)
 );
 
 /* "流信息"tab 已并入"视频探针":概览卡承担全部实时监视信息(媒体节点/流 ID/视频音频参数/
@@ -556,14 +583,16 @@ const tabs: Array<{ key: TabKey; label: string; icon: any; description: string }
   { key: "deviceconfig", label: "画面设置", icon: Camera, description: "视频编码 · 图像叠加 · 遮挡" },
   { key: "probe", label: "视频探针", icon: Activity, description: "实时监视 + 逐帧采样" }
 ];
-const visibleTabs = computed(() =>
-  tabs.filter(
+const visibleTabs = computed(() => {
+  // 拉流代理只有「视频探针」：云台、画面设置都依赖设备通道，硬留着点进去就是空面板。
+  if (isPullMode.value) return tabs.filter(tab => tab.key === "probe");
+  return tabs.filter(
     tab =>
       (tab.key === "ptz" && canPtzPanel.value) ||
       (tab.key === "probe" && (canMonitorPlayback.value || canDiagnosePlayback.value)) ||
       (Boolean(configWorkspaceGroups[tab.key]) && canViewPtz.value)
-  )
-);
+  );
+});
 watch(
   visibleTabs,
   nextTabs => {
@@ -701,9 +730,10 @@ function defaultProtocol(): StreamProtocol | "" {
   return (preference.find(value => protocolUrls.value[value as StreamProtocol]) as StreamProtocol | undefined) || "";
 }
 
-const title = computed(
-  () => props.channel?.alias?.trim() || props.channel?.name?.trim() || props.channel?.channelId || "未选择通道"
-);
+const title = computed(() => {
+  if (props.pullProxy) return props.pullProxy.name?.trim() || props.pullProxy.stream;
+  return props.channel?.alias?.trim() || props.channel?.name?.trim() || props.channel?.channelId || "未选择通道";
+});
 
 const phaseHint = computed(() => {
   if (phase.value === "requesting") return "正在向设备发送 INVITE,等待 RTP 媒体建立";
@@ -2152,7 +2182,8 @@ async function startProbe() {
     probeRemainingMs.value = Math.max(0, probeRemainingMs.value - 100);
   }, 100);
   try {
-    const response = await createStreamProbe(streamId, probeDurationMs.value);
+    // 探针按 app + stream 定位流：拉流代理在 pull 应用下，点播在 rtp 下。
+    const response = await createStreamProbe(streamId, probeDurationMs.value, playResult.value?.app);
     if (token !== probeToken || session !== sessionToken || playResult.value?.streamId !== streamId) return;
     if (response.code !== 0 || !response.data?.operationId) throw new Error(response.message || "视频探针任务创建失败");
     void pollProbeOperation(response.data.operationId, token, session, streamId);
@@ -2288,6 +2319,11 @@ function clearMonitor() {
 /* ────────────────────────── 真实点播会话 ────────────────────────── */
 
 async function startSession() {
+  // 拉流代理不走点播：地址已经在列表里，直接开播。
+  if (isPullMode.value) {
+    startPullSession();
+    return;
+  }
   const channel = props.channel;
   if (!canStartPlayback.value || !channel || !props.visible) return;
   const previousStreamId = playResult.value?.streamId;
@@ -2334,6 +2370,38 @@ async function startSession() {
     clearMonitor();
     clearTimer();
   }
+}
+
+/**
+ * 拉流代理开播：直接吃列表给的播放地址，不向设备发 INVITE。
+ *
+ * 构造的 `playResult` 形状与点播返回一致 —— 协议条、探针、监视都按它工作，
+ * 这样控制台其余部分一行都不用为代理模式改。`ssrc` 留空：代理没有 SIP 会话。
+ */
+function startPullSession() {
+  const proxy = props.pullProxy;
+  if (!proxy || !props.visible) return;
+  sessionToken++;
+  resetSessionState();
+  sessionRequestedAt = performance.now();
+  startedAt.value = Date.now();
+  now.value = Date.now();
+  beginTimer();
+  const result = {
+    streamId: proxy.stream,
+    ssrc: "",
+    app: proxy.app,
+    node: { id: proxy.nodeId, name: proxy.nodeName, host: "" },
+    urls: proxy.playbackUrls
+  } as unknown as PlayResult;
+  playResult.value = result;
+  streamInfo.value.streamId = proxy.stream;
+  streamInfo.value.ssrc = "";
+  streamInfo.value.urls = proxy.playbackUrls;
+  playbackSnapshot.value = resolvePlaybackSource(result, window.location.protocol === "https:");
+  protocol.value = playbackSnapshot.value?.protocol || defaultProtocol();
+  phase.value = "playing";
+  beginMonitor();
 }
 
 function resetSessionState() {
@@ -5216,7 +5284,7 @@ function handleVisibilityChange() {
 watch(
   [() => props.visible, () => channelContextKey(), () => props.openSeq],
   ([visible]) => {
-    if (visible && props.channel) {
+    if (visible && (props.channel || isPullMode.value)) {
       void loadDefaultPtzSpeed();
       void startSession();
     } else {
@@ -5379,7 +5447,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
       <PlayConsoleTitleBar
         :is-minimized="isMinimized"
         :title="title"
-        :channel-id="channel?.channelId"
+        :channel-id="isPullMode ? pullProxy?.stream : channel?.channelId"
         :phase="phase"
         :session-status-class="sessionStatusClass"
         :session-status-text="sessionStatusText"
@@ -5840,7 +5908,9 @@ provide(PLAY_CONSOLE_CONTEXT, {
              ⚠️ 这个位置只放得下 3 个页签（每个 ~112px）；再多就得换回竖排/滚动。
              原来那行「当前页名」标题（`workspace-heading`）随页签一起删了 ——
              高亮的页签本身就是"现在在哪一页"，再写一遍是重复。 -->
+        <!-- 拉流代理只有视频探针一个视图，页签本身就是多余的（老板：视频探针的标签也不要了） -->
         <PlayConsoleTabs
+          v-if="!isPullMode"
           :tabs="visibleTabs"
           :active-tab="activeTab"
           :picture-dirty-count="pictureDirtyCount"

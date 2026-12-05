@@ -66,8 +66,10 @@ const durationModel = computed({
         <div>
           <span>流 ID</span>
           <strong :title="streamInfo.streamId || '—'">{{ streamInfo.streamId || "—" }}</strong>
-          <small :title="`SSRC ${streamInfo.ssrc || '—'} · APP ${playResult?.app || '—'}`">
-            SSRC {{ streamInfo.ssrc || "—" }} · APP {{ playResult?.app || "—" }}
+          <!-- 拉流代理没有 SSRC，只有应用名；没有 SSRC 时不要显示成「SSRC —」。 -->
+          <small :title="`${streamInfo.ssrc ? `SSRC ${streamInfo.ssrc} · ` : ''}APP ${playResult?.app || '—'}`">
+            <template v-if="streamInfo.ssrc">SSRC {{ streamInfo.ssrc }} · </template>APP
+            {{ playResult?.app || "—" }}
           </small>
         </div>
       </div>

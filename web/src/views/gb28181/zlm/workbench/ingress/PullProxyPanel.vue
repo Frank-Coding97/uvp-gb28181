@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { Copy, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import { Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 
 import {
   createPullProxy,
@@ -19,7 +19,7 @@ import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
 import { hasPermission } from "@/hooks/usePermission";
 
 import { formatZLMByteRate, formatZLMDuration, zlmErrorPresentation } from "../../components/zlmFormatters";
-import PlayWindow from "../../../components/PlayWindow.vue";
+import PlayConsoleLinked, { type PullProxyPlayback } from "../../../components/PlayConsoleLinked.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -245,6 +245,8 @@ const form = reactive({
   visible: false,
   editing: null as PullProxyItem | null,
   saving: false,
+  /** 给人看的名称，选填。流 ID 是地址指纹，现场分不清谁是谁，所以留这一项 */
+  name: "",
   /** 选中的厂家模板 key，默认「自定义」 */
   templateKey: "custom",
   nodeId: undefined as number | undefined,
@@ -317,6 +319,7 @@ const effectiveSourceUrl = computed(() => (form.editing ? form.sourceUrl : built
 
 function openCreate() {
   form.editing = null;
+  form.name = "";
   form.templateKey = "custom";
   form.nodeId = filters.nodeId ?? props.nodes[0]?.id;
   form.sourceUrl = "";
@@ -336,6 +339,7 @@ function openCreate() {
 
 function openEdit(record: PullProxyItem) {
   form.editing = record;
+  form.name = record.name;
   form.nodeId = record.nodeId;
   form.sourceUrl = record.sourceUrl;
   form.timeoutSec = record.timeoutSec;
@@ -375,6 +379,8 @@ function absorbEndpointFromUrl(raw: string) {
 }
 
 function validateForm(): string | null {
+  // 名称按字符算长度，与后端 utf8.RuneCountInString 一致（一个汉字算 1 个）
+  if ([...form.name.trim()].length > 64) return "名称不能超过 64 个字符";
   if (!form.editing) {
     if (!form.nodeId) return "请选择媒体节点";
     if (activeTemplate.value.path && !endpoint.ip.trim()) return "请填写设备 IP";
@@ -401,6 +407,7 @@ async function submitForm(enable = true) {
   try {
     if (form.editing) {
       const patch: PullProxyUpdateRequest = {
+        name: form.name.trim(),
         timeoutSec: form.timeoutSec,
         rtpType: form.rtpType,
         noneReader: form.noneReader,
@@ -413,6 +420,7 @@ async function submitForm(enable = true) {
       Message.success("配置已保存");
     } else {
       const response = await createPullProxy({
+        name: form.name.trim() || undefined,
         nodeId: form.nodeId!,
         sourceUrl: effectiveSourceUrl.value,
         timeoutSec: form.timeoutSec,
@@ -473,6 +481,8 @@ async function toggleMedia(record: PullProxyItem, field: "audio" | "mp4") {
   const nextMp4 = field === "mp4" ? !record.enableMp4 : record.enableMp4;
   try {
     const response = await updatePullProxy(record.id, {
+      // ⛔ 名称必须带上：更新接口是整份可编辑配置替换，漏传会被写空
+      name: record.name,
       timeoutSec: record.timeoutSec,
       rtpType: record.rtpType,
       noneReader: record.noneReader,
@@ -512,65 +522,52 @@ async function confirmDelete() {
 }
 
 // ---------------------------------------------------------------------------
-// 播放
+// 播放：直接复用播放控制台（拉流代理模式）
+//
+// 代理没有设备/通道，地址由列表直接给出，所以控制台只开「视频探针」一栏；
+// 云台与画面设置对它不适用，已在控制台内部按 pull 模式关掉。
 // ---------------------------------------------------------------------------
 
 const player = reactive({ visible: false, record: null as PullProxyItem | null });
+/** 每次点播放自增：同一个代理连点两次也要重新开播（控制台按它重置会话）。 */
+const playerSeq = ref(0);
 
-const addressItems = computed(() => {
-  const urls = player.record?.playbackUrls ?? {};
-  const labels: Record<string, string> = {
-    httpFlv: "HTTP-FLV",
-    wsFlv: "WS-FLV",
-    hls: "HLS",
-    httpsFlv: "HTTPS-FLV",
-    httpsHls: "HTTPS-HLS",
-    rtsp: "RTSP",
-    rtmp: "RTMP"
-  };
-  return Object.entries(labels)
-    .map(([key, label]) => ({ key, label, url: urls[key] }))
-    .filter((item): item is { key: string; label: string; url: string } => typeof item.url === "string" && item.url.length > 0);
-});
-
-/** 播放器吃哪条地址：https 页面下 http/ws 会被混合内容拦掉，得优先走 https 那两条。 */
-const playerUrl = computed(() => {
-  const urls = player.record?.playbackUrls ?? {};
-  const order =
-    window.location.protocol === "https:"
-      ? ["httpsFlv", "httpsHls", "wsFlv", "hls", "httpFlv"]
-      : ["wsFlv", "httpFlv", "hls", "httpsFlv", "httpsHls"];
-  for (const key of order) {
-    const url = urls[key as keyof typeof urls];
-    if (typeof url === "string" && url) return url;
-  }
-  return "";
-});
-
-/** 停用时代理已从节点移除，挂播放器只会白等首帧，直接不给播 */
-const playerBlocked = computed(() => Boolean(player.record && !player.record.enabled));
-
-/** 停用/没拉起来时给一句人话，别让播放器空转 */
-const playerHint = computed(() => {
+const pullProxyPlayback = computed<PullProxyPlayback | null>(() => {
   const record = player.record;
-  if (!record) return "";
-  if (!record.enabled) return "代理已停用，启用后才能播放。";
-  if (!record.present) return "当前没有拉流，源地址可能不通或超时。";
-  return "";
+  if (!record) return null;
+  return {
+    id: record.id,
+    name: record.name,
+    stream: record.stream,
+    app: record.app,
+    nodeId: record.nodeId,
+    nodeName: record.nodeName,
+    enableAudio: record.enableAudio,
+    playbackUrls: record.playbackUrls
+  };
 });
 
 function openPlayer(record: PullProxyItem) {
+  // 停用 / 没拉起来时不开控制台：播放器只会停在等首帧，用户以为卡了
+  if (!record.enabled) {
+    Message.warning("代理已停用，启用后才能播放。");
+    return;
+  }
+  if (!record.present) {
+    Message.warning("当前没有拉流，源地址可能不通或超时。");
+    return;
+  }
   player.record = record;
   player.visible = true;
+  playerSeq.value += 1;
 }
 
 function closePlayer() {
-  // 先清地址再关弹窗，PlayWindow 会因此卸载播放器、断掉媒体连接
+  // 先清记录再关：控制台随之卸载播放器、断掉媒体连接
   player.record = null;
   player.visible = false;
 }
 
-/** 点右上角 X 也要走 closePlayer，否则播放器连接会留着 */
 const playerVisible = computed({
   get: () => player.visible,
   set: (value: boolean) => {
@@ -578,10 +575,6 @@ const playerVisible = computed({
     else closePlayer();
   }
 });
-
-function onPlayerError(message: string) {
-  Message.error(message || "播放失败，请检查节点在线状态与协议端口");
-}
 
 async function copyText(text: string) {
   try {
@@ -645,8 +638,8 @@ function changePageSize(size: number) {
         <a-input
           v-model="filters.keyword"
           allow-clear
-          placeholder="搜索流 ID 或拉流地址"
-          style="width: 280px"
+          placeholder="搜索名称、流 ID 或拉流地址"
+          style="width: 300px"
           @press-enter="refresh(true)"
         />
         <a-select v-model="filters.nodeId" allow-clear placeholder="全部节点" style="width: 180px" :options="nodeOptions" />
@@ -675,13 +668,13 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1500, y: '100%' }"
+      :scroll="{ x: 1560, y: '100%' }"
     >
       <template #columns>
-        <a-table-column title="流 ID" :width="170">
+        <a-table-column title="名称" :width="200">
           <template #cell="{ record }">
-            <strong>{{ record.stream }}</strong>
-            <div class="subtle">{{ record.app }}</div>
+            <div class="pull-proxy-name" :class="{ 'is-empty': !record.name }">{{ record.name || "未命名" }}</div>
+            <code class="subtle">{{ record.stream }}</code>
           </template>
         </a-table-column>
         <a-table-column title="拉流地址" :width="300" ellipsis tooltip>
@@ -781,6 +774,11 @@ function changePageSize(size: number) {
     <!-- 创建 / 编辑 -->
     <a-modal v-model:visible="form.visible" :title="formTitle" :width="720" unmount-on-close modal-class="uvp-system-dialog">
       <a-form :model="form" layout="vertical" class="pull-proxy-form">
+        <!-- 名称放最前：先给这路流一个能认出来的名字，后面填地址时心里有数 -->
+        <a-form-item label="名称" extra="选填，例如「大门口 4G 球机」。不填时列表显示流 ID。">
+          <a-input v-model="form.name" :max-length="64" show-word-limit placeholder="给这路流起个名字" allow-clear />
+        </a-form-item>
+
         <!-- 第一行：厂家模板卡片（自定义排第一且默认选中） -->
         <a-form-item v-if="!form.editing" label="设备厂家">
           <div class="pull-proxy-templates">
@@ -905,51 +903,8 @@ function changePageSize(size: number) {
       </template>
     </a-modal>
 
-    <!-- 播放：简化版播放控制台，只保留画面 + 地址复制，不带云台/探针/录制 -->
-    <a-modal
-      v-model:visible="playerVisible"
-      title="播放"
-      :width="900"
-      :top="'3vh'"
-      :footer="false"
-      unmount-on-close
-      modal-class="uvp-system-dialog"
-    >
-      <div v-if="player.record" class="pull-proxy-player">
-        <div class="pull-proxy-player__head">
-          <strong>{{ player.record.stream }}</strong>
-          <span class="subtle">
-            {{ player.record.nodeName || `#${player.record.nodeId}` }} ·
-            {{ noneReaderText(player.record.noneReader) }}
-          </span>
-        </div>
-
-        <div class="pull-proxy-player__stage">
-          <PlayWindow
-            v-if="playerUrl && !playerBlocked"
-            :url="playerUrl"
-            :has-audio="player.record.enableAudio"
-            @error="onPlayerError"
-          />
-          <div v-else class="pull-proxy-player__empty">
-            {{ playerHint || "节点未返回可播放地址：请确认节点在线，且 ZLM 已开启对应协议端口。" }}
-          </div>
-        </div>
-
-        <p v-if="playerHint && playerUrl" class="pull-proxy-player__hint">{{ playerHint }}</p>
-
-        <div v-if="addressItems.length" class="pull-proxy-player__urls">
-          <div v-for="item in addressItems" :key="item.key" class="pull-proxy-address__row">
-            <span class="pull-proxy-address__label">{{ item.label }}</span>
-            <code class="pull-proxy-address__url">{{ item.url }}</code>
-            <a-link class="uvp-table-action" @click="copyText(item.url)">
-              <template #icon><Copy :size="14" /></template>
-              <span>复制</span>
-            </a-link>
-          </div>
-        </div>
-      </div>
-    </a-modal>
+    <!-- 播放：直接复用播放控制台（拉流代理模式，只保留视频探针） -->
+    <PlayConsoleLinked v-model:visible="playerVisible" :channel="null" :pull-proxy="pullProxyPlayback" :open-seq="playerSeq" />
 
     <!-- 删除确认 -->
     <a-modal
@@ -1016,6 +971,19 @@ function changePageSize(size: number) {
 }
 .subtle {
   font-size: var(--zlm-fs-caption);
+  color: var(--zlm-text-3);
+}
+
+/* 名称列：没填名称时用灰字「未命名」占位，一眼看出该补 */
+.pull-proxy-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--zlm-text-1);
+  white-space: nowrap;
+}
+.pull-proxy-name.is-empty {
+  font-weight: 400;
   color: var(--zlm-text-3);
 }
 
@@ -1159,83 +1127,6 @@ function changePageSize(size: number) {
 .pull-proxy-form :deep(.arco-select-view-focus) {
   border-color: var(--uvp-brand) !important;
   box-shadow: var(--uvp-search-control-focus-shadow) !important;
-}
-
-/* 播放弹窗：16:9 黑底画面 + 下方地址列表（简化版播放控制台，无云台/探针） */
-.pull-proxy-player {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.pull-proxy-player__head {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-.pull-proxy-player__stage {
-  box-sizing: border-box;
-  flex: none;
-  width: 100%;
-
-  /* 矮屏时不能只限 max-height：那会把 16:9 压成扁条。
-     按高度反推最大宽度，画面才会等比缩小并居中。 */
-  max-width: calc(48vh * 16 / 9);
-  max-height: 48vh;
-  aspect-ratio: 16 / 9;
-  margin: 0 auto;
-  overflow: hidden;
-  background: #000000;
-  border-radius: 10px;
-}
-.pull-proxy-player__stage > * {
-  width: 100%;
-  height: 100%;
-}
-.pull-proxy-player__empty {
-  display: grid;
-  place-items: center;
-  height: 100%;
-  padding: 16px;
-  font-size: var(--zlm-fs-caption);
-  color: rgb(255 255 255 / 72%);
-  text-align: center;
-}
-.pull-proxy-player__hint {
-  margin: 0;
-  font-size: var(--zlm-fs-caption);
-  color: var(--zlm-warn-600);
-}
-.pull-proxy-player__urls {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-height: 168px;
-  overflow-y: auto;
-}
-
-/* 矮屏（笔记本 768 以下可视高度）地址区收窄，保证弹窗整体不顶出视口 */
-@media (height <= 700px) {
-  .pull-proxy-player__urls {
-    /* 112 = 4 行（行距 28）整好，避免切半行 */
-    max-height: 112px;
-  }
-}
-.pull-proxy-address__row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.pull-proxy-address__label {
-  flex: none;
-  width: 74px;
-  font-size: var(--zlm-fs-caption);
-  color: var(--zlm-text-3);
-}
-.pull-proxy-address__url {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 @media (width <= 900px) {
