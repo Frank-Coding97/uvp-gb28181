@@ -7559,4 +7559,25 @@ describe("PlayConsoleLinked 拉流代理模式", () => {
     // 反向锚点：上面那条「代理模式下没有云台侧栏」不能是因为选择器写错而恒真。
     expect(wrapper.find("[data-testid='linked-side-ptz']").exists()).toBe(true);
   });
+
+  /**
+   * 代理没有 channel，播放器出声只能看代理自己的 `enableAudio`。
+   * ⛔ 别再退回 `channel?.audioEnabled`：代理模式下它恒为 false，播放器会被当成无音频，
+   *    既不出声也不渲染音频控件，用户把代理的音频开关打开后看不出任何变化。
+   */
+  it("代理开了音频就让播放器出声，没开按无音频处理", async () => {
+    const withAudio = mount(PlayConsoleLinked, {
+      props: { visible: true, channel: null as any, pullProxy: { ...pullProxy, enableAudio: true } }
+    });
+    await flushPromises();
+    expect(withAudio.get("[data-testid='play-window']").attributes("data-has-audio")).toBe("true");
+    withAudio.unmount();
+
+    const withoutAudio = mount(PlayConsoleLinked, {
+      props: { visible: true, channel: null as any, pullProxy: { ...pullProxy, enableAudio: false } }
+    });
+    await flushPromises();
+    expect(withoutAudio.get("[data-testid='play-window']").attributes("data-has-audio")).toBe("false");
+    withoutAudio.unmount();
+  });
 });

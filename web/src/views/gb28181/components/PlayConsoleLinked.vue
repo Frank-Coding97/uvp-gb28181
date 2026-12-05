@@ -212,6 +212,20 @@ const isMinimized = computed(() => props.displayMode === "minimized");
 /** 拉流代理模式：没有设备/通道，云台与画面设置都不适用。 */
 const isPullMode = computed(() => Boolean(props.pullProxy?.stream));
 
+/**
+ * 播放器要不要出声。
+ *
+ * - 设备通道：看通道的 `audioEnabled`（点播时有没有向设备要音频）
+ * - 拉流代理：看代理的 `enableAudio`（ZLM 拉流时有没有把音频转出来）
+ *
+ * ⛔ 拉流代理没有 channel，别只判 `channel?.audioEnabled`：那会让代理流永远按「无音频」处理，
+ *    播放器既不出声也不渲染音频控件（EasyPlayer 内部 `operateBtns.audio=false`），
+ *    界面上把代理的音频开关打开也看不出任何变化。
+ */
+const playerHasAudio = computed(() =>
+  props.pullProxy ? props.pullProxy.enableAudio === true : props.channel?.audioEnabled === true
+);
+
 function miniPlayerDimensions() {
   const viewportWidth = window.innerWidth > 0 ? window.innerWidth : 1024;
   const width = Math.min(MINI_PLAYER_WIDTH, Math.max(240, viewportWidth - MINI_PLAYER_MARGIN * 2));
@@ -2082,7 +2096,7 @@ const protocolCompatibility = computed(() => {
   return Object.fromEntries(
     protocolOptions.map(option => [
       option.value,
-      evaluateProtocolCompatibility(option.value, tracks, rtcCapabilities.value, props.channel?.audioEnabled === true)
+      evaluateProtocolCompatibility(option.value, tracks, rtcCapabilities.value, playerHasAudio.value)
     ])
   );
 });
@@ -5535,7 +5549,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
               :url="phase === 'requesting' ? '' : currentProtocolUrl"
               :prepare="phase === 'requesting'"
               :zlm-webrtc="currentProtocolUsesZlmWebRtc"
-              :has-audio="channel?.audioEnabled === true"
+              :has-audio="playerHasAudio"
               @error="handlePlayerError"
               @first-frame="reportClientPlaybackFact"
               @player-error="reportClientPlaybackFact"
