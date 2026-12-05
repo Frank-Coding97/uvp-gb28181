@@ -162,6 +162,17 @@ export interface PullProxyPlayback {
   nodeName: string;
   enableAudio: boolean;
   playbackUrls: Record<string, string | null>;
+  /** 以下只给侧栏「拉流配置」卡片展示用，不参与播放。 */
+  /** 已脱敏的源地址（口令固定 ******），保留协议/账号/主机/路径。 */
+  sourceUrl?: string;
+  /** 0 = TCP，1 = UDP。 */
+  rtpType?: number;
+  timeoutSec?: number;
+  /** -1 表示无限重试。 */
+  retryCount?: number;
+  /** keep = 常驻保流；ondemand = 按需拉流。 */
+  noneReader?: "keep" | "ondemand";
+  enableMp4?: boolean;
 }
 
 const props = withDefaults(
@@ -5900,7 +5911,8 @@ provide(PLAY_CONSOLE_CONTEXT, {
         class="sidebar"
         :class="{
           'sidebar-probe': activeTab === 'probe',
-          'sidebar-deviceconfig': isConfigWorkspace
+          'sidebar-deviceconfig': isConfigWorkspace,
+          'is-pull': isPullMode
         }"
       >
         <!-- 一级页签：横向均分整行宽（`grid-auto-flow: column` + `minmax(0, 1fr)`），
@@ -5945,6 +5957,7 @@ provide(PLAY_CONSOLE_CONTEXT, {
             :probe-result="probeResult"
             :probe-finished-at="probeFinishedAt"
             :format-loss="formatLoss"
+            :pull-proxy="isPullMode ? pullProxy : null"
             @start-probe="startProbe"
             @update:probe-duration="probeDurationMs = $event"
           />
@@ -6980,6 +6993,13 @@ provide(PLAY_CONSOLE_CONTEXT, {
   max-height: none;
   padding-right: 2px;
   overflow: hidden;
+}
+
+/* 拉流代理模式没有页签：只剩面板一个孩子。
+ * ⛔ 不把行改成单行的话，面板会落进第一行（auto）按内容高排，第二行那条 1fr
+ *    空着 ⇒ 大屏上右侧底部又空一大块（1920×1080 实测空 116px）。 */
+.sidebar.is-pull {
+  grid-template-rows: minmax(0, 1fr);
 }
 .sidebar::-webkit-scrollbar {
   width: 6px;

@@ -7484,3 +7484,79 @@ describe("PlayConsoleLinked 播放占位层居中", () => {
     expect(cssBlock(".video-canvas")).toContain("position: relative;");
   });
 });
+
+/**
+ * 拉流代理模式（2026-12-05）。
+ *
+ * 代理没有设备/通道，控制台靠 `pullProxy` 这个 prop 切到「代理模式」：
+ * 侧栏只剩视频探针、页签整块不渲染、云台/画面设置都收掉，另外多一张
+ * 「拉流配置」卡把右侧那一列撑到与画面等高（老板：右侧底部不许空一块）。
+ */
+describe("PlayConsoleLinked 拉流代理模式", () => {
+  // ⛔ 这一段是**顶层 describe**，吃不到「双区联动」里那份 beforeEach：
+  //    前面用例会把 userState.account 换成受限权限、把 api.* 换成各种应答，
+  //    不自己重置的话这里挂载出来是「无权限」的空壳（侧栏整块不渲染）。
+  beforeEach(() => {
+    vi.stubGlobal("RTCPeerConnection", class {});
+    userState.account = reactive({ permissions: ["*:*:*"] });
+    api.startPlay.mockReset();
+    api.fetchServiceConfig.mockReset();
+    api.fetchServiceConfig.mockResolvedValue({ code: 0, message: "", data: { ptzDefaultSpeed: { level: 6 } } });
+    api.getStreamMonitor.mockReset();
+    api.getStreamMonitor.mockResolvedValue({ code: 0, message: "", data: { streamId: "pull_cf51554c", readerCount: 1 } });
+    api.reportPlaybackClientEvent.mockReset();
+    api.reportPlaybackClientEvent.mockResolvedValue({ code: 0, message: "", data: { accepted: true } });
+  });
+
+  const pullProxy = {
+    id: 3,
+    name: "大门口 4G 球机",
+    stream: "pull_cf51554c",
+    app: "pull",
+    nodeId: 2,
+    nodeName: "zlm-220",
+    enableAudio: false,
+    playbackUrls: { wsFlv: "ws://127.0.0.1:8280/pull/pull_cf51554c.live.flv" },
+    sourceUrl: "rtsp://admin:******@192.168.10.204:554/cam/realmonitor",
+    rtpType: 0,
+    timeoutSec: 10,
+    retryCount: -1,
+    noneReader: "keep" as const,
+    enableMp4: false
+  };
+
+  it("侧栏只留探针，页签整块不渲染", async () => {
+    const wrapper = mount(PlayConsoleLinked, {
+      props: { visible: true, channel: null as any, pullProxy }
+    });
+    await flushPromises();
+    // ⛔ 只有一个视图时页签是多余的；它一旦回来，右侧会多出一条「视频探针」标签。
+    expect(wrapper.find("[data-testid='linked-tab-probe']").exists()).toBe(false);
+    expect(wrapper.find("[data-testid='linked-side-probe']").exists()).toBe(true);
+    // 云台侧栏依赖 channelId，代理模式下必须整块不存在（否则会去请求不存在的通道）。
+    expect(wrapper.find("[data-testid='linked-side-ptz']").exists()).toBe(false);
+    // 代理流不归点播管：绝不能去调 startPlay 拿一路不存在的国标流。
+    expect(api.startPlay).not.toHaveBeenCalled();
+  });
+
+  it("拉流配置卡把源地址与拉流策略摆出来（口令已脱敏）", async () => {
+    const wrapper = mount(PlayConsoleLinked, {
+      props: { visible: true, channel: null as any, pullProxy }
+    });
+    await flushPromises();
+    const card = wrapper.get("[data-testid='pull-config']");
+    expect(card.text()).toContain("rtsp://admin:******@192.168.10.204:554/cam/realmonitor");
+    // 档位必须是中文，别把 -1 / keep 这种原始值漏给用户。
+    expect(card.text()).toContain("传输 TCP");
+    expect(card.text()).toContain("无限重试");
+    expect(card.text()).toContain("无人观看 常驻保留");
+  });
+
+  it("没有代理时不渲染拉流配置卡（设备控制台不受影响）", async () => {
+    const wrapper = mount(PlayConsoleLinked, { props: { visible: true, channel } });
+    await flushPromises();
+    expect(wrapper.find("[data-testid='pull-config']").exists()).toBe(false);
+    // 反向锚点：上面那条「代理模式下没有云台侧栏」不能是因为选择器写错而恒真。
+    expect(wrapper.find("[data-testid='linked-side-ptz']").exists()).toBe(true);
+  });
+});

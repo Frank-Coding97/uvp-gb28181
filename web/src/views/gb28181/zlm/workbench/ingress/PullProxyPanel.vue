@@ -543,7 +543,14 @@ const pullProxyPlayback = computed<PullProxyPlayback | null>(() => {
     nodeId: record.nodeId,
     nodeName: record.nodeName,
     enableAudio: record.enableAudio,
-    playbackUrls: record.playbackUrls
+    playbackUrls: record.playbackUrls,
+    // 侧栏「拉流配置」要展示的配置项：只读快照，改配置仍回列表页
+    sourceUrl: record.sourceUrl,
+    rtpType: record.rtpType,
+    timeoutSec: record.timeoutSec,
+    retryCount: record.retryCount,
+    noneReader: record.noneReader,
+    enableMp4: record.enableMp4
   };
 });
 

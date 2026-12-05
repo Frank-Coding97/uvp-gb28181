@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Activity, AlertTriangle, CheckCircle2, Loader2, Play, Signal, Video } from "@lucide/vue";
+import { Activity, AlertTriangle, CheckCircle2, Loader2, Link2, Play, Signal, Video } from "@lucide/vue";
 
 interface ProbeDurationOption {
   value: number;
@@ -27,6 +27,22 @@ const props = defineProps<{
   probeResult: Record<string, any> | null;
   probeFinishedAt: string;
   formatLoss: (value: number | null) => string;
+  /**
+   * 拉流代理模式才有：代理自己的配置（源地址/传输/超时/重试/无人观看/音频/录制）。
+   *
+   * 为什么塞在探针侧栏里：控制台右侧这一列的高度是跟着画面走的，代理模式下
+   * 概览 + 探针两张卡填不满，底下会空一大块；把「这一路流是从哪拉的、按什么
+   * 策略拉的」放在这里，既补上了空间，也正好是看代理流时最想确认的东西。
+   */
+  pullProxy?: {
+    sourceUrl?: string;
+    rtpType?: number;
+    timeoutSec?: number;
+    retryCount?: number;
+    noneReader?: "keep" | "ondemand";
+    enableAudio?: boolean;
+    enableMp4?: boolean;
+  } | null;
 }>();
 
 const emit = defineEmits<{
@@ -38,10 +54,26 @@ const durationModel = computed({
   get: () => props.probeDurationMs,
   set: value => emit("update:probeDuration", Number(value))
 });
+
+/** 代理配置的中文档位：别让用户对着 -1 / 0 / 1 猜含义。 */
+const pullFacts = computed(() => {
+  const proxy = props.pullProxy;
+  if (!proxy) return null;
+  const retry = Number(proxy.retryCount ?? 0);
+  const transport = Number(proxy.rtpType) === 1 ? "UDP" : "TCP";
+  const retryText = retry < 0 ? "无限重试" : retry === 0 ? "不重试" : `最多 ${retry} 次`;
+  const noneReader = proxy.noneReader === "keep" ? "常驻保留" : "按需拉流";
+  return {
+    sourceUrl: proxy.sourceUrl || "—",
+    // 一行紧凑排下来：右侧这一列的高度是跟着画面走的，四项配置拆成两行会把
+    // 「逐帧健康检测」挤出可视区（实测溢出 29px，右侧要多出一条滚动条）。
+    meta: `传输 ${transport} · 超时 ${Number(proxy.timeoutSec ?? 10)} 秒 · ${retryText} · 无人观看 ${noneReader}`
+  };
+});
 </script>
 
 <template>
-  <div class="panel probe-panel" data-testid="linked-side-probe">
+  <div class="panel probe-panel" :class="{ 'is-pull': Boolean(pullProxy) }" data-testid="linked-side-probe">
     <section class="stream-brief probe-card" data-testid="stream-brief">
       <div class="section-hd first">
         <span class="section-title"><Signal :size="13" />概览</span>
@@ -118,6 +150,18 @@ const durationModel = computed({
       </div>
     </section>
 
+    <!-- 拉流配置：只有代理模式才有。这一列的高度跟着画面走，代理模式下概览 + 探针
+         填不满、底下会空一块 —— 把「这路流是从哪拉的、按什么策略拉的」放这里，
+         既补上空间，也正好是看代理流时最想确认的信息。 -->
+    <section v-if="pullFacts" class="probe-card pull-config" data-testid="pull-config">
+      <div class="pull-config-hd">
+        <span class="section-title"><Link2 :size="12" />拉流配置</span>
+        <span class="section-meta">口令已脱敏</span>
+      </div>
+      <p class="pull-config-source" :title="pullFacts.sourceUrl">{{ pullFacts.sourceUrl }}</p>
+      <p class="pull-config-meta">{{ pullFacts.meta }}</p>
+    </section>
+
     <section class="probe-card" data-testid="probe-check">
       <div class="section-hd first">
         <span class="section-title"><Activity :size="13" />逐帧健康检测</span>
@@ -186,6 +230,69 @@ const durationModel = computed({
 }
 .probe-panel {
   gap: 8px;
+}
+
+/* 代理模式：这一列要和左边画面等高。
+ * ⛔ 用 flex 而不是 grid 的 auto/1fr/auto：grid 里两条 auto 轨道会按 align-content
+ *    把剩余空间分走，1fr 反而被压到比内容还矮 ⇒ 拉流配置卡溢出到探针卡上（实测重叠）。
+ *    改成 flex 后只有中间那张卡 flex:1，另外两张各按内容高。 */
+.probe-panel.is-pull {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* 多出来的高度给「概览」卡：它内部的视频/音频两块本来就是按行拉伸的，
+ * 长高不会露出空膛。⛔ 别让「拉流配置」去长——那张卡长高以后地址和配置之间
+ * 会空出一大块，看着像渲染坏了（1920×1080 实测中间空 ~100px）。 */
+.probe-panel.is-pull > .probe-card.stream-brief {
+  flex: 1 1 auto;
+}
+
+/* ⛔ 别在这加 `.probe-panel.is-pull > .probe-card { flex: 0 0 auto }` 这种一把梭：
+ *    它的权重（3 个类）会压过上面 `.stream-brief` 那条，概览卡就长不起来了。 */
+
+/* ⛔ 必须写成 .probe-card.pull-config：`.probe-card { display: grid }` 在文件后面，
+ *    单类名会被它按源码顺序压过去。 */
+.probe-card.pull-config {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 11px;
+  overflow: hidden;
+}
+.pull-config-hd {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.pull-config-source {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
+  background: var(--uvp-list-toolbar-bg);
+  border: 1px solid var(--uvp-panel-border);
+  border-radius: 7px;
+}
+.pull-config-meta {
+  flex: 0 0 auto;
+  margin: auto 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
 }
 .section-hd {
   display: flex;
