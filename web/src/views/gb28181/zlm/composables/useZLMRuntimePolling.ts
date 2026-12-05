@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted, watch, type Ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 
 export interface ZLMRuntimePollingOptions<T> {
   load: (nodeId: number, signal: AbortSignal) => Promise<T>;
@@ -17,6 +17,13 @@ export interface ZLMRuntimePollingController {
   setDanger: (danger: boolean) => void;
   refresh: () => void;
   dispose: () => void;
+  /**
+   * 下一轮自动刷新的时间戳（ms）。
+   *
+   * 供「刷新（Ns）」这类倒计时用：请求在飞、停表（弹窗/切页签/全部节点）时为 null，
+   * 表示此刻没有计划中的下一次刷新。⛔ 别用它判断是否在轮询，`eligible()` 才是真源。
+   */
+  nextAt: Ref<number | null>;
 }
 
 function isAbortError(error: unknown) {
@@ -38,6 +45,7 @@ export function createZLMRuntimePollingController<T>(options: ZLMRuntimePollingO
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let request: AbortController | null = null;
+  const nextAt = ref<number | null>(null);
 
   function eligible() {
     return running && !disposed && active && visible && !paused && !editing && !danger && nodeId !== null;
@@ -47,6 +55,7 @@ export function createZLMRuntimePollingController<T>(options: ZLMRuntimePollingO
     generation += 1;
     if (timer !== null) clearTimeout(timer);
     timer = null;
+    nextAt.value = null;
     request?.abort();
     request = null;
   }
@@ -84,6 +93,8 @@ export function createZLMRuntimePollingController<T>(options: ZLMRuntimePollingO
         if (generation !== currentGeneration || controller.signal.aborted || currentNode !== nodeId || !eligible()) return;
         if (request === controller) request = null;
         timer = setTimeout(restart, intervalMs);
+        // 从「请求结束」开始算下一次：倒计时与实际刷新时刻对齐
+        nextAt.value = Date.now() + intervalMs;
       });
   }
 
@@ -137,7 +148,8 @@ export function createZLMRuntimePollingController<T>(options: ZLMRuntimePollingO
       disposed = true;
       running = false;
       cancelCurrent();
-    }
+    },
+    nextAt
   };
 }
 
@@ -187,5 +199,5 @@ export function useZLMRuntimePolling<T>(options: UseZLMRuntimePollingOptions<T>)
     controller.dispose();
   });
 
-  return { refresh: controller.refresh, dispose: controller.dispose };
+  return { refresh: controller.refresh, dispose: controller.dispose, nextAt: controller.nextAt };
 }

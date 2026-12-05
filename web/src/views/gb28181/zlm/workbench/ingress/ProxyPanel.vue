@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { ArrowDownToLine, ArrowUpFromLine, Plus, RefreshCw, ShieldAlert } from "lucide-vue-next";
+import { ArrowDownToLine, ArrowUpFromLine, Plus, RefreshCw, ShieldAlert, Trash2 } from "lucide-vue-next";
 
 import {
   createZLMPullProxy,
@@ -94,11 +94,11 @@ const deleteImpacts = computed(
       .filter(Boolean) as string[]) ?? []
 );
 
-const { refresh } = useZLMRuntimePolling<PollPayload>({
+const { refresh, nextAt } = useZLMRuntimePolling<PollPayload>({
   nodeId,
   active: canPoll,
   paused,
-  intervalMs: 8_000,
+  intervalMs: 10_000,
   async load(currentNodeId, signal) {
     if (props.scope === "all") throw new Error("全部节点范围不执行节点级代理查询");
     loading.value = true;
@@ -124,6 +124,36 @@ const { refresh } = useZLMRuntimePolling<PollPayload>({
     loadError.value = error;
     loading.value = false;
   }
+});
+
+// ---------------------------------------------------------------------------
+// 刷新按钮上的 10 秒倒计时
+//
+// 轮询节奏由 useZLMRuntimePolling 管，这里只把它的 `nextAt` 翻译成秒数。
+// ⛔ 别在这里再起一个「10 秒刷新」定时器：两套节奏会互相打架（一套刷完另一套又刷）。
+// 请求在飞 / 弹窗打开 / 全部节点范围时 nextAt 为 null，按钮回到纯「刷新」。
+// ---------------------------------------------------------------------------
+const AUTO_REFRESH_SECONDS = 10;
+/** 每秒走一拍的「现在」，只喂倒计时，不参与任何请求。 */
+const nowTick = ref(Date.now());
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+
+const refreshCountdown = computed(() => {
+  if (!canPoll.value || paused.value || !nextAt.value) return null;
+  const remain = Math.ceil((nextAt.value - nowTick.value) / 1_000);
+  return Math.max(0, Math.min(AUTO_REFRESH_SECONDS, remain));
+});
+const refreshButtonLabel = computed(() => (refreshCountdown.value === null ? "刷新" : `刷新（${refreshCountdown.value}s）`));
+
+onMounted(() => {
+  nowTimer = setInterval(() => {
+    nowTick.value = Date.now();
+  }, 1_000);
+});
+
+onBeforeUnmount(() => {
+  if (nowTimer) clearInterval(nowTimer);
+  nowTimer = null;
 });
 
 watch(currentKind, () => {
@@ -262,8 +292,13 @@ function changePageSize(pageSize: number) {
   <section class="ingress-panel" aria-label="代理接入管理">
     <header class="panel-toolbar">
       <div class="toolbar-actions">
-        <a-button class="uvp-page-action-btn uvp-refresh-btn" :loading="loading" :disabled="!canPoll" @click="refresh"
-          ><template #icon><RefreshCw :size="15" /></template>刷新</a-button
+        <a-button
+          class="uvp-page-action-btn uvp-refresh-btn"
+          :loading="loading"
+          :disabled="!canPoll"
+          :aria-label="refreshCountdown === null ? '刷新代理列表' : `刷新代理列表，自动刷新倒计时 ${refreshCountdown} 秒`"
+          @click="refresh"
+          ><template #icon><RefreshCw :size="15" /></template>{{ refreshButtonLabel }}</a-button
         >
         <a-button
           class="uvp-page-action-btn uvp-create-btn"
@@ -301,15 +336,17 @@ function changePageSize(pageSize: number) {
       </div>
       <template v-else>
         <div v-if="currentData?.truncated" class="result-notice">节点返回内容已截断，请缩小范围。</div>
-        <a-table :data="rows" :loading="loading" :pagination="false" row-key="key" class="uvp-data-table" :scroll="{ x: 1180 }">
+        <a-table :data="rows" :loading="loading" :pagination="false" row-key="key" class="uvp-data-table" :scroll="{ x: 1000 }">
           <template #columns>
-            <a-table-column title="媒体身份" :width="250"
+            <a-table-column title="媒体身份" :width="200"
               ><template #cell="{ record }"
-                ><strong>{{ record.media.app }}/{{ record.media.stream }}</strong>
+                ><strong class="media-key" :title="`${record.media.app}/${record.media.stream}`"
+                  >{{ record.media.app }}/{{ record.media.stream }}</strong
+                >
                 <div class="subtle">{{ record.media.schema }} · {{ record.media.vhost }}</div></template
               ></a-table-column
             >
-            <a-table-column title="地址摘要" :width="250"
+            <a-table-column title="地址摘要" :width="220" ellipsis tooltip
               ><template #cell="{ record }"
                 ><code>{{ proxyAddressText(record.source || record.target) }}</code>
                 <div class="subtle">
@@ -321,41 +358,44 @@ function changePageSize(pageSize: number) {
                 </div></template
               ></a-table-column
             >
-            <a-table-column title="真实状态" :width="150"
+            <a-table-column title="真实状态" :width="130"
               ><template #cell="{ record }"
                 ><a-tag :color="record.online ? 'green' : 'red'">{{ record.online ? "在线" : "失败/离线" }}</a-tag>
-                <div class="subtle">{{ record.statusText || `code ${record.status}` }}</div></template
+                <div class="subtle" :title="record.statusText || `code ${record.status}`">
+                  {{ record.statusText || `code ${record.status}` }}
+                </div></template
               ></a-table-column
             >
-            <a-table-column title="运行信息" :width="170"
+            <a-table-column title="运行信息" :width="140"
               ><template #cell="{ record }"
                 ><div>{{ formatZLMDuration(record.liveSecs) }}</div>
-                <div class="subtle">
+                <div class="subtle" :title="`${formatZLMByteRate(record.bytesSpeed)} · ${record.totalReaderCount} 读者`">
                   {{ formatZLMByteRate(record.bytesSpeed) }} · {{ record.totalReaderCount }} 读者
                 </div></template
               ></a-table-column
             >
-            <a-table-column title="重试" :width="130"
+            <a-table-column title="重试" :width="110"
               ><template #cell="{ record }"
                 >拉 {{ record.rePullCount }} / 推 {{ record.rePublishCount }}</template
               ></a-table-column
             >
-            <a-table-column title="来源" :width="120"
+            <a-table-column title="来源" :width="100"
               ><template #cell="{ record }"
                 ><a-tag :color="record.managed ? 'blue' : 'orange'">{{
                   record.managed ? "管理台" : "业务/未知"
                 }}</a-tag></template
               ></a-table-column
             >
-            <a-table-column title="操作" fixed="right" :width="120"
+            <a-table-column title="操作" fixed="right" :width="100" align="center"
               ><template #cell="{ record }"
-                ><a-button
-                  size="small"
-                  status="danger"
-                  :disabled="!props.active || !canManage || capability !== 'supported' || !record.managed || scopeBlocked"
-                  @click="openDelete(record)"
-                  >删除</a-button
-                ></template
+                ><div class="uvp-table-actions">
+                  <a-link
+                    class="uvp-table-action uvp-table-action--delete"
+                    :disabled="!props.active || !canManage || capability !== 'supported' || !record.managed || scopeBlocked"
+                    @click="openDelete(record)"
+                    ><template #icon><Trash2 :size="14" /></template>删除</a-link
+                  >
+                </div></template
               ></a-table-column
             >
           </template>
@@ -445,7 +485,9 @@ function changePageSize(pageSize: number) {
 }
 .toolbar-actions :deep(.arco-btn) {
   box-sizing: border-box;
-  min-width: 88px;
+
+  /* 104 = 「刷新（10s）」这种带倒计时的文案宽度，锁住才不会每十秒抖一下 */
+  min-width: 104px;
   height: 40px;
   padding-inline: 14px;
   font-weight: 600;
@@ -485,10 +527,22 @@ function changePageSize(pageSize: number) {
   justify-content: flex-end;
   margin-top: 12px;
 }
+
+/* 列宽收紧后，第二行的补充信息必须能截断（完整值挂在 title 上），
+   否则 app/stream、statusText 这类不定长文本会把表格撑出横向滚动条。 */
 .subtle {
   margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--zlm-fs-caption);
   color: var(--zlm-text-3);
+  white-space: nowrap;
+}
+.media-key {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 code {
   font-family: var(--zlm-font-mono);
