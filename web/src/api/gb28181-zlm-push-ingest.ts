@@ -1,0 +1,74 @@
+import { http } from "@/utils/http";
+import { baseUrlApi } from "./utils";
+import type { BaseResult } from "./types";
+import type { ZLMPage, ZLMPageQuery } from "./gb28181-zlm-runtime";
+
+/**
+ * 推流接入：给一路 app/stream 配固定密钥并下发推流地址。
+ *
+ * ⛔ 与「流转发」（ZLM 的 streamPusherProxy）方向相反：
+ * 流转发是平台把流推给别人，推流接入是别人推到平台。
+ */
+export interface ZLMPushIngest {
+  id: number;
+  nodeId: number;
+  nodeName: string;
+  app: string;
+  stream: string;
+  name: string;
+  /** 固定密钥，地址以 ?key= 携带；重置后旧地址立即失效。 */
+  secret: string;
+  enabled: boolean;
+  createdBy: number;
+  createdAt: number;
+  /** 已带 ?key=；节点没开对应协议时为空串。 */
+  rtmpUrl: string;
+  rtspUrl: string;
+  /** false 表示节点端口没读到，地址用了 ZLM 默认端口。 */
+  portsProbed: boolean;
+}
+
+export type ZLMPushIngestPage = ZLMPage<ZLMPushIngest>;
+
+export interface ZLMPushIngestQuery extends ZLMPageQuery {
+  nodeId?: number;
+  keyword?: string;
+}
+
+export interface ZLMPushIngestCreateRequest {
+  nodeId: number;
+  app?: string;
+  stream: string;
+  name?: string;
+}
+
+export interface ZLMPushIngestPatch {
+  name?: string;
+  enabled?: boolean;
+}
+
+export const listZLMPushIngests = (query: ZLMPushIngestQuery = {}, signal?: AbortSignal) => {
+  const params = Object.fromEntries(
+    Object.entries(query).filter(([, value]) => value !== undefined && value !== null && value !== "")
+  );
+  const options: { params?: Record<string, unknown>; signal?: AbortSignal } = {};
+  if (Object.keys(params).length > 0) options.params = params;
+  if (signal) options.signal = signal;
+  return http.request<BaseResult<ZLMPushIngestPage>>(
+    "get",
+    baseUrlApi("gb28181/zlm/push-ingests"),
+    Object.keys(options).length > 0 ? options : undefined
+  );
+};
+
+export const createZLMPushIngest = (request: ZLMPushIngestCreateRequest) =>
+  http.request<BaseResult<ZLMPushIngest>>("post", baseUrlApi("gb28181/zlm/push-ingests"), { data: request });
+
+export const updateZLMPushIngest = (id: number, request: ZLMPushIngestPatch) =>
+  http.request<BaseResult<ZLMPushIngest>>("put", baseUrlApi(`gb28181/zlm/push-ingests/${id}`), { data: request });
+
+export const resetZLMPushIngestSecret = (id: number) =>
+  http.request<BaseResult<ZLMPushIngest>>("post", baseUrlApi(`gb28181/zlm/push-ingests/${id}/reset`));
+
+export const deleteZLMPushIngest = (id: number) =>
+  http.request<BaseResult<{ id: number }>>("delete", baseUrlApi(`gb28181/zlm/push-ingests/${id}`));

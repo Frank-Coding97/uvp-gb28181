@@ -38,7 +38,7 @@ export const MEDIA_WORKSPACES: readonly MediaWorkspaceDefinition[] = [
     path: "/media/ingress",
     sort: 30,
     defaultView: "pull",
-    allowedViews: ["pull", "push", "ffmpeg", "rtp"]
+    allowedViews: ["pull", "ingest", "push", "ffmpeg", "rtp"]
   },
   {
     key: "nodes",

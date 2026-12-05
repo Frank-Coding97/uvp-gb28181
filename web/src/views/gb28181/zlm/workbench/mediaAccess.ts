@@ -15,7 +15,7 @@ const NODE_DETAIL_PATTERN = /^\/media\/nodes\/(?:\d+|:id)$/;
 const allViewsByWorkspace: Readonly<Record<string, readonly string[]>> = {
   "/media/overview": ["overview"],
   "/media/monitoring": ["streams", "sessions", "viewers"],
-  "/media/ingress": ["pull", "push", "ffmpeg", "rtp"],
+  "/media/ingress": ["pull", "ingest", "push", "ffmpeg", "rtp"],
   "/media/nodes": ["list", "overview", "runtime", "config"],
   "/media/scheduling": ["logs"]
 };
