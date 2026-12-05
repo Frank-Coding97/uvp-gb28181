@@ -47,11 +47,26 @@ const appOptions = computed(() => {
   return apps.map(app => ({ label: app, value: app }));
 });
 
-const streamOptions = computed(() =>
-  streamRows.value
-    .filter(row => !form.app.trim() || row.app === form.app.trim())
-    .map(row => ({ label: row.stream, value: row.stream }))
-);
+/**
+ * Stream 选项必须按 app/stream 去重。
+ *
+ * ⛔ ZLM 的 getMediaList 是「一路流 × 每种协议」一行：同一路 live/aaa 会同时
+ *    以 rtmp / rtsp / hls / flv 出现好几次。直接 map 出来就是下拉里一串一模一样的
+ *    「aaa」，而且 Arco 用 value 当 key —— 重复 value 会让每一项都渲染成选中态
+ *    （整片浅蓝底），看着像坏了。
+ */
+const streamOptions = computed(() => {
+  const app = form.app.trim();
+  const seen = new Set<string>();
+  const options: Array<{ label: string; value: string }> = [];
+  for (const row of streamRows.value) {
+    if (app && row.app !== app) continue;
+    if (!row.stream || seen.has(row.stream)) continue;
+    seen.add(row.stream);
+    options.push({ label: row.stream, value: row.stream });
+  }
+  return options;
+});
 
 const streamHint = computed(() => {
   if (streamError.value) return streamError.value;
