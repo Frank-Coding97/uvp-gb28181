@@ -89,8 +89,10 @@
     <template #footer>
       <a-space>
         <a-button @click="close" class="uvp-btn-neutral">取消</a-button>
+        <!-- ⭐ 新建时按钮直接点明下一步（保存后会自动接力到「分配通道」），
+             避免用户以为保存完就生效了。 -->
         <a-button type="primary" @click="save"
-          ><template #icon><Save :size="15" /></template>保存计划</a-button
+          ><template #icon><Save :size="15" /></template>{{ mode === "create" ? "保存并分配通道" : "保存计划" }}</a-button
         >
       </a-space>
     </template>

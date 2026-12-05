@@ -53,10 +53,11 @@ type AssignmentOption struct {
 	Code       string `json:"code"`
 	DeviceCode string `json:"deviceCode,omitempty"`
 	Online     bool   `json:"online"`
-	// Bound 「是否已分配录像计划」曾用于前端表格的「分配状态」列，该列已按产品
-	// 要求移除 ⇒ 字段保留（避免破坏 API 契约/存量调用方）但当前**恒为 false**，
-	// 且 SearchChannels 不再为此多打一次 gb_recording_plan_binding 查询。
-	Bound      bool   `json:"bound"`
+	// Bound 「是否已被录像计划占用」。候选列表据此置灰并禁止勾选（提交前告知结果）。
+	Bound bool `json:"bound"`
+	// ChannelCount 设备下可参与分配的通道数（仅「按设备」候选返回，通道候选恒为 0）。
+	// 按设备分配会展开该设备下**全部**可见通道 ⇒ 先把数量摆出来，用户才知道影响面。
+	ChannelCount int `json:"channelCount,omitempty"`
 }
 
 type AssignmentOptionPage struct {
@@ -155,30 +156,40 @@ func (s *AssignmentService) SearchDevicesFiltered(ctx context.Context, ownerDept
 	if err := query.Order("status DESC, id").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	bound, err := s.deviceOccupancy(ctx, rows)
+	bound, err := s.deviceChannelStats(ctx, rows)
 	if err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
-		result.List = append(result.List, AssignmentOption{ID: row.ID, Name: row.Name, Code: row.DeviceID, Online: row.Status == models.DeviceStatusOnline, Bound: bound[row.ID]})
+		stat := bound[row.ID]
+		result.List = append(result.List, AssignmentOption{
+			ID: row.ID, Name: row.Name, Code: row.DeviceID, Online: row.Status == models.DeviceStatusOnline,
+			// 全占用（该设备下所有通道都已有计划）才置灰：部分占用仍有空闲通道可分配。
+			Bound:        stat.Total > 0 && stat.Bound >= stat.Total,
+			ChannelCount: int(stat.Total),
+		})
 	}
 	return result, nil
 }
 
-// deviceOccupancy 返回「本页这些设备」的通道占用情况（key = 设备主键）。
+// deviceChannelStat 单台设备的通道统计。
+type deviceChannelStat struct {
+	Total int64
+	Bound int64
+}
+
+// deviceChannelStats 返回「本页这些设备」的通道统计（key = 设备主键）。
 //
-// Bound=true 表示**该设备下所有通道都已被录像计划占用**（全占用）⇒ 前端置灰不可选。
-// 「部分占用」刻意**不**标记为 Bound：那台设备仍有空闲通道可分配，置灰会让用户
-// 无法分配这部分；这种情况交由分配时的逐项 conflict 提示处理。
-// 无通道的设备不算占用（Bound=false），否则会误伤"还没建通道"的设备。
-func (s *AssignmentService) deviceOccupancy(ctx context.Context, rows []models.GbDevice) (map[uint]bool, error) {
+// Bound 语义见 SearchDevicesFiltered 调用处：只有**全占用**才允许标记为 Bound。
+// 无通道的设备 Total=0、Bound=0（不算占用），否则会误伤"还没建通道"的设备。
+func (s *AssignmentService) deviceChannelStats(ctx context.Context, rows []models.GbDevice) (map[uint]deviceChannelStat, error) {
 	codes := make([]string, 0, len(rows))
 	for _, row := range rows {
 		codes = append(codes, row.DeviceID)
 	}
-	occupied := make(map[uint]bool, len(rows))
+	stats := make(map[uint]deviceChannelStat, len(rows))
 	if len(codes) == 0 {
-		return occupied, nil
+		return stats, nil
 	}
 	// 一次聚合查询拿到「每个设备的通道总数」与「已被占用数」，避免 N+1。
 	// ⛔ 必须显式给表起别名再Select：GORM 的 Model(&GbChannel{}) 不会自动生成 `c`，
@@ -196,18 +207,16 @@ func (s *AssignmentService) deviceOccupancy(ctx context.Context, rows []models.G
 		Group("c.device_id").Scan(&aggs).Error; err != nil {
 		return nil, err
 	}
-	byCode := make(map[string]agg, len(aggs))
+	byCode := make(map[string]deviceChannelStat, len(aggs))
 	for _, a := range aggs {
-		byCode[a.DeviceID] = a
+		byCode[a.DeviceID] = deviceChannelStat{Total: a.Total, Bound: a.Bound}
 	}
 	for _, row := range rows {
-		a, ok := byCode[row.DeviceID]
-		if !ok || a.Total == 0 || a.Bound == 0 {
-			continue
+		if stat, ok := byCode[row.DeviceID]; ok {
+			stats[row.ID] = stat
 		}
-		occupied[row.ID] = a.Bound >= a.Total
 	}
-	return occupied, nil
+	return stats, nil
 }
 
 func (s *AssignmentService) SearchChannels(ctx context.Context, ownerDeptID uint, keyword string, online *bool, page, pageSize int) (*AssignmentOptionPage, error) {
@@ -337,7 +346,16 @@ func (s *AssignmentService) SetMode(ctx context.Context, ownerDeptID, channelID 
 	now := s.now()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var channel models.GbChannel
-		result := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND owner_dept_id = ?", channelID, ownerDeptID).Limit(1).Find(&channel)
+		// ⛔⛔ 这里原来是写死的 `owner_dept_id = ?`，与候选列表/分配共用可见性不一致：
+		// 「共享可见」或「超管白名单」的通道在列表里看得见、分配得进去，但要从计划里
+		// 移除（mode=off）时会被判「录像计划不存在」而失败。可见性裁决统一交给 scope。
+		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Model(&models.GbChannel{}).Where("id = ?", channelID)
+		if s.visibleScope != nil {
+			query = s.scope(query)
+		} else {
+			query = query.Where("owner_dept_id = ?", ownerDeptID)
+		}
+		result := query.Limit(1).Find(&channel)
 		if result.Error != nil {
 			return result.Error
 		}

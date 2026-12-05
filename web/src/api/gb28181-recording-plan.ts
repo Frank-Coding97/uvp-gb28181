@@ -38,11 +38,10 @@ export interface AssignmentOption {
   code: string;
   deviceCode?: string;
   online: boolean;
-  /**
-   * 「是否已分配录像计划」。对应表格的「分配状态」列已按产品要求移除，
-   * 当前后端不再计算、恒为 false。保留字段仅为兼容存量调用方，后续可整项移除。
-   */
+  /** 是否已被某个录像计划占用：占用项在前端置灰且禁止勾选（提交前告知结果）。 */
   bound?: boolean;
+  /** 设备下的通道数（仅「按设备」候选返回）：按设备分配会展开全部通道，先亮出影响面。 */
+  channelCount?: number;
 }
 
 export interface PageData<T> {
@@ -106,6 +105,14 @@ export const listRecordingPlanChannels = (
   });
 export const assignRecordingPlan = (id: number, data: { type: "device" | "channel"; ids: number[] }) =>
   http.request<BaseResult<AssignmentResult>>("post", baseUrlApi(`${path}/${id}/assignments`), { data });
+/**
+ * 切换单个通道的录像模式。
+ *
+ * ⭐ 「把通道从录像计划里移除」就复用这个接口：`mode = "off"` 时服务端会删掉计划绑定、
+ * 清掉该通道的计划状态（见 AssignmentService.SetMode），无需新增移除专用路由。
+ */
+export const setRecordingPlanChannelMode = (channelId: number, mode: "off" | "continuous" | "scheduled") =>
+  http.request<BaseResult<null>>("patch", baseUrlApi(`${path}/channels/${channelId}/recording-mode`), { data: { mode } });
 export const listRecordingPlanExecutionChannels = (
   id: number,
   params: { keyword?: string; online?: string; actualState?: string; page: number; pageSize: number }

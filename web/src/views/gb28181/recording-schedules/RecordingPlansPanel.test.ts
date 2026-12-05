@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasMarkup, squash } from "@/test/source-assert";
 import type { RecordingSchedule } from "./types";
 
-const api = vi.hoisted(() => ({ deleteRecordingPlan: vi.fn(), listRecordingPlans: vi.fn() }));
+const api = vi.hoisted(() => ({
+  deleteRecordingPlan: vi.fn(),
+  listRecordingPlans: vi.fn(),
+  createRecordingPlan: vi.fn(),
+  updateRecordingPlan: vi.fn()
+}));
 const modal = vi.hoisted(() => ({ warning: vi.fn() }));
 const messages = vi.hoisted(() => ({ success: vi.fn() }));
 const permissions = vi.hoisted(() => ({ hasPermission: vi.fn() }));
@@ -156,5 +161,90 @@ describe("RecordingPlansPanel delete confirmation", () => {
     await expect(deletePlan(wrapper)).resolves.toBeUndefined();
     expect(api.deleteRecordingPlan).toHaveBeenCalledTimes(1);
     expect(messages.success).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * 回归护栏（2026-12-05 老板反馈 ①）：新建计划后必须**直接接力**到「分配通道」，
+ * 不能保存完就断在原地（计划没有通道等于没生效）。
+ * 同时钉住「编辑」不接力（编辑完不该弹分配窗口）。
+ */
+describe("RecordingPlansPanel create-to-assign handoff", () => {
+  const fullPlan: RecordingSchedule = {
+    id: "",
+    name: "新计划",
+    enabled: true,
+    description: "",
+    cycle: "每天",
+    timeSummary: "00:00-24:00",
+    channelCount: 0,
+    updatedAt: "刚刚",
+    current: "—",
+    nextChange: "—",
+    days: ["周一", "周二", "周三", "周四", "周五", "周六", "周日"].map(name => ({
+      name,
+      enabled: true,
+      periods: [{ start: "00:00", end: "24:00" }]
+    }))
+  };
+  const created = {
+    id: 77,
+    name: "新计划",
+    description: "",
+    enabled: true,
+    version: 1,
+    channelCount: 0,
+    periods: [{ weekday: 1, startSlot: 0, endSlot: 48 }],
+    updatedAt: "2026-12-05T10:00:00+08:00"
+  };
+
+  beforeEach(() => {
+    allowed.value = true;
+    permissions.hasPermission.mockImplementation(() => true);
+    messages.success.mockReset();
+    api.listRecordingPlans.mockReset().mockResolvedValue({ data: { list: [], total: 0 } });
+    api.createRecordingPlan.mockReset().mockResolvedValue({ data: created });
+    api.updateRecordingPlan.mockReset().mockResolvedValue({ data: created });
+  });
+
+  afterEach(() => {
+    mounted.splice(0).forEach(wrapper => wrapper.unmount());
+  });
+
+  it("opens the assignment dialog on the 'assign' pane right after creating a plan", async () => {
+    const wrapper = mountPanel();
+    await wrapper.setProps({ active: true });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+      savePlan: (plan: RecordingSchedule) => Promise<void>;
+      assignmentVisible: boolean;
+      assignmentPane: string;
+      activePlan: RecordingSchedule | null;
+    };
+    await vm.savePlan(fullPlan);
+
+    expect(api.createRecordingPlan).toHaveBeenCalledTimes(1);
+    expect(messages.success).toHaveBeenCalledWith("计划已创建，请继续为它分配通道");
+    expect(vm.assignmentVisible).toBe(true);
+    expect(vm.assignmentPane).toBe("assign");
+    expect(vm.activePlan?.id).toBe("77");
+  });
+
+  it("does not reopen assignment after editing an existing plan", async () => {
+    const wrapper = mountPanel();
+    await wrapper.setProps({ active: true });
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+      savePlan: (plan: RecordingSchedule) => Promise<void>;
+      editorMode: string;
+      activePlan: RecordingSchedule | null;
+      assignmentVisible: boolean;
+    };
+    vm.editorMode = "edit";
+    vm.activePlan = { ...fullPlan, id: "77" };
+    await vm.savePlan(fullPlan);
+
+    expect(api.updateRecordingPlan).toHaveBeenCalledTimes(1);
+    expect(vm.assignmentVisible).toBe(false);
   });
 });

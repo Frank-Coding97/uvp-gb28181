@@ -130,7 +130,10 @@
                     <a-link class="uvp-table-action uvp-table-action--edit" :disabled="!canMaintain" @click="openEdit(record)"
                       ><template #icon><Pencil :size="13" /></template>编辑</a-link
                     >
-                    <a-link class="uvp-table-action uvp-table-action--assign" :disabled="!canAssign" @click="openAssign(record)"
+                    <a-link
+                      class="uvp-table-action uvp-table-action--assign"
+                      :disabled="!canAssign"
+                      @click="openAssign(record, 'assign')"
                       ><template #icon><Link2 :size="13" /></template>分配通道</a-link
                     >
                     <a-popconfirm
@@ -355,7 +358,10 @@
     v-model:visible="assignmentVisible"
     :plans="plans"
     :plan-id="activePlan?.id"
+    :plan="activePlan"
+    :initial-pane="assignmentPane"
     @confirm="confirmAssignment"
+    @changed="handleAssignmentChanged"
   />
   <!-- ⛔ 取证弹窗同样要房规类（2026-10-15 全仓清查补上），否则面板没底色/圆角、跟别处不像一家。 -->
   <a-modal
@@ -465,6 +471,8 @@ const activeView = ref<"plans" | "status">(recordingContextKeyword.value ? "stat
 const detailVisible = ref(false);
 const editorVisible = ref(false);
 const assignmentVisible = ref(false);
+/** 打开分配弹窗时落在哪个视角：台账「已应用通道」→ 已分配；「分配通道」/新建后 → 添加通道。 */
+const assignmentPane = ref<"assigned" | "assign">("assigned");
 const editorMode = ref<"create" | "edit">("create");
 const activePlan = ref<RecordingSchedule | null>(null);
 const selectedExecutionPlanId = ref("");
@@ -628,8 +636,9 @@ async function openEdit(plan: RecordingSchedule | null) {
   editorMode.value = "edit";
   editorVisible.value = true;
 }
-function openAssign(plan?: RecordingSchedule | null) {
+function openAssign(plan?: RecordingSchedule | null, pane: "assigned" | "assign" = "assigned") {
   activePlan.value = plan || plans.value.find(item => item.enabled) || null;
+  assignmentPane.value = pane;
   assignmentVisible.value = true;
 }
 async function savePlan(plan: RecordingSchedule) {
@@ -639,8 +648,19 @@ async function savePlan(plan: RecordingSchedule) {
     : await createRecordingPlan(toPlanInput(plan));
   editorVisible.value = false;
   activePlan.value = toSchedule(response.data);
-  Message.success(editing ? "计划已更新" : "计划已创建");
-  await Promise.all([loadPlans(), loadEnabledPlanTotal()]);
+  // ⭐ 新建计划后直接接力到「分配通道」：计划没有通道等于没生效，
+  // 旧流程是关掉编辑器就结束，用户还得自己再去找那一行点「分配通道」。
+  const nextStep = !editing && canAssign.value;
+  Message.success(editing ? "计划已更新" : nextStep ? "计划已创建，请继续为它分配通道" : "计划已创建");
+  // ⛔ 先开弹窗再刷列表：台账刷新失败不该把「下一步」吞掉；
+  // 弹窗内部对「列表里还没这条计划」有 props.plan 兜底。
+  if (nextStep) openAssign(activePlan.value, "assign");
+  await Promise.allSettled([loadPlans(), loadEnabledPlanTotal()]);
+}
+async function handleAssignmentChanged() {
+  // 弹窗内移除通道后，台账的 channelCount 与执行状态都要重新读服务端。
+  await Promise.allSettled([loadPlans(), loadEnabledPlanTotal()]);
+  if (activeView.value === "status") void loadExecutionPlans(false);
 }
 async function confirmAssignment(payload: {
   planId: string;

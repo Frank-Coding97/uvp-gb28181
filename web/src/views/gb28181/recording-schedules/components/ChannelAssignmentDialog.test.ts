@@ -12,7 +12,9 @@ describe("ChannelAssignmentDialog high fidelity workflow", () => {
     expect(source).toContain("<a-modal");
     expect(source).toContain('modal-class="uvp-system-dialog channel-assignment-dialog"');
     expect(source).toContain("align-center");
-    expect(source).toContain("height: 'min(760px, calc(100vh - 48px))'");
+    // 2026-12-05：弹窗从 1080x760 放大到 1240x860 —— 老板反馈「设备和通道数据占的空间太小，
+    // 看到的数据有限」。高度仍取视口差值（矮屏自动收缩），不是写死像素。
+    expect(source).toContain("height: 'min(860px, calc(100vh - 32px))'");
     expect(source).toContain("display: 'flex'");
     expect(source).toContain("flex: '1 1 auto'");
     expect(source).toContain("minHeight: 0");
@@ -219,5 +221,51 @@ describe("ChannelAssignmentDialog high fidelity workflow", () => {
     expect(source).toContain("assignRecordingPlan");
     expect(source).not.toContain("const devices:");
     expect(source).not.toContain("const channels:");
+  });
+
+  /**
+   * 回归护栏（2026-12-05 老板反馈 ③）：从台账「N 个」链接进来时，弹窗必须**先给出
+   * 已分配通道**，而不是只给「候选池」——旧版只能加不能看、不能减。
+   *   ① 两个视角（已分配 / 添加通道），默认落在「已分配」；
+   *   ② 已分配表用 `/channels` 真实接口，带通道/设备/在线/执行状态；
+   *   ③ 移除走「录像模式 = off」（服务端 SetMode 会删绑定并清计划状态）；
+   *   ④ 移除后要让台账重读 channelCount。
+   */
+  it("shows already-assigned channels by default and can remove them", () => {
+    expect(source).toContain("listRecordingPlanExecutionChannels");
+    expect(source).toContain("setRecordingPlanChannelMode");
+    expect(source).toContain("initialPane");
+    expect(source).toContain("已分配通道");
+    expect(source).toContain("添加通道");
+    expect(source).toContain("pane === 'assigned'");
+    expect(source).toContain("switchPane('assigned')");
+    expect(source).toContain("switchPane('assign')");
+    // 已分配表的列
+    const assignedTable = source.slice(
+      source.indexOf('class="uvp-data-table assignment-assigned-table"'),
+      source.indexOf("</a-table>", source.indexOf('class="uvp-data-table assignment-assigned-table"'))
+    );
+    expect(assignedTable).toContain('title="通道名称"');
+    expect(assignedTable).toContain('title="所属设备"');
+    expect(assignedTable).toContain('title="在线状态"');
+    expect(assignedTable).toContain('title="执行状态"');
+    expect(assignedTable).toContain("移除");
+    expect(assignedTable).toContain("uvp-table-action--delete");
+    // 移除调用：显式 off（不是删录像、不是删通道）
+    expect(source).toContain('setRecordingPlanChannelMode(record.channelId, "off")');
+    expect(source).toContain("已从该计划移除");
+    // 移除后通知台账重读
+    expect(source).toContain('emit("changed")');
+    // 已分配视角里没有「确认分配」（没有候选可提交），改为「添加通道」
+    expect(source).toContain("v-if=\"pane === 'assign'\"");
+    // 计划通道数按服务端 total 回填，不是本地累加台账快照
+    expect(source).toContain("planChannelCount");
+  });
+
+  /** 回归护栏（2026-12-05 ②）：设备表新增「通道数」列 ——
+   *  按设备分配会展开该设备下全部通道，先把影响面摆到眼前。 */
+  it("shows how many channels each device will expand", () => {
+    expect(source).toContain('title="通道数"');
+    expect(source).toContain("record.channelCount");
   });
 });

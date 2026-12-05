@@ -251,7 +251,10 @@ func (c *RecordingPlanController) SetChannelMode(ctx *gin.Context) {
 		c.failure(ctx, http.StatusBadRequest, "录像模式不合法")
 		return
 	}
-	if err := recordingplan.NewAssignmentService(c.dbFunc()).SetMode(ctx.Request.Context(), deptID, uint(channelID64), input.Mode); err != nil {
+	// ⛔ 必须与候选列表/分配注入同一套可见性：共享可见或超管白名单的通道
+	// 在列表里能选，切模式（含「从计划移除」= mode:off）却按归属部门拦会失败。
+	// 注意 SetChannelMode 的归属兜底仍用 deptID，仅 visibleScope 缺失时生效。
+	if err := c.assignmentService(ctx, "device_id").SetMode(ctx.Request.Context(), deptID, uint(channelID64), input.Mode); err != nil {
 		c.respondError(ctx, err)
 		return
 	}

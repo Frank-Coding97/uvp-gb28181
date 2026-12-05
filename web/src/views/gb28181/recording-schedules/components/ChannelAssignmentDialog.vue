@@ -1,12 +1,12 @@
 <template>
   <a-modal
     :visible="visible"
-    :width="'min(1080px, 96vw)'"
+    :width="'min(1240px, 98vw)'"
     modal-class="uvp-system-dialog channel-assignment-dialog"
     align-center
     :modal-style="{
-      height: 'min(760px, calc(100vh - 48px))',
-      maxHeight: 'calc(100vh - 48px)',
+      height: 'min(860px, calc(100vh - 32px))',
+      maxHeight: 'calc(100vh - 32px)',
       display: 'flex',
       flexDirection: 'column'
     }"
@@ -20,42 +20,151 @@
     <template #title>
       <div class="assignment-title">
         <span><Link2 :size="18" /></span>
-        <div><strong>分配录像计划</strong><small>将计划批量应用到设备通道</small></div>
+        <div>
+          <strong>分配录像计划</strong><small>{{ selectedPlan?.name || "—" }} · 查看已分配通道或继续添加</small>
+        </div>
       </div>
     </template>
 
     <div class="assignment-content">
-      <section v-if="selectedPlan" class="assignment-plan-section">
-        <div class="field-label">当前录像计划</div>
-        <div class="selected-plan-summary">
-          <div>
-            <span>计划名称</span><strong>{{ selectedPlan.name }}</strong>
-          </div>
-          <div>
-            <span>执行周期</span><strong>{{ selectedPlan.cycle }}</strong>
-          </div>
-          <div>
-            <span>录像时段</span><strong>{{ selectedPlan.timeSummary }}</strong>
-          </div>
-          <div>
-            <span>当前状态</span
-            ><a-tag :color="selectedPlan.enabled ? 'green' : 'gray'">{{ selectedPlan.enabled ? "已启用" : "已停用" }}</a-tag>
-          </div>
+      <!-- 计划摘要压成一行：旧版是一个 4 列表格块（约 110px 高），把表格挤得只剩表头，
+           现在只留「名称 + 状态 + 周期 + 时段 + 已分配数量」，纵向空间全让给数据表。 -->
+      <section v-if="selectedPlan" class="assignment-plan-strip">
+        <div class="plan-strip-title">
+          <span class="plan-strip-label">当前录像计划</span>
+          <strong>{{ selectedPlan.name }}</strong>
+          <a-tag :color="selectedPlan.enabled ? 'green' : 'gray'">{{ selectedPlan.enabled ? "已启用" : "已停用" }}</a-tag>
         </div>
+        <dl class="plan-strip-meta">
+          <div>
+            <dt>执行周期</dt>
+            <dd>{{ selectedPlan.cycle }}</dd>
+          </div>
+          <div>
+            <dt>录像时段</dt>
+            <dd>{{ selectedPlan.timeSummary }}</dd>
+          </div>
+          <div>
+            <dt>已分配通道</dt>
+            <dd>
+              <b>{{ planChannelCount }}</b> 个
+            </dd>
+          </div>
+        </dl>
       </section>
       <a-alert v-else type="error">当前录像计划不存在或已被删除，请关闭后刷新台账。</a-alert>
-      <a-alert v-if="selectedPlan && !selectedPlan.enabled" type="warning" class="assignment-plan-warning"
+      <a-alert v-if="selectedPlan && !selectedPlan.enabled && pane === 'assign'" type="warning" class="assignment-plan-warning"
         >当前计划已停用，不能新增分配，请先启用计划。</a-alert
       >
 
-      <section class="assignment-channel-section">
-        <div class="assignment-section-heading">
-          <div>
-            <h3>选择应用对象</h3>
-            <span>{{ selectionSummary }}</span>
-          </div>
+      <!-- 两个视角：已分配（管理/移除）与添加通道（挑设备或通道分配）。
+           从台账「已应用通道」链接进来默认落在「已分配」，一眼能看到已经在计划里的通道。 -->
+      <div class="assignment-pane-bar">
+        <div class="segmented assignment-pane-switch" role="tablist" aria-label="录像计划通道视角">
+          <button
+            type="button"
+            :class="{ active: pane === 'assigned' }"
+            :aria-pressed="pane === 'assigned'"
+            @click="switchPane('assigned')"
+          >
+            <ListChecks :size="14" />已分配通道<span>{{ planChannelCount }}</span>
+          </button>
+          <button
+            type="button"
+            :class="{ active: pane === 'assign' }"
+            :aria-pressed="pane === 'assign'"
+            @click="switchPane('assign')"
+          >
+            <Plus :size="14" />添加通道
+          </button>
+        </div>
+        <span class="pane-hint">{{
+          pane === "assigned" ? "这里列出已在本计划内的通道，可逐个移出计划" : "按设备或按通道选择，确认后立即生效"
+        }}</span>
+      </div>
+
+      <section v-if="pane === 'assigned'" class="assignment-assigned-section">
+        <div class="assignment-filters assigned-filters">
+          <a-input v-model="assignedKeyword" allow-clear placeholder="输入通道名称、编码或所属设备" @press-enter="searchAssigned">
+            <template #prefix><Search :size="15" /></template>
+          </a-input>
+          <a-button type="primary" @click="searchAssigned"
+            ><template #icon><Search :size="14" /></template>查询</a-button
+          >
+          <a-button class="uvp-btn-neutral" @click="resetAssignedSearch">重置</a-button>
+          <a-button class="uvp-btn-neutral" :loading="assignedLoading" @click="loadAssigned"
+            ><template #icon><RefreshCw :size="14" /></template>刷新</a-button
+          >
         </div>
 
+        <a-table
+          class="uvp-data-table assignment-assigned-table"
+          row-key="channelId"
+          :data="assignedRows"
+          :loading="assignedLoading"
+          :pagination="assignedPagination"
+          :bordered="false"
+          :scroll="{ x: 880, y: 1 }"
+          @page-change="handleAssignedPageChange"
+          @page-size-change="handleAssignedPageSizeChange"
+        >
+          <template #columns>
+            <a-table-column title="通道名称" :width="240">
+              <template #cell="{ record }"
+                ><div class="entity-cell">
+                  <span>{{ record.name || "—" }}</span>
+                  <small class="entity-code">{{ record.code }}</small>
+                </div></template
+              >
+            </a-table-column>
+            <a-table-column title="所属设备" :width="220">
+              <template #cell="{ record }"
+                ><div class="entity-cell">
+                  <span>{{ record.deviceName || "—" }}</span>
+                  <small class="entity-code">{{ record.deviceCode }}</small>
+                </div></template
+              >
+            </a-table-column>
+            <a-table-column title="在线状态" :width="100" align="center">
+              <template #cell="{ record }"
+                ><a-badge :status="record.online ? 'success' : 'normal'" :text="deviceStatusLabel(!!record.online)"
+              /></template>
+            </a-table-column>
+            <a-table-column title="执行状态" :width="140" align="center">
+              <template #cell="{ record }"
+                ><a-tag :color="stateTagColor(record.actualState)">{{ stateLabel(record.actualState) }}</a-tag></template
+              >
+            </a-table-column>
+            <a-table-column title="操作" :width="120" align="center" fixed="right">
+              <template #cell="{ record }">
+                <!-- ⛔ 移除**不看计划启停**：台账删除前要求「先解除分配」，
+                     计划停用后正是最需要清理通道的时候，卡住就再也删不掉计划。 -->
+                <a-popconfirm
+                  type="warning"
+                  ok-text="移除"
+                  cancel-text="取消"
+                  :ok-button-props="{ status: 'danger' }"
+                  :disabled="removingChannelId !== null"
+                  @ok="removeChannel(record)"
+                >
+                  <template #content>
+                    <div class="uvp-confirm-title">从计划中移除该通道？</div>
+                    <div class="uvp-confirm-desc">
+                      通道“{{ record.name }}”将退出“{{ selectedPlan?.name }}”，其录像模式会改为关闭。已录制的内容不受影响。
+                    </div>
+                  </template>
+                  <a-link class="uvp-table-action uvp-table-action--delete" :disabled="removingChannelId !== null"
+                    ><template #icon><Trash2 :size="13" /></template>移除</a-link
+                  >
+                </a-popconfirm>
+              </template>
+            </a-table-column>
+          </template>
+          <template #empty><a-empty description="当前计划下还没有已分配的通道" /></template>
+        </a-table>
+      </section>
+
+      <section v-else class="assignment-channel-section">
         <div class="assignment-scope-bar">
           <div class="segmented assignment-scope-switch" role="tablist" aria-label="分配范围">
             <button
@@ -75,9 +184,10 @@
               按通道
             </button>
           </div>
-          <span>{{
+          <span class="scope-hint">{{
             selectionScope === "device" ? "选中设备后，将应用到该设备下全部有权限通道" : "按通道精确选择，不影响同设备的其他通道"
           }}</span>
+          <span class="scope-count">{{ selectionSummary }}</span>
         </div>
 
         <div class="assignment-filters">
@@ -117,7 +227,7 @@
           @page-size-change="handlePageSizeChange"
         >
           <template #columns>
-            <a-table-column title="设备名称" :width="220">
+            <a-table-column title="设备名称" :width="260">
               <template #cell="{ record }"
                 ><div class="entity-cell">
                   <span>{{ record.name || "—" }}</span>
@@ -126,11 +236,16 @@
                 </div></template
               >
             </a-table-column>
-            <a-table-column title="设备 ID" :width="220">
+            <a-table-column title="设备 ID" :width="240">
               <template #cell="{ record }"
                 ><div class="entity-cell">
                   <small class="entity-code">{{ record.code }}</small>
                 </div></template
+              >
+            </a-table-column>
+            <a-table-column title="通道数" :width="110" align="center">
+              <template #cell="{ record }"
+                ><span class="channel-count">{{ record.channelCount || 0 }}</span></template
               >
             </a-table-column>
             <a-table-column title="在线状态" :width="100" align="center">
@@ -157,7 +272,7 @@
           @page-size-change="handlePageSizeChange"
         >
           <template #columns>
-            <a-table-column title="通道名称" :width="200">
+            <a-table-column title="通道名称" :width="240">
               <template #cell="{ record }"
                 ><div class="entity-cell">
                   <span>{{ record.name || "—" }}</span>
@@ -165,14 +280,14 @@
                 </div></template
               >
             </a-table-column>
-            <a-table-column title="通道 ID" :width="200">
+            <a-table-column title="通道 ID" :width="220">
               <template #cell="{ record }"
                 ><div class="entity-cell">
                   <small class="entity-code">{{ record.code }}</small>
                 </div></template
               >
             </a-table-column>
-            <a-table-column title="所属设备" :width="200"
+            <a-table-column title="所属设备" :width="220"
               ><template #cell="{ record }"
                 ><div class="entity-cell">
                   <span>{{ record.deviceCode || "—" }}</span>
@@ -190,10 +305,11 @@
 
     <template #footer>
       <div class="assignment-footer">
-        <span>{{ footerSummary }}</span>
+        <span>{{ footerHint }}</span>
         <a-space>
-          <a-button @click="close" class="uvp-btn-neutral">取消</a-button>
+          <a-button @click="close" class="uvp-btn-neutral">{{ pane === "assigned" ? "关闭" : "取消" }}</a-button>
           <a-button
+            v-if="pane === 'assign'"
             type="primary"
             :loading="submitting"
             :disabled="!selectedPlan?.enabled || !selectedTargetCount"
@@ -202,6 +318,9 @@
             <template #icon><Check :size="15" /></template>
             确认分配
           </a-button>
+          <a-button v-else type="primary" @click="switchPane('assign')"
+            ><template #icon><Plus :size="15" /></template>添加通道</a-button
+          >
         </a-space>
       </div>
     </template>
@@ -211,37 +330,75 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { Check, Link2, Search } from "@lucide/vue";
+import { Check, Link2, ListChecks, Plus, RefreshCw, Search, Trash2 } from "@lucide/vue";
 import {
   assignRecordingPlan,
   listRecordingPlanChannels,
   listRecordingPlanDevices,
-  type AssignmentOption
+  listRecordingPlanExecutionChannels,
+  setRecordingPlanChannelMode,
+  type AssignmentOption,
+  type PlanChannelStatus
 } from "@/api/gb28181-recording-plan";
 import type { RecordingSchedule } from "../types";
 import { useDeviceStatusLabel } from "../../useDeviceStatusDict";
 
 type AssignmentScope = "device" | "channel";
 type OnlineFilter = "all" | "online";
+/** 弹窗的两个视角：已分配（管理已有通道）/ 添加通道（挑新通道分配）。 */
+export type AssignmentPane = "assigned" | "assign";
 
-const props = defineProps<{ visible: boolean; plans: RecordingSchedule[]; planId?: string }>();
+const props = withDefaults(
+  defineProps<{
+    visible: boolean;
+    plans: RecordingSchedule[];
+    planId?: string;
+    /** 当前计划对象（兜底）：新建后立刻接力分配时，台账列表未必刷到这条记录。 */
+    plan?: RecordingSchedule | null;
+    initialPane?: AssignmentPane;
+  }>(),
+  {
+    plan: null,
+    initialPane: "assigned"
+  }
+);
 const emit = defineEmits<{
   (event: "update:visible", value: boolean): void;
   (event: "confirm", payload: { planId: string; scope: AssignmentScope; targetIds: number[]; channelCount: number }): void;
+  /** 已分配通道发生变化（移除），台账需要重新读取 channelCount。 */
+  (event: "changed"): void;
 }>();
 
 /** 通道在线状态文案（`device_status` 字典）。 */
 const deviceStatusLabel = useDeviceStatusLabel();
 
+const pane = ref<AssignmentPane>("assigned");
 const selectionScope = ref<AssignmentScope>("device");
 const selectedDeviceKeys = ref<number[]>([]);
 const selectedChannelKeys = ref<number[]>([]);
 const keyword = ref("");
 const appliedKeyword = ref("");
 const onlineFilter = ref<OnlineFilter>("all");
-const paginationState = reactive({ current: 1, pageSize: 10 });
-const selectedPlan = computed(() => props.plans.find(item => item.id === props.planId));
+const paginationState = reactive({ current: 1, pageSize: 20 });
+const selectedPlan = computed(
+  () => props.plans.find(item => item.id === props.planId) || (props.plan?.id === props.planId ? props.plan : null)
+);
 
+/* ---------- 已分配通道 ---------- */
+const assignedData = ref<PlanChannelStatus[]>([]);
+const assignedTotal = ref(0);
+const assignedLoading = ref(false);
+const assignedKeyword = ref("");
+const appliedAssignedKeyword = ref("");
+const assignedPaginationState = reactive({ current: 1, pageSize: 20 });
+const removingChannelId = ref<number | null>(null);
+/**
+ * 计划当前已分配通道数：**以服务端返回为准**，本地只做「移除成功 -1」的即时反馈
+ * （台账 props 在弹窗打开期间是快照，不跟着变）。
+ */
+const planChannelCount = ref(0);
+
+/* ---------- 添加通道候选 ---------- */
 const assignmentOptions = ref<AssignmentOption[]>([]);
 const total = ref(0);
 const loading = ref(false);
@@ -262,8 +419,8 @@ const selectedTargetCount = computed(() =>
 );
 const selectionSummary = computed(() =>
   selectionScope.value === "device"
-    ? `已选择 ${selectedDeviceKeys.value.length} 台设备，确认后按服务端当前通道清单展开`
-    : `已选择 ${selectedChannelKeys.value.length} 个通道`
+    ? `已选 ${selectedDeviceKeys.value.length} 台设备`
+    : `已选 ${selectedChannelKeys.value.length} 个通道`
 );
 
 /**
@@ -301,6 +458,11 @@ const footerSummary = computed(() => {
     return `将为 ${selectedDeviceKeys.value.length} 台设备下当前有权限的通道分配“${selectedPlan.value.name}”`;
   return `将为 ${selectedChannelKeys.value.length} 个通道分配“${selectedPlan.value.name}”`;
 });
+const footerHint = computed(() => {
+  if (!selectedPlan.value) return "未找到当前录像计划";
+  if (pane.value === "assigned") return `本计划已分配 ${planChannelCount.value} 个通道；移除后该通道会退出计划，录像模式改为关闭`;
+  return footerSummary.value;
+});
 const assignmentPagination = computed(() => ({
   current: paginationState.current,
   pageSize: paginationState.pageSize,
@@ -308,8 +470,50 @@ const assignmentPagination = computed(() => ({
   showTotal: true,
   showJumper: true,
   showPageSize: true,
-  pageSizeOptions: [10, 20, 50, 100]
+  pageSizeOptions: [20, 50, 100]
 }));
+const assignedPagination = computed(() => ({
+  current: assignedPaginationState.current,
+  pageSize: assignedPaginationState.pageSize,
+  total: assignedTotal.value,
+  showTotal: true,
+  showJumper: true,
+  showPageSize: true,
+  pageSizeOptions: [20, 50, 100]
+}));
+/** 已分配通道的展示行：接口字段是 channelName/channelCode，表格里统一成 name/code。 */
+type AssignedRow = {
+  channelId: number;
+  name: string;
+  code: string;
+  deviceName: string;
+  deviceCode: string;
+  online: boolean;
+  actualState: string;
+};
+const assignedRows = computed<AssignedRow[]>(() =>
+  assignedData.value.map(item => ({
+    channelId: item.channelId,
+    name: item.channelName,
+    code: item.channelCode,
+    deviceName: item.deviceName,
+    deviceCode: item.deviceCode,
+    online: item.online,
+    actualState: item.actualState
+  }))
+);
+
+function stateLabel(state: string): string {
+  if (state === "recording") return "录像中";
+  if (state === "waiting_device" || state === "recovering") return "等待设备上线";
+  if (state === "outside_schedule") return "时段外";
+  return "已关闭";
+}
+function stateTagColor(state: string): string {
+  if (state === "recording") return "green";
+  if (state === "waiting_device" || state === "recovering") return "orange";
+  return "gray";
+}
 
 function close() {
   emit("update:visible", false);
@@ -349,6 +553,29 @@ async function confirm() {
   }
 }
 
+/** 从计划里移除一个已分配通道：复用「录相模式切换」接口把通道模式置为关闭，
+ * 服务端会同时删除计划绑定、清掉计划状态（见 AssignmentService.SetMode）。 */
+async function removeChannel(record: AssignedRow) {
+  if (!selectedPlan.value || removingChannelId.value !== null) return;
+  removingChannelId.value = record.channelId;
+  try {
+    await setRecordingPlanChannelMode(record.channelId, "off");
+    planChannelCount.value = Math.max(0, planChannelCount.value - 1);
+    Message.success(`通道“${record.name}”已从该计划移除`);
+    emit("changed");
+    await loadAssigned();
+  } finally {
+    removingChannelId.value = null;
+  }
+}
+
+function switchPane(next: AssignmentPane) {
+  if (pane.value === next) return;
+  pane.value = next;
+  if (next === "assigned") void loadAssigned();
+  else void loadOptions();
+}
+
 function switchScope(scope: AssignmentScope) {
   selectionScope.value = scope;
   keyword.value = "";
@@ -372,6 +599,19 @@ function resetSearch() {
   void loadOptions();
 }
 
+function searchAssigned() {
+  appliedAssignedKeyword.value = assignedKeyword.value;
+  assignedPaginationState.current = 1;
+  void loadAssigned();
+}
+
+function resetAssignedSearch() {
+  assignedKeyword.value = "";
+  appliedAssignedKeyword.value = "";
+  assignedPaginationState.current = 1;
+  void loadAssigned();
+}
+
 function clearSelection() {
   if (selectionScope.value === "device") selectedDeviceKeys.value = [];
   else selectedChannelKeys.value = [];
@@ -386,6 +626,35 @@ function handlePageSizeChange(pageSize: number) {
   paginationState.pageSize = pageSize;
   paginationState.current = 1;
   void loadOptions();
+}
+
+function handleAssignedPageChange(current: number) {
+  assignedPaginationState.current = current;
+  void loadAssigned();
+}
+
+function handleAssignedPageSizeChange(pageSize: number) {
+  assignedPaginationState.pageSize = pageSize;
+  assignedPaginationState.current = 1;
+  void loadAssigned();
+}
+
+async function loadAssigned() {
+  if (!selectedPlan.value) return;
+  assignedLoading.value = true;
+  try {
+    const response = await listRecordingPlanExecutionChannels(Number(selectedPlan.value.id), {
+      keyword: appliedAssignedKeyword.value,
+      page: assignedPaginationState.current,
+      pageSize: assignedPaginationState.pageSize
+    });
+    assignedData.value = response.data.list;
+    assignedTotal.value = response.data.total;
+    // 未加筛选时的 total 就是计划全量通道数（筛选时只更新表格，不动计数）。
+    if (!appliedAssignedKeyword.value) planChannelCount.value = response.data.total;
+  } finally {
+    assignedLoading.value = false;
+  }
 }
 
 async function loadOptions() {
@@ -410,9 +679,12 @@ async function loadOptions() {
 }
 
 watch(
-  () => props.visible,
-  visible => {
+  // 计划和「打开」一起看：换计划时（理论上不会在弹窗内发生，但保底）也要重新初始化，
+  // 否则会留着上一个计划的候选/已选。
+  () => [props.visible, props.planId] as const,
+  ([visible]) => {
     if (!visible) return;
+    pane.value = props.initialPane;
     selectionScope.value = "device";
     selectedDeviceKeys.value = [];
     selectedChannelKeys.value = [];
@@ -420,11 +692,26 @@ watch(
     appliedKeyword.value = "";
     onlineFilter.value = "all";
     paginationState.current = 1;
-    void loadOptions();
+    assignedKeyword.value = "";
+    appliedAssignedKeyword.value = "";
+    assignedPaginationState.current = 1;
+    assignedData.value = [];
+    assignedTotal.value = 0;
+    planChannelCount.value = selectedPlan.value?.channelCount ?? 0;
+    if (pane.value === "assigned") void loadAssigned();
+    else void loadOptions();
   },
   { immediate: true }
 );
+// 台账 props 刷新（例如移除后返回台账）只同步计数，不打断当前视角与已选。
+watch(
+  () => selectedPlan.value?.channelCount,
+  next => {
+    if (typeof next === "number") planChannelCount.value = next;
+  }
+);
 watch(onlineFilter, () => {
+  if (pane.value !== "assign") return;
   paginationState.current = 1;
   void loadOptions();
 });
@@ -490,51 +777,85 @@ watch(onlineFilter, () => {
   min-height: 0;
   color: var(--uvp-text-primary);
 }
-.assignment-plan-section {
+
+/* 计划摘要：一行放完（名称 + 状态 + 三项元信息），高度从 ~110px 压到 ~44px。 */
+.assignment-plan-strip {
+  display: flex;
   flex: 0 0 auto;
-  padding: 0 0 18px;
-  border-bottom: 1px solid var(--uvp-border-subtle);
-}
-.field-label {
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--uvp-text-secondary);
-}
-.selected-plan-summary {
-  display: grid;
-  grid-template-columns: 1.2fr 1fr 1.5fr 100px;
-  padding: 12px 14px;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  margin-bottom: 10px;
   background: var(--uvp-search-panel-bg);
   border: 1px solid var(--uvp-list-panel-border);
   border-radius: 10px;
 }
-.selected-plan-summary > div {
+.plan-strip-title {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: 8px;
+  align-items: center;
   min-width: 0;
-  padding: 0 14px;
-  border-right: 1px solid var(--uvp-border-subtle);
 }
-.selected-plan-summary > div:first-child {
-  padding-left: 0;
+.plan-strip-label {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
 }
-.selected-plan-summary > div:last-child {
-  border-right: 0;
+.plan-strip-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  white-space: nowrap;
 }
-.selected-plan-summary span {
+.plan-strip-meta {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 18px;
+  margin: 0;
+}
+.plan-strip-meta > div {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+.plan-strip-meta dt {
   font-size: 11px;
   color: var(--uvp-text-tertiary);
 }
-.selected-plan-summary strong {
+.plan-strip-meta dd {
+  max-width: 260px;
+  margin: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: 12px;
+  color: var(--uvp-text-secondary);
   white-space: nowrap;
 }
+.plan-strip-meta b {
+  font-size: 13px;
+  color: var(--uvp-brand-strong);
+}
 .assignment-plan-warning {
-  margin-top: 10px;
+  margin-bottom: 8px;
+}
+
+/* 视角切换条：与「按设备/按通道」同一套 segmented 观感，右侧带一句上下文说明。 */
+.assignment-pane-bar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.assignment-pane-switch button {
+  min-width: 118px;
+}
+.pane-hint {
+  font-size: 12px;
+  color: var(--uvp-text-tertiary);
 }
 
 /* 「选择应用对象」整段参与弹性伸缩，内部筛选/说明固定，只有表格吃掉剩余高度 */
@@ -543,32 +864,21 @@ watch(onlineFilter, () => {
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  padding: 18px 0 14px;
 }
-.assignment-section-heading {
+.assignment-assigned-section {
   display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.assignment-section-heading h3 {
-  margin: 0;
-  font-size: 14px;
-}
-.assignment-section-heading span {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--uvp-text-tertiary);
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 .assignment-scope-bar {
   display: flex;
+  flex: 0 0 auto;
   gap: 14px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
-  margin-bottom: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
   background: var(--uvp-table-header-bg);
   border: 1px solid var(--uvp-list-panel-border);
   border-radius: 8px;
@@ -579,16 +889,29 @@ watch(onlineFilter, () => {
 .assignment-scope-switch button {
   min-width: 82px;
 }
-.assignment-scope-bar > span {
+.scope-hint {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   color: var(--uvp-text-tertiary);
-  text-align: right;
+  white-space: nowrap;
+}
+.scope-count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--uvp-text-secondary);
+  white-space: nowrap;
 }
 .assignment-filters {
   display: grid;
+  flex: 0 0 auto;
   grid-template-columns: minmax(0, 1fr) 180px auto auto;
   gap: 8px;
   margin-bottom: 8px;
+}
+.assigned-filters {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
 }
 .assignment-filters :deep(.arco-input-wrapper),
 .assignment-filters :deep(.arco-select-view) {
@@ -603,6 +926,7 @@ watch(onlineFilter, () => {
 /* 已选清空入口：右对齐的轻量操作行。 */
 .selection-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
   min-height: 26px;
@@ -625,7 +949,8 @@ watch(onlineFilter, () => {
    `height:100%`，两者都会压掉下面的 flex 分配（实测表格被压回 140px，
    即「表头 + 一行 + 分页」的自然高度）。所以真正的表体高度交给 flex 链 +
    `max-height: none`，`scroll.y` 只负责「触发拆分」。 */
-.assignment-channel-table {
+.assignment-channel-table,
+.assignment-assigned-table {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -641,7 +966,19 @@ watch(onlineFilter, () => {
   flex-direction: column;
   min-height: 0;
 }
+.assignment-assigned-table :deep(.arco-spin),
+.assignment-assigned-table :deep(.arco-table-container),
+.assignment-assigned-table :deep(.arco-table-content),
+.assignment-assigned-table :deep(.arco-table-container > .arco-scrollbar) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
 .assignment-channel-table :deep(.arco-table-header) {
+  flex: 0 0 auto;
+}
+.assignment-assigned-table :deep(.arco-table-header) {
   flex: 0 0 auto;
 }
 
@@ -650,6 +987,11 @@ watch(onlineFilter, () => {
    `max-height`（实测 `style="max-height: 1px"`），内联优先级高于普通 class 规则，
    不加 `!important` 就会把表体钉死在占位值（实测只剩 1px，只露出表头）。 */
 .assignment-channel-table :deep(.arco-table-body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none !important;
+}
+.assignment-assigned-table :deep(.arco-table-body) {
   flex: 1 1 auto;
   min-height: 0;
   max-height: none !important;
@@ -687,6 +1029,13 @@ watch(onlineFilter, () => {
   color: var(--uvp-text-tertiary);
 }
 
+/* 通道数：按设备分配会展开该设备下全部通道，数量要显眼一点。 */
+.channel-count {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--uvp-text-secondary);
+}
+
 /* ⛔ 已占用的候选整行置灰且禁用勾选。
    用「灰字+ 浅底」而不是 opacity：opacity 会连复选框一起变淡，看起来像"可点"，反而误导。 */
 .assignment-channel-table :deep(tr.arco-table-tr.row-bounded) {
@@ -712,23 +1061,25 @@ watch(onlineFilter, () => {
   white-space: nowrap;
 }
 
-@media (width <= 640px) {
-  .selected-plan-summary {
-    grid-template-columns: 1fr;
-    gap: 10px;
+@media (width <= 900px) {
+  .assignment-plan-strip {
+    flex-direction: column;
+    gap: 8px;
+    align-items: flex-start;
   }
-  .selected-plan-summary > div {
-    padding: 0;
-    border-right: 0;
+  .plan-strip-meta {
+    flex-wrap: wrap;
+    gap: 10px 18px;
   }
   .assignment-scope-bar {
     flex-direction: column;
     align-items: flex-start;
   }
-  .assignment-scope-bar > span {
-    text-align: left;
+  .scope-hint {
+    white-space: normal;
   }
-  .assignment-filters {
+  .assignment-filters,
+  .assigned-filters {
     grid-template-columns: 1fr;
   }
   .assignment-footer > span {

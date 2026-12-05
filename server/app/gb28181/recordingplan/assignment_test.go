@@ -339,6 +339,40 @@ func TestDeviceBoundOnlyWhenAllChannelsTaken(t *testing.T) {
 	assert.False(t, bound["无通道设备"], "无通道不算占用")
 }
 
+// TestDeviceOptionsExposeChannelCount 按设备分配会展开「该设备下全部可见通道」，
+// 候选列表必须把通道数摆出来，用户才知道一次勾选会影响多少通道。
+func TestDeviceOptionsExposeChannelCount(t *testing.T) {
+	assignment, _ := newAssignmentService(t)
+	device := models.GbDevice{DeviceID: "DCount", Name: "计数设备", OwnerDeptID: 1}
+	require.NoError(t, assignment.db.Create(&device).Error)
+	for i := 0; i < 3; i++ {
+		require.NoError(t, assignment.db.Create(&models.GbChannel{
+			DeviceID: "DCount", ChannelID: fmt.Sprintf("cc%d", i), Name: "通道", OwnerDeptID: 1,
+		}).Error)
+	}
+	page, err := assignment.SearchDevicesFiltered(context.Background(), 1, "", nil, 1, 10)
+	require.NoError(t, err)
+	require.Len(t, page.List, 1)
+	require.EqualValues(t, 3, page.List[0].ChannelCount)
+}
+
+// TestSetModeUsesVisibleScopeInsteadOfCallerDept 是「从计划里移除共享通道」的
+// 回归护栏：共享可见（或超管白名单）的通道归属部门不是调用方部门，原来的
+// `owner_dept_id = ?` 会让移除失败（报"录像计划不存在"）。
+func TestSetModeUsesVisibleScopeInsteadOfCallerDept(t *testing.T) {
+	assignment, plans := newAssignmentService(t)
+	assignment.WithVisibleScope(deptScopeForTest(1, 2))
+	plan, err := plans.Create(context.Background(), 1, 1, PlanInput{Name: "计划", Enabled: true, Periods: []schedule.Period{{Weekday: 1, StartSlot: 0, EndSlot: 48}}})
+	require.NoError(t, err)
+	shared := models.GbChannel{DeviceID: "DShared", ChannelID: "shared", OwnerDeptID: 2}
+	require.NoError(t, assignment.db.Create(&shared).Error)
+	_, err = assignment.Assign(context.Background(), 1, 1, plan.ID, AssignmentSelection{Type: SelectionByChannel, IDs: []uint{shared.ID}})
+	require.NoError(t, err)
+
+	require.NoError(t, assignment.SetMode(context.Background(), 1, shared.ID, models.RecordingModeOff))
+	requireChannelMode(t, assignment, shared.ID, models.RecordingModeOff, false, false)
+}
+
 func requireChannelMode(t *testing.T, service *AssignmentService, channelID uint, mode string, desired bool, bound bool) {
 	t.Helper()
 	var channel models.GbChannel
