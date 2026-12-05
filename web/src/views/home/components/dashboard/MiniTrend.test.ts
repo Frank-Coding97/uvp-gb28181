@@ -15,17 +15,34 @@ describe("MiniTrend", () => {
 
     expect(line.attributes("d")).toContain(" C ");
     expect(line.attributes("stroke")).toBe("#0faaa6");
-    expect(area.attributes("d")).toContain("L 100 24 L 0 24 Z");
+    expect(area.attributes("d")).toContain("L 100 60 L 0 60 Z");
     expect(area.attributes("fill")).toBe(`url(#${gradientId})`);
     expect(wrapper.get("stop").attributes("stop-color")).toBe("#0faaa6");
   });
 
   it("keeps an empty real-data series on a flat baseline", () => {
     const wrapper = mount(MiniTrend, { props: { values: [], color: "#2563eb" } });
-    expect(wrapper.get("path.mini-trend__line").attributes("d")).toContain("M 0 20");
+    expect(wrapper.get("path.mini-trend__line").attributes("d")).toContain("M 0 54");
   });
 
-  it("keeps the chart beside the KPI value and clear of the description", () => {
-    expect(source).toMatch(/\.mini-trend\s*\{[^}]*bottom:\s*44px;/s);
+  it("fades the area out towards the baseline instead of a flat fill", () => {
+    const wrapper = mount(MiniTrend, { props: { values: [1, 2], color: "#0faaa6" } });
+    const opacities = wrapper.findAll("stop").map(stop => Number(stop.attributes("stop-opacity")));
+
+    expect(opacities.length).toBeGreaterThanOrEqual(3);
+    expect(opacities[0]).toBeGreaterThan(opacities[opacities.length - 1]);
+    expect(opacities[opacities.length - 1]).toBeLessThan(0.05);
+  });
+
+  it("widens the chart to a share of the card and pins it to the bottom right", () => {
+    expect(source).toMatch(/\.mini-trend\s*\{[^}]*width:\s*38%;[^}]*max-width:\s*98px;/s);
+    expect(source).toMatch(/\.mini-trend\s*\{[^}]*right:\s*10px;[^}]*bottom:\s*8px;/s);
+  });
+
+  it("cross-fades between series so refreshed numbers do not jump", () => {
+    expect(source).toContain('<Transition name="mini-trend-swap"');
+    expect(source).toMatch(/\.mini-trend-swap-enter-active[^{]*\{[^}]*transition:/s);
+    const wrapper = mount(MiniTrend, { props: { values: [1, 2], color: "#0faaa6" } });
+    expect(wrapper.findAll("g.mini-trend__series")).toHaveLength(1);
   });
 });

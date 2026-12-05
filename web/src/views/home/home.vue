@@ -973,6 +973,12 @@ onBeforeUnmount(() => {
 .dashboard-grid > .grid-stack-item > .grid-stack-item-content.card {
   overflow: hidden;
 }
+
+// 今日媒体流量卡信息最密（数值 + 两行说明 + 上行/下行切换 + 曲线），
+// 说明文字被挤到两行后底部会溢出版心，这里把数值的上边距收紧腾出空间。
+.widget-media-traffic-today .kpi {
+  margin-top: 14px;
+}
 .drilldown-card[role="button"] {
   cursor: pointer;
   transition:
@@ -1012,9 +1018,13 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--uvp-text-tertiary);
 }
+
+// 迷你趋势图固定在卡片右下（见 MiniTrend.vue），说明文字让出右侧，避免文字压在曲线上。
 .card p {
+  max-width: 54%;
   margin-top: 9px;
   font-size: 11px;
+  text-wrap: balance;
 }
 .traffic-legend {
   position: absolute;
@@ -1440,9 +1450,12 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-@container (max-width:260px) {
+// 卡片窄到放不下"左文字 + 右曲线"时，才把迷你趋势图压窄。
+// 注意：容器查询的宽度按内容盒算（正常 4 列卡片内容盒约 211px），
+// 阈值必须低于它，否则标准卡片会被误判成窄卡、曲线又缩回 79px。
+@container (max-width:170px) {
   .mini-trend {
-    width: clamp(24px, calc(100cqw - 128px), 64px);
+    width: clamp(24px, calc(100cqw - 132px), 88px);
   }
 }
 
