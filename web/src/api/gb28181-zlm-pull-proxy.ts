@@ -24,6 +24,10 @@ export interface PullProxyItem {
   enableAudio: boolean;
   enableMp4: boolean;
   enabled: boolean;
+  /** 归属部门；列表已按当前账号的数据权限过滤，这里只作标识。 */
+  ownerDeptId: number;
+  /** 归属部门名，仅用于展示（部门改名后会变，别拿它做判断）。 */
+  ownerDeptName: string;
   createdBy: number;
   createdAt: number;
   /** ZLM 侧此刻是否存在这个代理对象。 */

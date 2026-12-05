@@ -86,7 +86,9 @@ func (f fakePullNodes) ServerConfig(context.Context, int64) (node.ServerConfig, 
 	return node.ServerConfig{HTTPPort: 8080, HLSEnabled: true}, nil
 }
 
-func newPullProxyManager(t *testing.T) (*management.PullProxyManager, *fakePullExecutor, *gorm.DB) {
+// newPullProxyManager 建一个跑在内存库上的管理器。
+// depts 可选：不传时列表只出兜底文案，测部门名时传 fakeDeptNames。
+func newPullProxyManager(t *testing.T, depts ...management.DeptNameSource) (*management.PullProxyManager, *fakePullExecutor, *gorm.DB) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
@@ -95,6 +97,10 @@ func newPullProxyManager(t *testing.T) (*management.PullProxyManager, *fakePullE
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&gbmodels.GbZLMPullProxy{}, &gbmodels.GbZLMManagedResource{}))
 
+	var deptSource management.DeptNameSource
+	if len(depts) > 0 {
+		deptSource = depts[0]
+	}
 	executor := &fakePullExecutor{}
 	nodes := fakePullNodes{nodes: []*node.Node{{ID: 3, Name: "node-a", State: node.StateActive}}}
 	manager := management.NewPullProxyManager(
@@ -102,6 +108,7 @@ func newPullProxyManager(t *testing.T) (*management.PullProxyManager, *fakePullE
 		repo.NewManagedResourceRepo(db),
 		repo.NewPullProxyRepo(db),
 		nodes,
+		deptSource,
 	)
 	return manager, executor, db
 }
@@ -119,7 +126,7 @@ func TestPullProxyStreamIDIsStablePerSourceURL(t *testing.T) {
 
 func TestPullProxyCreateWritesConfigAndUsesPlatformPolicy(t *testing.T) {
 	manager, executor, db := newPullProxyManager(t)
-	created, err := manager.Create(context.Background(), 42, management.PullProxyCreateInput{
+	created, err := manager.Create(context.Background(), 42, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101",
 		TimeoutSec: 12, RTPType: 1, NoneReader: gbmodels.PullProxyNoneReaderKeep, RetryCount: -1,
 		EnableAudio: true,
@@ -155,7 +162,7 @@ func TestPullProxyCreateWritesConfigAndUsesPlatformPolicy(t *testing.T) {
 
 func TestPullProxyCreateRejectsDuplicateSourceOnSameNode(t *testing.T) {
 	manager, _, _ := newPullProxyManager(t)
-	input := management.PullProxyCreateInput{NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10}
+	input := management.PullProxyCreateInput{OwnerDeptID: 7, NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10}
 	_, err := manager.Create(context.Background(), 1, input)
 	require.NoError(t, err)
 
@@ -167,12 +174,12 @@ func TestPullProxyNoneReaderDecisionFollowsStoredPolicy(t *testing.T) {
 	manager, _, _ := newPullProxyManager(t)
 	ctx := context.Background()
 
-	keep, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	keep, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/keep", TimeoutSec: 10,
 		NoneReader: gbmodels.PullProxyNoneReaderKeep,
 	})
 	require.NoError(t, err)
-	onDemand, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	onDemand, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/ondemand", TimeoutSec: 10,
 		NoneReader: gbmodels.PullProxyNoneReaderOnDemand,
 	})
@@ -195,7 +202,7 @@ func TestPullProxyNoneReaderDecisionFollowsStoredPolicy(t *testing.T) {
 func TestPullProxyRestoreSkipsDisabledAndRebuildsEnabled(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -219,7 +226,7 @@ func TestPullProxyRestoreSkipsDisabledAndRebuildsEnabled(t *testing.T) {
 func TestPullProxyListMergesRuntimeStatePerNode(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -231,7 +238,7 @@ func TestPullProxyListMergesRuntimeStatePerNode(t *testing.T) {
 			Src: &zlm.ProxyMediaTuple{VHost: "__defaultVhost__", App: management.PullProxyApp, Stream: created.Stream},
 		}},
 	}
-	views, err := manager.List(ctx, management.PullProxyListQuery{})
+	views, err := manager.List(ctx, management.PullProxyListQuery{FullAccess: true})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	require.True(t, views[0].Present)
@@ -244,13 +251,13 @@ func TestPullProxyListMergesRuntimeStatePerNode(t *testing.T) {
 func TestPullProxyListKeepsRowWhenNodeIsUnreachable(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	_, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	_, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/live", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
 
 	executor.listErr = errors.New("node down")
-	views, err := manager.List(ctx, management.PullProxyListQuery{})
+	views, err := manager.List(ctx, management.PullProxyListQuery{FullAccess: true})
 	require.NoError(t, err)
 	require.Len(t, views, 1, "节点不可达不能把配置行从列表里抹掉")
 	require.False(t, views[0].Present)
@@ -260,7 +267,7 @@ func TestPullProxyListKeepsRowWhenNodeIsUnreachable(t *testing.T) {
 func TestPullProxyCreateCanSaveWithoutPulling(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	disabled := false
-	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/later", TimeoutSec: 10, Enabled: &disabled,
 	})
 	require.NoError(t, err)
@@ -275,7 +282,7 @@ func TestPullProxyCreateMapsUpstreamRefusalToClientError(t *testing.T) {
 	manager, executor, db := newPullProxyManager(t)
 	executor.addErr = fmt.Errorf("%w: addStreamProxy code=-1 msg=DESCRIBE:401 Unauthorized", zlm.ErrIngressRejected)
 
-	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:Tudou%401997@192.168.10.203:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.Error(t, err)
@@ -297,7 +304,7 @@ func TestPullProxyCreateKeepsInternalErrorForMalformedResponse(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	executor.addErr = fmt.Errorf("%w: addStreamProxy 缺少 data.key", zlm.ErrIngressResponse)
 
-	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/live", TimeoutSec: 10,
 	})
 	require.Error(t, err)
@@ -312,7 +319,7 @@ func TestPullProxyCreateKeepsInternalErrorForMalformedResponse(t *testing.T) {
 // 且其余配置不能被这次局部改动冲掉（前端会把整份可编辑配置带回来）。
 func TestPullProxyUpdateRebuildsWhenAudioToggled(t *testing.T) {
 	manager, executor, db := newPullProxyManager(t)
-	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -348,7 +355,7 @@ func TestPullProxyUpdateRebuildsWhenAudioToggled(t *testing.T) {
 func TestPullProxyStopStreamRemovesProxyButKeepsConfig(t *testing.T) {
 	manager, executor, db := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -376,7 +383,7 @@ func TestPullProxyStopStreamRemovesProxyButKeepsConfig(t *testing.T) {
 func TestPullProxyStartStreamRebuildsWithoutTouchingEnabled(t *testing.T) {
 	manager, executor, db := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -400,7 +407,7 @@ func TestPullProxyStartStreamRebuildsWithoutTouchingEnabled(t *testing.T) {
 func TestPullProxyStartStreamRejectsDisabledProxy(t *testing.T) {
 	manager, _, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -421,7 +428,7 @@ func TestPullProxyStartStreamRejectsDisabledProxy(t *testing.T) {
 func TestPullProxyStartStreamKeepsRunningProxy(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -446,7 +453,7 @@ func TestPullProxyStartStreamKeepsRunningProxy(t *testing.T) {
 func TestPullProxyRestoreLeavesRunningStreamAlone(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)
@@ -469,7 +476,7 @@ func TestPullProxyRestoreLeavesRunningStreamAlone(t *testing.T) {
 func TestPullProxyRestoreRebuildsDeadProxy(t *testing.T) {
 	manager, executor, _ := newPullProxyManager(t)
 	ctx := context.Background()
-	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{OwnerDeptID: 7,
 		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
 	})
 	require.NoError(t, err)

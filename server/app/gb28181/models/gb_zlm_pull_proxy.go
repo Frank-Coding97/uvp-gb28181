@@ -37,13 +37,16 @@ type GbZLMPullProxy struct {
 	SourceURL  string `gorm:"column:source_url;size:1024;not null" json:"-"`
 	TimeoutSec int    `gorm:"column:timeout_sec;not null" json:"timeoutSec"`
 	// RTPType 透传 ZLM rtp_type：0 = TCP，1 = UDP。
-	RTPType    int  `gorm:"column:rtp_type;not null" json:"rtpType"`
+	RTPType    int    `gorm:"column:rtp_type;not null" json:"rtpType"`
 	NoneReader string `gorm:"column:none_reader;size:16;not null" json:"noneReader"`
 	// RetryCount 是断线重拉次数，-1 表示无限重试（ZLM 上游默认值）。
-	RetryCount  int       `gorm:"column:retry_count;not null" json:"retryCount"`
-	EnableAudio bool      `gorm:"column:enable_audio;not null" json:"enableAudio"`
-	EnableMP4   bool      `gorm:"column:enable_mp4;not null" json:"enableMp4"`
-	Enabled     bool      `gorm:"column:enabled;not null;index:idx_gb_zlm_pull_proxy_enabled,priority:2" json:"enabled"`
+	RetryCount  int  `gorm:"column:retry_count;not null" json:"retryCount"`
+	EnableAudio bool `gorm:"column:enable_audio;not null" json:"enableAudio"`
+	EnableMP4   bool `gorm:"column:enable_mp4;not null" json:"enableMp4"`
+	Enabled     bool `gorm:"column:enabled;not null;index:idx_gb_zlm_pull_proxy_enabled,priority:2" json:"enabled"`
+	// OwnerDeptID 是归属部门，数据权限的唯一依据（列表、详情、全部写操作都按它过滤）。
+	// 创建时取创建人当时的部门快照；用户后续调岗不回溯，避免历史配置在部门间漂移。
+	OwnerDeptID uint64    `gorm:"column:owner_dept_id;not null;index:idx_gb_zlm_pull_proxy_dept,priority:1" json:"ownerDeptId"`
 	CreatedBy   uint64    `gorm:"column:created_by;not null" json:"createdBy"`
 	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"createdAt"`
 	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`

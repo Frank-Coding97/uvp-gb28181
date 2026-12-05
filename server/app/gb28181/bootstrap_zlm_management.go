@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	gbcontrollers "uvplatform.com/uvp-gb28181/app/gb28181/controllers"
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
@@ -15,18 +16,19 @@ import (
 	gbzlmrepo "uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
 	gbzlmsvc "uvplatform.com/uvp-gb28181/app/gb28181/zlm/service"
 	"uvplatform.com/uvp-gb28181/app/global/app"
+	basemodels "uvplatform.com/uvp-gb28181/app/models"
 )
 
 // zlmManagementCoreRuntime owns process-wide dependencies that do not depend
 // on an active SIP UAC. Business adapters are rebuilt separately across SIP
 // reloads so no controller retains a stopped playback/talk/recording runtime.
 type zlmManagementCoreRuntime struct {
-	registry        *node.Registry
-	executor        *gbzlmmanagement.NodeExecutor
-	runtime         *gbzlmmanagement.RuntimeReader
-	ledger          *gbzlmrepo.ManagedResourceRepo
-	restart         *gbzlmsvc.RestartCoordinator
-	overview        *gbzlmmanagement.OverviewSampler
+	registry *node.Registry
+	executor *gbzlmmanagement.NodeExecutor
+	runtime  *gbzlmmanagement.RuntimeReader
+	ledger   *gbzlmrepo.ManagedResourceRepo
+	restart  *gbzlmsvc.RestartCoordinator
+	overview *gbzlmmanagement.OverviewSampler
 	// pullProxies 是「接入管理」的拉流代理业务面，同时供 hook 的
 	// 无人观看判定与按需重建使用。
 	pullProxies *gbzlmmanagement.PullProxyManager
@@ -83,6 +85,7 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 		ledger,
 		gbzlmrepo.NewPullProxyRepo(app.DB()),
 		pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache},
+		deptNameSource{db: app.DB()},
 	)
 	pushIngests := gbzlmmanagement.NewPushIngestManager(
 		gbzlmrepo.NewPushIngestRepo(app.DB()),
@@ -92,6 +95,7 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 		runtime,
 		// 「断开」走 close_streams：推流接入没有 ZLM 对象可删，只能强制关流。
 		gbzlmmanagement.NewNodePushIngestCloser(executor),
+		deptNameSource{db: app.DB()},
 	)
 	// hook 侧必须在核心装配时就有策略：无人观看回调和按需重建都走它。
 	// 传 nil 会让拉流代理退回「没人看就关、关了不会自己起来」的旧行为。
@@ -271,4 +275,26 @@ func (s pullProxyNodeSource) ServerConfig(ctx context.Context, nodeID int64) (no
 	// 用 Get 而不是 Refresh：列表页每 8 秒刷一次，Refresh 会每轮都把每个节点
 	// 的 getServerConfig 打一遍。端口变更由现有 Invalidate（ZLM 重启/配置热更）覆盖。
 	return s.configs.Get(ctx, nodeID)
+}
+
+// deptNameSource 把归属部门 id 翻成部门名，只服务接入管理列表的展示。
+//
+// ⛔ 只是展示：数据权限判定用的是 owner_dept_id，不能拿这里的名字反推。
+type deptNameSource struct {
+	db *gorm.DB
+}
+
+func (s deptNameSource) DeptNames(ctx context.Context, ids []uint64) (map[uint64]string, error) {
+	names := make(map[uint64]string, len(ids))
+	if s.db == nil || len(ids) == 0 {
+		return names, nil
+	}
+	var departments []basemodels.SysDepartment
+	if err := s.db.WithContext(ctx).Select("id", "name").Where("id IN ?", ids).Find(&departments).Error; err != nil {
+		return nil, err
+	}
+	for _, department := range departments {
+		names[uint64(department.ID)] = department.Name
+	}
+	return names, nil
 }

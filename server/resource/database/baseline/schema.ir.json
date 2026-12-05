@@ -6,7 +6,7 @@
     "live_table_count": 120,
     "included_table_count": 119,
     "excluded_table_count": 20,
-    "schema_fingerprint": "manual_add_push_ingest_av_2026_12_05",
+    "schema_fingerprint": "manual_add_ingress_owner_dept_2026_12_05",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -16799,6 +16799,15 @@
           "collation": null
         },
         {
+          "name": "owner_dept_id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": 0,
+          "extra": "",
+          "comment": "归属部门ID",
+          "collation": null
+        },
+        {
           "name": "created_by",
           "type": "bigint unsigned",
           "nullable": false,
@@ -16861,6 +16870,15 @@
             },
             {
               "name": "enabled",
+              "prefix": null
+            }
+          ]
+        },
+        {
+          "name": "idx_gb_zlm_pull_proxy_dept",
+          "columns": [
+            {
+              "name": "owner_dept_id",
               "prefix": null
             }
           ]
@@ -16956,6 +16974,15 @@
           "collation": null
         },
         {
+          "name": "owner_dept_id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": 0,
+          "extra": "",
+          "comment": "归属部门ID",
+          "collation": null
+        },
+        {
           "name": "created_by",
           "type": "bigint unsigned",
           "nullable": false,
@@ -17018,6 +17045,15 @@
             },
             {
               "name": "enabled",
+              "prefix": null
+            }
+          ]
+        },
+        {
+          "name": "idx_gb_zlm_push_ingest_dept",
+          "columns": [
+            {
+              "name": "owner_dept_id",
               "prefix": null
             }
           ]

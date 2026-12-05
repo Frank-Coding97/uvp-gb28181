@@ -1,7 +1,7 @@
 -- UVP-GB28181 SQL Server release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_push_ingest_av_2026_12_05
+-- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -2362,6 +2362,7 @@ BEGIN
     [enable_audio] TINYINT NOT NULL DEFAULT 0,
     [enable_mp4] TINYINT NOT NULL DEFAULT 0,
     [enabled] TINYINT NOT NULL DEFAULT 1,
+    [owner_dept_id] BIGINT NOT NULL DEFAULT 0,
     [created_by] BIGINT NOT NULL DEFAULT 0,
     [created_at] DATETIME2(3) NOT NULL,
     [updated_at] DATETIME2(3) NOT NULL,
@@ -2370,6 +2371,8 @@ BEGIN
 END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_pull_proxy') AND name=N'idx_gb_zlm_pull_proxy_enabled')
   CREATE INDEX [idx_gb_zlm_pull_proxy_enabled] ON [gb_zlm_pull_proxy] ([node_id], [enabled]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_pull_proxy') AND name=N'idx_gb_zlm_pull_proxy_dept')
+  CREATE INDEX [idx_gb_zlm_pull_proxy_dept] ON [gb_zlm_pull_proxy] ([owner_dept_id]);
 
 IF OBJECT_ID(N'gb_zlm_push_ingest', N'U') IS NOT NULL DROP TABLE [gb_zlm_push_ingest];
 IF OBJECT_ID(N'gb_zlm_push_ingest', N'U') IS NULL
@@ -2384,6 +2387,7 @@ BEGIN
     [enabled] TINYINT NOT NULL DEFAULT 1,
     [enable_audio] TINYINT NOT NULL DEFAULT 1,
     [record_enabled] TINYINT NOT NULL DEFAULT 0,
+    [owner_dept_id] BIGINT NOT NULL DEFAULT 0,
     [created_by] BIGINT NOT NULL DEFAULT 0,
     [created_at] DATETIME2(3) NOT NULL,
     [updated_at] DATETIME2(3) NOT NULL,
@@ -2392,6 +2396,8 @@ BEGIN
 END;
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_push_ingest') AND name=N'idx_gb_zlm_push_ingest_enabled')
   CREATE INDEX [idx_gb_zlm_push_ingest_enabled] ON [gb_zlm_push_ingest] ([node_id], [enabled]);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'gb_zlm_push_ingest') AND name=N'idx_gb_zlm_push_ingest_dept')
+  CREATE INDEX [idx_gb_zlm_push_ingest_dept] ON [gb_zlm_push_ingest] ([owner_dept_id]);
 
 IF OBJECT_ID(N'meta_node', N'U') IS NOT NULL DROP TABLE [meta_node];
 IF OBJECT_ID(N'meta_node', N'U') IS NULL

@@ -122,7 +122,7 @@ func newPushIngestTestManagerWithMedia(store PushIngestStore, media PushIngestMe
 			7: {RTMPPort: 11935, RTMPEnabled: true, RTSPPort: 10554, RTSPEnabled: true, HTTPPort: 11980},
 		},
 	}
-	return NewPushIngestManager(store, nodes, media, nil)
+	return NewPushIngestManager(store, nodes, media, nil, nil)
 }
 
 func TestPushIngestAuthorizePublishKeepsUnregisteredStreamsOpen(t *testing.T) {
@@ -139,7 +139,7 @@ func TestPushIngestAuthorizePublishKeepsUnregisteredStreamsOpen(t *testing.T) {
 func TestPushIngestAuthorizePublishRequiresTheRegisteredKey(t *testing.T) {
 	store := &fakePushIngestStore{}
 	manager := newPushIngestTestManager(store)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.NotEmpty(t, created.Secret)
 
@@ -164,7 +164,7 @@ func TestPushIngestAuthorizePublishRequiresTheRegisteredKey(t *testing.T) {
 func TestPushIngestAuthorizePublishDeniesDisabledAndFailsClosedOnErrors(t *testing.T) {
 	store := &fakePushIngestStore{}
 	manager := newPushIngestTestManager(store)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 
 	disabled := false
@@ -183,7 +183,7 @@ func TestPushIngestAuthorizePublishDeniesDisabledAndFailsClosedOnErrors(t *testi
 
 func TestPushIngestResetSecretInvalidatesTheOldAddress(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.Contains(t, created.RTMPURL, "?key="+created.Secret)
 
@@ -199,7 +199,7 @@ func TestPushIngestResetSecretInvalidatesTheOldAddress(t *testing.T) {
 
 func TestPushIngestBuildsBothProtocolsWithTheNodePorts(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.Equal(t, "rtmp://10.0.0.7:11935/live/cam-1?key="+created.Secret, created.RTMPURL)
 	require.Equal(t, "rtsp://10.0.0.7:10554/live/cam-1?key="+created.Secret, created.RTSPURL)
@@ -208,8 +208,8 @@ func TestPushIngestBuildsBothProtocolsWithTheNodePorts(t *testing.T) {
 
 func TestPushIngestFallsBackToZLMDefaultPortsWhenNodeConfigIsUnreadable(t *testing.T) {
 	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
-	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil, nil)
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 9, App: "live", Stream: "cam-9"})
 	require.NoError(t, err)
 	// 端口读不到时用 ZLM 默认值，并且必须标记出来，界面上要提示。
 	require.True(t, strings.HasPrefix(created.RTMPURL, "rtmp://10.0.0.9:1935/live/cam-9?key="))
@@ -221,31 +221,31 @@ func TestPushIngestRejectsIdentitiesThatWouldBreakTheAddress(t *testing.T) {
 	// ⛔ 中文、空格、URL 保留字符、点号都会被拼进推流地址的路径：
 	//    拼出来的地址看着正常、对方推上来却 404，界面上完全看不出问题。
 	for _, stream := range []string{"", "a/b", "a b", "a?b", "a&b", "摄像头", "cam#1", "cam%1", "cam.1"} {
-		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: stream})
+		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: stream})
 		require.Error(t, err, "stream=%q 必须被拒绝", stream)
 	}
 	// app 留空时按惯例落到 live。
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, Stream: "cam-2"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, Stream: "cam-2"})
 	require.NoError(t, err)
 	require.Equal(t, PushIngestDefaultApp, created.App)
 	// 字母、数字、下划线、连字符是允许的，别把正常名字一起挡掉。
-	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "CAM_01-room"})
+	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "CAM_01-room"})
 	require.NoError(t, err)
 }
 
 func TestPushIngestRejectsReservedAppsAndNonASCIIAppNames(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
 	for _, app := range []string{"rtp", "talk", "直播"} {
-		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: app, Stream: "cam-1"})
+		_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: app, Stream: "cam-1"})
 		require.Error(t, err, "app=%q 必须被拒绝", app)
 	}
 }
 
 func TestPushIngestRejectsDuplicateIdentityOnTheSameNode(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
-	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.Error(t, err)
 }
 
@@ -282,12 +282,12 @@ func TestPushIngestListMarksOnlyTheStreamsZLMIsActuallyCarrying(t *testing.T) {
 		},
 	}}
 	manager := newPushIngestTestManagerWithMedia(store, media)
-	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
-	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-2"})
+	_, err = manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-2"})
 	require.NoError(t, err)
 
-	views, err := manager.List(context.Background(), PushIngestListQuery{})
+	views, err := manager.List(context.Background(), PushIngestListQuery{FullAccess: true})
 	require.NoError(t, err)
 	require.Len(t, views, 2)
 	byStream := map[string]PushIngestView{}
@@ -306,11 +306,11 @@ func TestPushIngestListMarksOnlyTheStreamsZLMIsActuallyCarrying(t *testing.T) {
 func TestPushIngestListSurvivesAnUnreachableNode(t *testing.T) {
 	store := &fakePushIngestStore{}
 	manager := newPushIngestTestManagerWithMedia(store, fakePushIngestMedia{err: errors.New("node down")})
-	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	_, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 
 	// 节点读不到运行态只是「看不到流」，不能把整个列表打成 500。
-	views, err := manager.List(context.Background(), PushIngestListQuery{})
+	views, err := manager.List(context.Background(), PushIngestListQuery{FullAccess: true})
 	require.NoError(t, err)
 	require.Len(t, views, 1)
 	require.False(t, views[0].Online)
@@ -319,7 +319,7 @@ func TestPushIngestListSurvivesAnUnreachableNode(t *testing.T) {
 
 func TestPushIngestViewCarriesPlaybackURLsForThePlatformPlayer(t *testing.T) {
 	manager := newPushIngestTestManagerWithMedia(&fakePushIngestStore{}, nil)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.NotNil(t, created.PlaybackURLs.WSFLV)
 	require.Equal(t, "ws://10.0.0.7:11980/live/cam-1.live.flv", *created.PlaybackURLs.WSFLV)
@@ -329,8 +329,8 @@ func TestPushIngestViewCarriesPlaybackURLsForThePlatformPlayer(t *testing.T) {
 
 func TestPushIngestOmitsPlaybackURLsWhenPortsWereNotProbed(t *testing.T) {
 	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
-	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil, nil)
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 9, App: "live", Stream: "cam-9"})
 	require.NoError(t, err)
 	// 兜底端口拼不出可用的 http-flv，宁可不给地址也不给一个必然打不开的。
 	require.Nil(t, created.PlaybackURLs.WSFLV)
@@ -359,7 +359,7 @@ func newPushIngestStopTestManager(store PushIngestStore, closer PushIngestStream
 			7: {RTMPPort: 11935, RTMPEnabled: true, HTTPPort: 11980},
 		},
 	}
-	return NewPushIngestManager(store, nodes, nil, closer)
+	return NewPushIngestManager(store, nodes, nil, closer, nil)
 }
 
 // 断开必须精确落在登记的那条身份上：同名的流在别的节点上不该被连带关掉。
@@ -367,7 +367,7 @@ func TestPushIngestStopClosesExactlyTheRegisteredStream(t *testing.T) {
 	store := &fakePushIngestStore{}
 	closer := &fakePushIngestCloser{closed: 2}
 	manager := newPushIngestStopTestManager(store, closer)
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 
 	result, err := manager.StopStream(context.Background(), created.ID)
@@ -380,7 +380,7 @@ func TestPushIngestStopClosesExactlyTheRegisteredStream(t *testing.T) {
 func TestPushIngestStopReportsStreamAlreadyGone(t *testing.T) {
 	store := &fakePushIngestStore{}
 	manager := newPushIngestStopTestManager(store, &fakePushIngestCloser{closed: 0})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 
 	result, err := manager.StopStream(context.Background(), created.ID)
@@ -392,7 +392,7 @@ func TestPushIngestStopReportsStreamAlreadyGone(t *testing.T) {
 func TestPushIngestStopSurfacesUpstreamFailure(t *testing.T) {
 	store := &fakePushIngestStore{}
 	manager := newPushIngestStopTestManager(store, &fakePushIngestCloser{err: errors.New("node down")})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 
 	_, err = manager.StopStream(context.Background(), created.ID)
@@ -409,7 +409,7 @@ func TestPushIngestStopWithoutCloserIsUnavailable(t *testing.T) {
 // 新建时音频默认开、录制默认关：不能让人建一条接入就悄悄开始占磁盘。
 func TestPushIngestCreateDefaultsKeepAudioAndSkipRecording(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.True(t, created.EnableAudio)
 	require.False(t, created.RecordEnabled)
@@ -419,7 +419,7 @@ func TestPushIngestCreateDefaultsKeepAudioAndSkipRecording(t *testing.T) {
 func TestPushIngestMediaSwitchesReachThePublishDecision(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
 	audioOff, recordOn := false, true
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7,
 		NodeID: 7, App: "live", Stream: "cam-1", EnableAudio: &audioOff, RecordEnabled: recordOn,
 	})
 	require.NoError(t, err)
@@ -435,7 +435,7 @@ func TestPushIngestMediaSwitchesReachThePublishDecision(t *testing.T) {
 
 func TestPushIngestUpdateTogglesMediaSwitches(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{OwnerDeptID: 7, NodeID: 7, App: "live", Stream: "cam-1"})
 	require.NoError(t, err)
 	require.True(t, created.EnableAudio)
 

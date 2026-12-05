@@ -36,10 +36,14 @@ type GbZLMPushIngest struct {
 	// RecordEnabled 控制这路推流要不要自动录 MP4。
 	// 实现同样在 on_publish 应答里回 enable_mp4，由 ZLM 自己起录并按
 	// protocol.mp4_max_second 切片；平台只负责在 on_record_mp4 里把文件登记进云端录像。
-	RecordEnabled bool      `gorm:"column:record_enabled;not null" json:"recordEnabled"`
-	CreatedBy     uint64    `gorm:"column:created_by;not null" json:"createdBy"`
-	CreatedAt     time.Time `gorm:"column:created_at;not null" json:"createdAt"`
-	UpdatedAt     time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`
+	RecordEnabled bool `gorm:"column:record_enabled;not null" json:"recordEnabled"`
+	// OwnerDeptID 是归属部门，数据权限的唯一依据。
+	// ⛔ 只作用于**管理面**（列表 / 改配置 / 删 / 断流）；on_publish 回调按
+	// app+stream+密钥放行，与部门无关 —— 推流方是外部设备，没有登录态。
+	OwnerDeptID uint64    `gorm:"column:owner_dept_id;not null;index:idx_gb_zlm_push_ingest_dept,priority:1" json:"ownerDeptId"`
+	CreatedBy   uint64    `gorm:"column:created_by;not null" json:"createdBy"`
+	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"createdAt"`
+	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`
 }
 
 func (GbZLMPushIngest) TableName() string { return "gb_zlm_push_ingest" }

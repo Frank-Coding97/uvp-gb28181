@@ -33,6 +33,7 @@ var pullProxyColumns = []string{
 	"enable_audio",
 	"enable_mp4",
 	"enabled",
+	"owner_dept_id",
 	"created_by",
 	"created_at",
 	"updated_at",
@@ -41,6 +42,7 @@ var pullProxyColumns = []string{
 var pullProxyIndexes = []string{
 	"uk_gb_zlm_pull_proxy_identity",
 	"idx_gb_zlm_pull_proxy_enabled",
+	"idx_gb_zlm_pull_proxy_dept",
 }
 
 // TestPullProxyTableExistsInEverySnapshot 钉住四方言快照都装下了这张新表。

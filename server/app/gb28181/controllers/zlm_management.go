@@ -470,6 +470,8 @@ type ZLMPullProxyAPI interface {
 	StopStream(context.Context, uint64) (*management.PullProxyView, error)
 	StartStream(context.Context, uint64) (*management.PullProxyView, error)
 	Delete(context.Context, uint64) error
+	// OwnerDeptOf 只回答「这条配置归哪个部门」，供入口层做数据权限判定。
+	OwnerDeptOf(context.Context, uint64) (uint64, error)
 }
 
 // ZLMPushIngestAPI 是「接入管理」的推流接入业务面。
@@ -483,4 +485,6 @@ type ZLMPushIngestAPI interface {
 	ResetSecret(context.Context, uint64) (*management.PushIngestView, error)
 	StopStream(context.Context, uint64) (*management.PushIngestStopResult, error)
 	Delete(context.Context, uint64) error
+	// OwnerDeptOf 只回答「这条配置归哪个部门」，供入口层做数据权限判定。
+	OwnerDeptOf(context.Context, uint64) (uint64, error)
 }

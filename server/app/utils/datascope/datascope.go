@@ -242,6 +242,27 @@ func GetOwnerDeptIDsWithDB(c *gin.Context, db *gorm.DB) ([]uint, bool) {
 	return deptIDs, true
 }
 
+// CurrentUserDeptID 返回当前登录用户**自己**的部门 ID。
+//
+// ⛔ 与 GetOwnerDeptIDsWithDB 的区别：那个返回的是「可见部门集合」（可能含
+// 下级、也可能被 checked_depts 限定），用于查询过滤；这个只回答「这条新建
+// 数据该归谁」，必须取用户自己的部门，否则 data_scope=4 的管理员新建的
+// 数据会落到子部门去。
+//
+// 取不到（未登录 / 用户不存在 / 未分配部门）时返回 ok=false，调用方应
+// fail-closed —— 归属部门为 0 的行在数据权限下谁都看不见，等于凭空造孤儿。
+func CurrentUserDeptID(c *gin.Context) (uint, bool) {
+	claims := common.GetClaims(c)
+	if claims == nil || claims.UserID == 0 {
+		return 0, false
+	}
+	deptID, err := getUserDepartmentIDWithDB(requestContext(c), app.DB(), claims.UserID)
+	if err != nil || deptID == 0 {
+		return 0, false
+	}
+	return deptID, true
+}
+
 // OwnerDeptScope 按 owner_dept_id 过滤 GB28181 这类非人工创建数据。
 func OwnerDeptScope(c *gin.Context, column string) func(db *gorm.DB) *gorm.DB {
 	return OwnerDeptScopeWithDB(c, nil, column)

@@ -8,6 +8,7 @@ import (
 
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/management"
 	"uvplatform.com/uvp-gb28181/app/utils/common"
+	"uvplatform.com/uvp-gb28181/app/utils/datascope"
 )
 
 // PullProxyConfigs 返回跨节点的拉流代理汇总列表。
@@ -24,6 +25,10 @@ func (controller *ZLMManagementController) PullProxyConfigs(c *gin.Context) {
 		writeManagementError(c, err)
 		return
 	}
+	// 数据权限在 SQL 层下推：运行态筛选要取全量再内存过滤，部门不能也这样，
+	// 否则每次列表都把别的部门的配置读进内存。
+	scope := resolveIngressDeptScope(c)
+	query.AllowedDeptIDs, query.FullAccess = scope.deptIDs, scope.fullAccess
 	views, err := controller.bundle.PullProxies.List(requestContext(c), query)
 	if err != nil {
 		writeManagementError(c, err)
@@ -52,6 +57,13 @@ func (controller *ZLMManagementController) CreatePullProxyConfig(c *gin.Context)
 		writeManagementError(c, err)
 		return
 	}
+	// 归属部门只认登录态，客户端传什么都不看（字段本身是 json:"-"）。
+	deptID, ok := datascope.CurrentUserDeptID(c)
+	if !ok {
+		writeManagementError(c, management.NewValidationError(map[string]string{"ownerDeptId": "当前账号未分配部门，无法创建拉流代理"}))
+		return
+	}
+	request.OwnerDeptID = uint64(deptID)
 	result, err := controller.bundle.PullProxies.Create(requestContext(c), uint64(common.GetCurrentUserID(c)), request)
 	if err != nil {
 		writeManagementError(c, err)
@@ -68,6 +80,9 @@ func (controller *ZLMManagementController) UpdatePullProxyConfig(c *gin.Context)
 	id, err := parsePullProxyID(c)
 	if err != nil {
 		writeManagementError(c, err)
+		return
+	}
+	if !controller.requirePullProxyInScope(c, id) {
 		return
 	}
 	var request management.PullProxyPatch
@@ -91,6 +106,9 @@ func (controller *ZLMManagementController) SetPullProxyEnabled(c *gin.Context) {
 	id, err := parsePullProxyID(c)
 	if err != nil {
 		writeManagementError(c, err)
+		return
+	}
+	if !controller.requirePullProxyInScope(c, id) {
 		return
 	}
 	var request struct {
@@ -124,6 +142,9 @@ func (controller *ZLMManagementController) StopPullProxyStream(c *gin.Context) {
 		writeManagementError(c, err)
 		return
 	}
+	if !controller.requirePullProxyInScope(c, id) {
+		return
+	}
 	result, err := controller.bundle.PullProxies.StopStream(requestContext(c), id)
 	if err != nil {
 		writeManagementError(c, err)
@@ -142,6 +163,9 @@ func (controller *ZLMManagementController) StartPullProxyStream(c *gin.Context) 
 	id, err := parsePullProxyID(c)
 	if err != nil {
 		writeManagementError(c, err)
+		return
+	}
+	if !controller.requirePullProxyInScope(c, id) {
 		return
 	}
 	result, err := controller.bundle.PullProxies.StartStream(requestContext(c), id)
@@ -163,11 +187,36 @@ func (controller *ZLMManagementController) DeletePullProxyConfig(c *gin.Context)
 		writeManagementError(c, err)
 		return
 	}
+	if !controller.requirePullProxyInScope(c, id) {
+		return
+	}
 	if err := controller.bundle.PullProxies.Delete(requestContext(c), id); err != nil {
 		writeManagementError(c, err)
 		return
 	}
 	writeManagementSuccess(c, gin.H{"id": id})
+}
+
+// requirePullProxyInScope 在写操作前确认这条配置在调用方的部门范围内。
+//
+// ⛔ 越权与不存在返回同一个错误：不能让人靠「换 id 试」探出别的部门有哪几条配置。
+// ⛔ 必须在调 manager 之前做：manager 的 Update/SetEnabled/Start/Stop 都会真的
+// 动 ZLM（重建代理、踢掉观看者），越权放进去就是跨部门操作媒体流。
+func (controller *ZLMManagementController) requirePullProxyInScope(c *gin.Context, id uint64) bool {
+	scope := resolveIngressDeptScope(c)
+	if scope.fullAccess {
+		return true
+	}
+	ownerDeptID, err := controller.bundle.PullProxies.OwnerDeptOf(requestContext(c), id)
+	if err != nil {
+		writeManagementError(c, err)
+		return false
+	}
+	if scope.allows(ownerDeptID) {
+		return true
+	}
+	writeManagementError(c, management.NewValidationError(map[string]string{"id": "拉流代理配置不存在"}))
+	return false
 }
 
 func parsePullProxyID(c *gin.Context) (uint64, error) {

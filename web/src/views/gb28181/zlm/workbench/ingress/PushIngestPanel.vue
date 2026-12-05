@@ -575,7 +575,7 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table push-ingest-panel__table"
-      :scroll="{ x: 1630, y: '100%' }"
+      :scroll="{ x: 1750, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="170">
@@ -610,6 +610,10 @@ onBeforeUnmount(clearPollTimer);
             <div>{{ record.nodeName || `#${record.nodeId}` }}</div>
             <div v-if="!record.portsProbed" class="subtle">端口未探测，按默认端口</div>
           </template>
+        </a-table-column>
+        <!-- 管理员能看见多个部门的配置，只给 id 认不出是谁的 -->
+        <a-table-column title="归属部门" :width="120" ellipsis tooltip>
+          <template #cell="{ record }">{{ record.ownerDeptName || "—" }}</template>
         </a-table-column>
         <a-table-column title="状态" :width="120">
           <template #cell="{ record }">

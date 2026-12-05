@@ -72,16 +72,18 @@ type PushIngestStreamCloser interface {
 // ⛔ 这里不创建任何 ZLM 对象：ZLM 天生在监听 RTMP/RTSP 端口，推流地址是固定形态，
 // 平台要做的只有「把地址发出去」「在 on_publish 里校验」「把流列出来给人看」。
 type PushIngestManager struct {
-	config     PushIngestStore
-	nodes      PushIngestNodeSource
-	media      PushIngestMediaReader
-	closer     PushIngestStreamCloser
+	config PushIngestStore
+	nodes  PushIngestNodeSource
+	media  PushIngestMediaReader
+	closer PushIngestStreamCloser
+	// depts 只用于把归属部门 id 翻成部门名；nil 时界面显示兜底文案。
+	depts      DeptNameSource
 	clock      func() time.Time
 	randReader interface{ Read([]byte) (int, error) }
 }
 
-func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource, media PushIngestMediaReader, closer PushIngestStreamCloser) *PushIngestManager {
-	return &PushIngestManager{config: config, nodes: nodes, media: media, closer: closer, clock: time.Now, randReader: rand.Reader}
+func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource, media PushIngestMediaReader, closer PushIngestStreamCloser, depts DeptNameSource) *PushIngestManager {
+	return &PushIngestManager{config: config, nodes: nodes, media: media, closer: closer, depts: depts, clock: time.Now, randReader: rand.Reader}
 }
 
 // PushIngestCreateInput 是登记一路推流接入的可写字段。
@@ -94,6 +96,9 @@ type PushIngestCreateInput struct {
 	EnableAudio *bool `json:"enableAudio"`
 	// RecordEnabled 默认 false：不能让人建一条接入就悄悄开始占磁盘。
 	RecordEnabled bool `json:"recordEnabled"`
+	// OwnerDeptID 是归属部门，由 HTTP 入口从登录态注入。
+	// ⛔ json:"-" 是硬要求：绝不能让客户端自己指定归属部门。
+	OwnerDeptID uint64 `json:"-"`
 }
 
 // PushIngestPatch 只允许改备注、启用状态与两个媒体开关：
@@ -119,7 +124,12 @@ type PushIngestView struct {
 	// EnableAudio=false 表示这路流在 ZLM 侧就没有音频轨（不是播放静音）。
 	EnableAudio bool `json:"enableAudio"`
 	// RecordEnabled=true 表示对方一推上来 ZLM 就自动录 MP4，文件进云端录像。
-	RecordEnabled bool   `json:"recordEnabled"`
+	RecordEnabled bool `json:"recordEnabled"`
+	// OwnerDeptID 是归属部门，前端据此判断「这条不是我这个部门建的」。
+	OwnerDeptID uint64 `json:"ownerDeptId"`
+	// OwnerDeptName 是 ownerDeptId 对应的部门名，只用于展示。
+	// ⛔ 前端不要拿它做任何判断：部门改名后历史值会变，权限只认 id。
+	OwnerDeptName string `json:"ownerDeptName"`
 	CreatedBy     uint64 `json:"createdBy"`
 	CreatedAt     int64  `json:"createdAt"`
 
@@ -145,13 +155,22 @@ type PushIngestView struct {
 type PushIngestListQuery struct {
 	NodeID  int64
 	Keyword string
+	// AllowedDeptIDs / FullAccess 是数据权限：由 HTTP 入口按登录态解析后下推。
+	// ⛔ 零值（false + 空集合）是 fail-closed，会返回空列表。
+	AllowedDeptIDs []uint
+	FullAccess     bool
 }
 
 func (m *PushIngestManager) List(ctx context.Context, query PushIngestListQuery) ([]PushIngestView, error) {
 	if m == nil || m.config == nil {
 		return nil, NewServiceUnavailableError("", "push ingest service is not configured")
 	}
-	rows, err := m.config.List(ctx, repo.PushIngestFilter{NodeID: query.NodeID, Keyword: query.Keyword})
+	rows, err := m.config.List(ctx, repo.PushIngestFilter{
+		NodeID:         query.NodeID,
+		Keyword:        query.Keyword,
+		AllowedDeptIDs: query.AllowedDeptIDs,
+		FullAccess:     query.FullAccess,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +179,12 @@ func (m *PushIngestManager) List(ctx context.Context, query PushIngestListQuery)
 	// 每行都问一次会把列表接口拖成秒级。
 	configs := make(map[int64]pushIngestPorts, len(nodes))
 	mediaByNode := make(map[int64]map[string]zlm.MediaInfo, len(nodes))
+	// 部门名整页查一次：一页可能横跨多个部门，逐行查会把列表拖成 N 次 SQL。
+	deptIDs := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		deptIDs = append(deptIDs, row.OwnerDeptID)
+	}
+	deptNames := deptNameIndex(ctx, m.depts, deptIDs)
 	views := make([]PushIngestView, 0, len(rows))
 	for _, row := range rows {
 		mediaNode := nodes[row.NodeID]
@@ -174,6 +199,7 @@ func (m *PushIngestManager) List(ctx context.Context, query PushIngestListQuery)
 			mediaByNode[row.NodeID] = index
 		}
 		view := m.viewOf(row, mediaNode, ports)
+		view.OwnerDeptName = deptDisplayName(deptNames, row.OwnerDeptID)
 		if item, hit := index[row.App+"/"+row.Stream]; hit {
 			applyPushIngestRuntime(&view, item)
 		}
@@ -188,6 +214,11 @@ func (m *PushIngestManager) Create(ctx context.Context, actorUserID uint64, in P
 	}
 	if actorUserID == 0 {
 		return nil, NewValidationError(map[string]string{"actor": "is required"})
+	}
+	// 归属部门为空说明调用方没解析登录态。落库成 0 之后这行在数据权限下
+	// 谁都看不见，等于凭空造孤儿，必须在这里拒绝。
+	if in.OwnerDeptID == 0 {
+		return nil, NewValidationError(map[string]string{"ownerDeptId": "当前账号未分配部门，无法创建推流接入"})
 	}
 	if in.NodeID <= 0 {
 		return nil, NewValidationError(map[string]string{"nodeId": "is required"})
@@ -215,6 +246,7 @@ func (m *PushIngestManager) Create(ctx context.Context, actorUserID uint64, in P
 	row := &gbmodels.GbZLMPushIngest{
 		NodeID: in.NodeID, App: app, Stream: stream, Name: name,
 		Secret: secret, Enabled: true, CreatedBy: actorUserID,
+		OwnerDeptID:   in.OwnerDeptID,
 		EnableAudio:   in.EnableAudio == nil || *in.EnableAudio,
 		RecordEnabled: in.RecordEnabled,
 	}
@@ -225,6 +257,7 @@ func (m *PushIngestManager) Create(ctx context.Context, actorUserID uint64, in P
 		return nil, err
 	}
 	view := m.viewOf(*row, mediaNode, m.serverConfig(ctx, in.NodeID))
+	m.fillDeptName(ctx, &view)
 	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
@@ -260,6 +293,7 @@ func (m *PushIngestManager) Update(ctx context.Context, id uint64, patch PushIng
 		return nil, pushIngestRowError(err)
 	}
 	view := m.viewOf(*updated, m.nodeIndex()[updated.NodeID], m.serverConfig(ctx, updated.NodeID))
+	m.fillDeptName(ctx, &view)
 	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
@@ -278,6 +312,7 @@ func (m *PushIngestManager) ResetSecret(ctx context.Context, id uint64) (*PushIn
 		return nil, pushIngestRowError(err)
 	}
 	view := m.viewOf(*updated, m.nodeIndex()[updated.NodeID], m.serverConfig(ctx, updated.NodeID))
+	m.fillDeptName(ctx, &view)
 	m.fillRuntime(ctx, &view)
 	return &view, nil
 }
@@ -290,6 +325,39 @@ func (m *PushIngestManager) Delete(ctx context.Context, id uint64) error {
 		return pushIngestRowError(err)
 	}
 	return nil
+}
+
+// OwnerDeptOf 返回这条配置的归属部门，供 HTTP 入口做数据权限校验。
+//
+// ⛔ 不在这里做权限判断：on_publish 回调也走这一层，那边没有登录态，
+// 判定必须留在有登录态的入口层。
+func (m *PushIngestManager) OwnerDeptOf(ctx context.Context, id uint64) (uint64, error) {
+	if m == nil || m.config == nil {
+		return 0, NewServiceUnavailableError("", "push ingest service is not configured")
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return 0, pushIngestRowError(err)
+	}
+	return row.OwnerDeptID, nil
+}
+
+// Get 读取单条配置并附上运行态，供 OpenAPI 详情与部分更新使用。
+//
+// ⛔ 与 PullProxyManager.Get 同理：不在 manager 做部门判定，越权与不存在
+// 由入口层统一映射成同一个「未找到」。
+func (m *PushIngestManager) Get(ctx context.Context, id uint64) (*PushIngestView, error) {
+	if m == nil || m.config == nil {
+		return nil, NewServiceUnavailableError("", "push ingest service is not configured")
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return nil, pushIngestRowError(err)
+	}
+	view := m.viewOf(*row, m.nodeIndex()[row.NodeID], m.serverConfig(ctx, row.NodeID))
+	m.fillDeptName(ctx, &view)
+	m.fillRuntime(ctx, &view)
+	return &view, nil
 }
 
 // PushIngestStopResult 是断开一路推流的结果。
@@ -430,7 +498,7 @@ func (m *PushIngestManager) viewOf(row gbmodels.GbZLMPushIngest, mediaNode *node
 		ID: row.ID, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
 		Name: row.Name, Secret: row.Secret, Enabled: row.Enabled,
 		EnableAudio: row.EnableAudio, RecordEnabled: row.RecordEnabled,
-		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
+		OwnerDeptID: row.OwnerDeptID, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
 	}
 	if mediaNode != nil {
 		view.NodeName = mediaNode.Name
@@ -502,6 +570,14 @@ func (m *PushIngestManager) fillRuntime(ctx context.Context, view *PushIngestVie
 			return
 		}
 	}
+}
+
+// fillDeptName 给单行视图补部门名（列表走批量版本，这里只查一条）。
+func (m *PushIngestManager) fillDeptName(ctx context.Context, view *PushIngestView) {
+	if view == nil {
+		return
+	}
+	view.OwnerDeptName = deptDisplayName(deptNameIndex(ctx, m.depts, []uint64{view.OwnerDeptID}), view.OwnerDeptID)
 }
 
 func (m *PushIngestManager) newSecret() (string, error) {

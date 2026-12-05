@@ -799,7 +799,7 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1520, y: '100%' }"
+      :scroll="{ x: 1640, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="150">
@@ -817,6 +817,10 @@ onBeforeUnmount(clearPollTimer);
         </a-table-column>
         <a-table-column title="节点" :width="140" ellipsis>
           <template #cell="{ record }">{{ record.nodeName || `#${record.nodeId}` }}</template>
+        </a-table-column>
+        <!-- 管理员能看见多个部门的配置，只给 id 认不出是谁的 -->
+        <a-table-column title="归属部门" :width="120" ellipsis tooltip>
+          <template #cell="{ record }">{{ record.ownerDeptName || "—" }}</template>
         </a-table-column>
         <a-table-column title="状态" :width="130">
           <template #cell="{ record }">

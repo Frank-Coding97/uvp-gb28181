@@ -54,7 +54,9 @@ type PullProxyManager struct {
 	ledger   *repo.ManagedResourceRepo
 	config   *repo.PullProxyRepo
 	nodes    PullProxyNodeSource
-	clock    func() time.Time
+	// depts 只用于把归属部门 id 翻成部门名；nil 时界面显示兜底文案。
+	depts DeptNameSource
+	clock func() time.Time
 	// streamLocks 让同一路流的「查状态 → 重建」串行执行。
 	// ⛔ 不串行会互相踩：前端点播放走 StartStream、播放器握手触发 hook 的
 	//    on_stream_not_found 走 Restore，两边各做一次「删 + 建」，
@@ -67,8 +69,9 @@ func NewPullProxyManager(
 	ledger *repo.ManagedResourceRepo,
 	config *repo.PullProxyRepo,
 	nodes PullProxyNodeSource,
+	depts DeptNameSource,
 ) *PullProxyManager {
-	return &PullProxyManager{executor: executor, ledger: ledger, config: config, nodes: nodes, clock: time.Now}
+	return &PullProxyManager{executor: executor, ledger: ledger, config: config, nodes: nodes, depts: depts, clock: time.Now}
 }
 
 // PullProxyCreateInput 是创建表单的可写字段。应用名与流 ID 由服务端生成，
@@ -86,6 +89,10 @@ type PullProxyCreateInput struct {
 	EnableMP4   bool   `json:"enableMp4"`
 	// Enabled 为空表示按默认值 true 处理：先建配置、暂不拉流时传 false。
 	Enabled *bool `json:"enabled"`
+	// OwnerDeptID 是归属部门，由 HTTP 入口从登录态注入。
+	// ⛔ json:"-" 是硬要求：绝不能让客户端自己指定归属部门，否则可以往
+	// 任意部门塞配置，等于绕过数据权限。
+	OwnerDeptID uint64 `json:"-"`
 }
 
 // PullProxyPatch 是可编辑字段。源地址与节点不可改：
@@ -107,22 +114,27 @@ type PullProxyPatch struct {
 // 运行态字段全部实时来自 ZLM：配置行存在但代理不在，表示「按需模式下当前
 // 无人观看」，不是故障。
 type PullProxyView struct {
-	ID         uint64 `json:"id"`
-	Name       string `json:"name"`
-	NodeID     int64  `json:"nodeId"`
-	NodeName   string `json:"nodeName"`
-	App        string `json:"app"`
-	Stream     string `json:"stream"`
-	SourceURL  string `json:"sourceUrl"`
-	TimeoutSec int    `json:"timeoutSec"`
-	RTPType    int    `json:"rtpType"`
-	NoneReader string `json:"noneReader"`
-	RetryCount int    `json:"retryCount"`
-	EnableAudio bool  `json:"enableAudio"`
-	EnableMP4   bool  `json:"enableMp4"`
-	Enabled     bool  `json:"enabled"`
-	CreatedBy   uint64 `json:"createdBy"`
-	CreatedAt   int64  `json:"createdAt"`
+	ID          uint64 `json:"id"`
+	Name        string `json:"name"`
+	NodeID      int64  `json:"nodeId"`
+	NodeName    string `json:"nodeName"`
+	App         string `json:"app"`
+	Stream      string `json:"stream"`
+	SourceURL   string `json:"sourceUrl"`
+	TimeoutSec  int    `json:"timeoutSec"`
+	RTPType     int    `json:"rtpType"`
+	NoneReader  string `json:"noneReader"`
+	RetryCount  int    `json:"retryCount"`
+	EnableAudio bool   `json:"enableAudio"`
+	EnableMP4   bool   `json:"enableMp4"`
+	Enabled     bool   `json:"enabled"`
+	// OwnerDeptID 是归属部门，前端据此判断「这条不是我这个部门建的」。
+	OwnerDeptID uint64 `json:"ownerDeptId"`
+	// OwnerDeptName 是 ownerDeptId 对应的部门名，只用于展示。
+	// ⛔ 前端不要拿它做任何判断：部门改名后历史值会变，权限只认 id。
+	OwnerDeptName string `json:"ownerDeptName"`
+	CreatedBy     uint64 `json:"createdBy"`
+	CreatedAt     int64  `json:"createdAt"`
 
 	// Present 表示 ZLM 侧此刻存在这个代理对象。
 	Present     bool   `json:"present"`
@@ -142,6 +154,10 @@ type PullProxyListQuery struct {
 	NodeID  int64
 	Enabled *bool
 	Keyword string
+	// AllowedDeptIDs / FullAccess 是数据权限：由 HTTP 入口按登录态解析后下推，
+	// ⛔ 零值（false + 空集合）是 fail-closed，会返回空列表。
+	AllowedDeptIDs []uint
+	FullAccess     bool
 }
 
 // Create 校验并创建一路拉流代理。
@@ -151,6 +167,11 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 	}
 	if actorUserID == 0 {
 		return nil, NewValidationError(map[string]string{"actor": "is required"})
+	}
+	// 归属部门为空说明调用方没解析登录态。落库成 0 之后这行在数据权限下
+	// 谁都看不见（连创建人自己都看不到），等于凭空造孤儿，必须在这里拒绝。
+	if in.OwnerDeptID == 0 {
+		return nil, NewValidationError(map[string]string{"ownerDeptId": "当前账号未分配部门，无法创建拉流代理"})
 	}
 	if in.NodeID <= 0 {
 		return nil, NewValidationError(map[string]string{"nodeId": "is required"})
@@ -202,6 +223,7 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 		EnableAudio: in.EnableAudio,
 		EnableMP4:   in.EnableMP4,
 		Enabled:     enabled,
+		OwnerDeptID: in.OwnerDeptID,
 		CreatedBy:   actorUserID,
 	}
 	if err := m.config.Create(ctx, row); err != nil {
@@ -218,6 +240,7 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 
 	view := m.viewFromRow(*row, mediaNode)
 	view.SourceURL = redactPullProxyURL(in.SourceURL)
+	m.fillDeptName(ctx, &view)
 	if enabled {
 		view.Present, view.Online, view.StatusText = true, true, "created"
 	}
@@ -271,6 +294,7 @@ func (m *PullProxyManager) Update(ctx context.Context, id uint64, patch PullProx
 	mediaNode, _ := m.requireActiveNode(ctx, updated.NodeID)
 	view := m.viewFromRow(*updated, mediaNode)
 	view.SourceURL = redactPullProxyURL(updated.SourceURL)
+	m.fillDeptName(ctx, &view)
 	view.PlaybackURLs = m.playbackURLs(ctx, updated.NodeID, mediaNode, updated.Stream)
 	m.fillRuntime(ctx, &view)
 	return &view, nil
@@ -301,6 +325,7 @@ func (m *PullProxyManager) SetEnabled(ctx context.Context, id uint64, enabled bo
 	mediaNode, _ := m.requireActiveNode(ctx, row.NodeID)
 	view := m.viewFromRow(*row, mediaNode)
 	view.SourceURL = redactPullProxyURL(row.SourceURL)
+	m.fillDeptName(ctx, &view)
 	view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
 	m.fillRuntime(ctx, &view)
 	return &view, nil
@@ -414,14 +439,50 @@ func (m *PullProxyManager) pullProxyRow(ctx context.Context, id uint64) (*gbmode
 	return row, nil
 }
 
+// OwnerDeptOf 返回这条配置的归属部门，供 HTTP 入口做数据权限校验。
+//
+// ⛔ 不在这里做权限判断：manager 层拿不到 gin.Context（hook 侧也调它），
+// 归属判定必须留在有登录态的入口层。这里只如实回答「它归哪个部门」。
+func (m *PullProxyManager) OwnerDeptOf(ctx context.Context, id uint64) (uint64, error) {
+	row, err := m.pullProxyRow(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	return row.OwnerDeptID, nil
+}
+
+// Get 读取单条配置并附上运行态，供 OpenAPI 详情与部分更新使用。
+//
+// ⛔ 这里不做部门过滤：归属判定必须在有登录态/客户端身份的入口层做，
+// 越权与不存在要返回同一个错误，否则可以靠换 id 探测别的部门有哪些配置。
+func (m *PullProxyManager) Get(ctx context.Context, id uint64) (*PullProxyView, error) {
+	if err := m.requireDependencies(); err != nil {
+		return nil, err
+	}
+	row, err := m.pullProxyRow(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return m.runtimeView(ctx, *row), nil
+}
+
 // runtimeView 组装带运行态的单行视图（Stop/Start 共用）。
 func (m *PullProxyManager) runtimeView(ctx context.Context, row gbmodels.GbZLMPullProxy) *PullProxyView {
 	mediaNode, _ := m.requireActiveNode(ctx, row.NodeID)
 	view := m.viewFromRow(row, mediaNode)
 	view.SourceURL = redactPullProxyURL(row.SourceURL)
+	m.fillDeptName(ctx, &view)
 	view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
 	m.fillRuntime(ctx, &view)
 	return &view
+}
+
+// fillDeptName 给单行视图补部门名（列表走批量版本，这里只查一条）。
+func (m *PullProxyManager) fillDeptName(ctx context.Context, view *PullProxyView) {
+	if view == nil {
+		return
+	}
+	view.OwnerDeptName = deptDisplayName(deptNameIndex(ctx, m.depts, []uint64{view.OwnerDeptID}), view.OwnerDeptID)
 }
 
 // Delete 删除代理与配置行。
@@ -449,7 +510,13 @@ func (m *PullProxyManager) List(ctx context.Context, query PullProxyListQuery) (
 	if err := m.requireDependencies(); err != nil {
 		return nil, err
 	}
-	rows, err := m.config.List(ctx, repo.PullProxyFilter{NodeID: query.NodeID, Enabled: query.Enabled, Keyword: query.Keyword})
+	rows, err := m.config.List(ctx, repo.PullProxyFilter{
+		NodeID:         query.NodeID,
+		Enabled:        query.Enabled,
+		Keyword:        query.Keyword,
+		AllowedDeptIDs: query.AllowedDeptIDs,
+		FullAccess:     query.FullAccess,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -481,10 +548,17 @@ func (m *PullProxyManager) List(ctx context.Context, query PullProxyListQuery) (
 		ok  bool
 	}
 	ports := make(map[int64]nodePorts, len(nodes))
+	// 部门名整页查一次：一页可能横跨多个部门，逐行查会把列表拖成 N 次 SQL。
+	deptIDs := make([]uint64, 0, len(rows))
+	for _, row := range rows {
+		deptIDs = append(deptIDs, row.OwnerDeptID)
+	}
+	deptNames := deptNameIndex(ctx, m.depts, deptIDs)
 	views := make([]PullProxyView, 0, len(rows))
 	for _, row := range rows {
 		mediaNode := nodes[row.NodeID]
 		view := m.viewFromRow(row, mediaNode)
+		view.OwnerDeptName = deptDisplayName(deptNames, row.OwnerDeptID)
 		view.SourceURL = redactPullProxyURL(row.SourceURL)
 		if item, ok := runtimeByNode[row.NodeID][row.App+"/"+row.Stream]; ok {
 			applyProxyRuntime(&view, item)
@@ -760,7 +834,7 @@ func (m *PullProxyManager) viewFromRow(row gbmodels.GbZLMPullProxy, mediaNode *n
 		ID: row.ID, Name: row.Name, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
 		TimeoutSec: row.TimeoutSec, RTPType: row.RTPType, NoneReader: row.NoneReader,
 		RetryCount: row.RetryCount, EnableAudio: row.EnableAudio, EnableMP4: row.EnableMP4,
-		Enabled: row.Enabled, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
+		Enabled: row.Enabled, OwnerDeptID: row.OwnerDeptID, CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
 	}
 	if mediaNode != nil {
 		view.NodeName = mediaNode.Name

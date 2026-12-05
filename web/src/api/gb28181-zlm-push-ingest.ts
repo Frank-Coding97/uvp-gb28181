@@ -26,6 +26,10 @@ export interface ZLMPushIngest {
   enableAudio: boolean;
   /** 对方一推上来就自动录 MP4，文件进云端录像。 */
   recordEnabled: boolean;
+  /** 归属部门；列表已按当前账号的数据权限过滤，这里只作标识。 */
+  ownerDeptId: number;
+  /** 归属部门名，仅用于展示（部门改名后会变，别拿它做判断）。 */
+  ownerDeptName: string;
   createdBy: number;
   createdAt: number;
   /** 已带 ?key=；节点没开对应协议时为空串。 */

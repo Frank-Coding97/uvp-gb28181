@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_push_ingest_av_2026_12_05
+-- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -2176,6 +2176,7 @@ CREATE TABLE "gb_zlm_pull_proxy" (
   "enable_audio" TINYINT NOT NULL DEFAULT 0,
   "enable_mp4" TINYINT NOT NULL DEFAULT 0,
   "enabled" TINYINT NOT NULL DEFAULT 1,
+  "owner_dept_id" BIGINT NOT NULL DEFAULT 0,
   "created_by" BIGINT NOT NULL DEFAULT 0,
   "created_at" TIMESTAMP(3) NOT NULL,
   "updated_at" TIMESTAMP(3) NOT NULL,
@@ -2183,7 +2184,9 @@ CREATE TABLE "gb_zlm_pull_proxy" (
   CONSTRAINT "gb_zlm_pull_proxy__uk_gb_zlm_pull_proxy_identity" UNIQUE ("node_id", "app", "stream")
 );
 COMMENT ON TABLE "gb_zlm_pull_proxy" IS 'ZLM拉流代理配置';
+COMMENT ON COLUMN "gb_zlm_pull_proxy"."owner_dept_id" IS '归属部门ID';
 CREATE INDEX "gb_zlm_pull_proxy__idx_gb_zlm_pull_proxy_enabled" ON "gb_zlm_pull_proxy" ("node_id", "enabled");
+CREATE INDEX "gb_zlm_pull_proxy__idx_gb_zlm_pull_proxy_dept" ON "gb_zlm_pull_proxy" ("owner_dept_id");
 
 DROP TABLE IF EXISTS "gb_zlm_push_ingest";
 CREATE TABLE "gb_zlm_push_ingest" (
@@ -2196,6 +2199,7 @@ CREATE TABLE "gb_zlm_push_ingest" (
   "enabled" TINYINT NOT NULL DEFAULT 1,
   "enable_audio" TINYINT NOT NULL DEFAULT 1,
   "record_enabled" TINYINT NOT NULL DEFAULT 0,
+  "owner_dept_id" BIGINT NOT NULL DEFAULT 0,
   "created_by" BIGINT NOT NULL DEFAULT 0,
   "created_at" TIMESTAMP(3) NOT NULL,
   "updated_at" TIMESTAMP(3) NOT NULL,
@@ -2203,7 +2207,9 @@ CREATE TABLE "gb_zlm_push_ingest" (
   CONSTRAINT "gb_zlm_push_ingest__uk_gb_zlm_push_ingest_identity" UNIQUE ("node_id", "app", "stream")
 );
 COMMENT ON TABLE "gb_zlm_push_ingest" IS 'ZLM推流接入配置';
+COMMENT ON COLUMN "gb_zlm_push_ingest"."owner_dept_id" IS '归属部门ID';
 CREATE INDEX "gb_zlm_push_ingest__idx_gb_zlm_push_ingest_enabled" ON "gb_zlm_push_ingest" ("node_id", "enabled");
+CREATE INDEX "gb_zlm_push_ingest__idx_gb_zlm_push_ingest_dept" ON "gb_zlm_push_ingest" ("owner_dept_id");
 
 DROP TABLE IF EXISTS "meta_node";
 CREATE TABLE "meta_node" (

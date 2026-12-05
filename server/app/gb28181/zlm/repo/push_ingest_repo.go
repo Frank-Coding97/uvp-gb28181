@@ -22,6 +22,12 @@ var (
 type PushIngestFilter struct {
 	NodeID  int64
 	Keyword string
+	// AllowedDeptIDs 是当前用户可见的部门集合。
+	// ⛔ 与 FullAccess 一起读：FullAccess=false 且集合为空时必须 fail-closed
+	// 返回空列表，绝不能退化成「不过滤」。
+	AllowedDeptIDs []uint
+	// FullAccess 为 true 表示不按部门过滤（data_scope=1 或 notcheckuser）。
+	FullAccess bool
 }
 
 // PushIngestRepo 持久化推流接入的密钥与备注。
@@ -94,6 +100,13 @@ func (r *PushIngestRepo) List(ctx context.Context, filter PushIngestFilter) ([]g
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where("name LIKE ? OR app LIKE ? OR stream LIKE ?", like, like, like)
+	}
+	if !filter.FullAccess {
+		if len(filter.AllowedDeptIDs) == 0 {
+			query = query.Where("1 = 0")
+		} else {
+			query = query.Where("owner_dept_id IN ?", filter.AllowedDeptIDs)
+		}
 	}
 	var rows []gbmodels.GbZLMPushIngest
 	if err := query.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {

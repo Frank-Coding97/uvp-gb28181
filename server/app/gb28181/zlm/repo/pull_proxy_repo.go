@@ -25,6 +25,12 @@ type PullProxyFilter struct {
 	Enabled *bool
 	// Keyword 模糊匹配名称、流 ID 与源地址。
 	Keyword string
+	// AllowedDeptIDs 是当前用户可见的部门集合。
+	// ⛔ 与 FullAccess 一起读：FullAccess=false 且集合为空时必须 fail-closed
+	// 返回空列表，绝不能退化成「不过滤」——那等于把全部部门的配置暴露出去。
+	AllowedDeptIDs []uint
+	// FullAccess 为 true 表示不按部门过滤（data_scope=1 或 notcheckuser）。
+	FullAccess bool
 }
 
 // PullProxyRepo 持久化拉流代理的创建参数。
@@ -104,6 +110,13 @@ func (r *PullProxyRepo) List(ctx context.Context, filter PullProxyFilter) ([]gbm
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where("name LIKE ? OR stream LIKE ? OR source_url LIKE ?", like, like, like)
+	}
+	if !filter.FullAccess {
+		if len(filter.AllowedDeptIDs) == 0 {
+			query = query.Where("1 = 0")
+		} else {
+			query = query.Where("owner_dept_id IN ?", filter.AllowedDeptIDs)
+		}
 	}
 	var rows []gbmodels.GbZLMPullProxy
 	if err := query.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {

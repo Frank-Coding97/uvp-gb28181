@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_push_ingest_av_2026_12_05
+-- Schema fingerprint: manual_add_ingress_owner_dept_2026_12_05
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -2079,12 +2079,14 @@ CREATE TABLE `gb_zlm_pull_proxy` (
   `enable_audio` tinyint(1) NOT NULL DEFAULT 0,
   `enable_mp4` tinyint(1) NOT NULL DEFAULT 0,
   `enabled` tinyint(1) NOT NULL DEFAULT 1,
+  `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '归属部门ID',
   `created_by` bigint unsigned NOT NULL DEFAULT 0,
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_gb_zlm_pull_proxy_identity` (`node_id`,`app`,`stream`),
-  KEY `idx_gb_zlm_pull_proxy_enabled` (`node_id`,`enabled`)
+  KEY `idx_gb_zlm_pull_proxy_enabled` (`node_id`,`enabled`),
+  KEY `idx_gb_zlm_pull_proxy_dept` (`owner_dept_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='ZLM拉流代理配置';
 
 -- Table structure for `gb_zlm_push_ingest`
@@ -2099,12 +2101,14 @@ CREATE TABLE `gb_zlm_push_ingest` (
   `enabled` tinyint(1) NOT NULL DEFAULT 1,
   `enable_audio` tinyint(1) NOT NULL DEFAULT 1,
   `record_enabled` tinyint(1) NOT NULL DEFAULT 0,
+  `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '归属部门ID',
   `created_by` bigint unsigned NOT NULL DEFAULT 0,
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_gb_zlm_push_ingest_identity` (`node_id`,`app`,`stream`),
-  KEY `idx_gb_zlm_push_ingest_enabled` (`node_id`,`enabled`)
+  KEY `idx_gb_zlm_push_ingest_enabled` (`node_id`,`enabled`),
+  KEY `idx_gb_zlm_push_ingest_dept` (`owner_dept_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='ZLM推流接入配置';
 
 -- Table structure for `meta_node`
