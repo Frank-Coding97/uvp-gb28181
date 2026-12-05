@@ -28,14 +28,70 @@ const props = withDefaults(
   { active: true, nodes: () => [] }
 );
 
-/** 常用安防厂家的 RTSP 地址模板。选中只填格式，用户替换 IP / 账号 / 通道号。 */
-const sourceTemplates = [
-  { label: "海康（新版）", value: "rtsp://admin:12345@192.168.1.64:554/Streaming/Channels/101" },
-  { label: "海康（老版）", value: "rtsp://admin:12345@192.168.1.64:554/h264/ch1/main/av_stream" },
-  { label: "大华", value: "rtsp://admin:12345@192.168.1.64:554/cam/realmonitor?channel=1&subtype=0" },
-  { label: "宇视", value: "rtsp://admin:12345@192.168.1.64:554/media/video1" },
-  { label: "天地伟业", value: "rtsp://admin:12345@192.168.1.64:554/1/1" },
-  { label: "自定义", value: "" }
+type TemplateGlyph = "camera" | "custom";
+
+interface SourceTemplate {
+  key: string;
+  label: string;
+  hint: string;
+  /** 品牌色：图标与选中态边框用它 */
+  brand: string;
+  /** 未选中时图标底色（品牌色的浅色版，手写避免依赖 color-mix） */
+  soft: string;
+  glyph: TemplateGlyph;
+  /** 地址路径，{ch} 为通道号占位；自定义没有固定路径，由用户直接填完整地址 */
+  path?: string;
+}
+
+/** 常用安防厂家模板：用户只填 IP / 端口 / 账号 / 密码，路径自动拼。 */
+const sourceTemplates: SourceTemplate[] = [
+  { key: "custom", label: "自定义", hint: "直接填写完整地址", brand: "#4e5561", soft: "#e7ebef", glyph: "custom" },
+  {
+    key: "hik-new",
+    label: "海康（新版）",
+    hint: "Streaming/Channels",
+    brand: "#d81e06",
+    soft: "#fdecea",
+    glyph: "camera",
+    path: "/Streaming/Channels/{ch}01"
+  },
+  {
+    key: "hik-old",
+    label: "海康（老版）",
+    hint: "h264/ch1/main",
+    brand: "#a8201a",
+    soft: "#fbeae8",
+    glyph: "camera",
+    path: "/h264/ch{ch}/main/av_stream"
+  },
+  {
+    key: "dahua",
+    label: "大华",
+    hint: "cam/realmonitor",
+    brand: "#1a5fd0",
+    soft: "#e9effb",
+    glyph: "camera",
+    path: "/cam/realmonitor?channel={ch}&subtype=0"
+  },
+  {
+    key: "uniview",
+    label: "宇视",
+    hint: "media/video",
+    brand: "#0f8b8d",
+    soft: "#e4f4f4",
+    glyph: "camera",
+    path: "/media/video{ch}"
+  },
+  { key: "tiandy", label: "天地伟业", hint: "通道/码流", brand: "#c2740a", soft: "#fdf2e4", glyph: "camera", path: "/{ch}/1" }
+];
+
+/** 断线重试给中文档位，别让用户对着 -1 猜含义。 */
+const retryPresets = [
+  { label: "无限重试（推荐）", value: -1 },
+  { label: "不重试", value: 0 },
+  { label: "最多 5 次", value: 5 },
+  { label: "最多 10 次", value: 10 },
+  { label: "最多 20 次", value: 20 }
 ];
 
 const noneReaderOptions = [
@@ -127,6 +183,8 @@ const form = reactive({
   visible: false,
   editing: null as PullProxyItem | null,
   saving: false,
+  /** 选中的厂家模板 key，默认「自定义」 */
+  templateKey: "custom",
   nodeId: undefined as number | undefined,
   sourceUrl: "",
   timeoutSec: 10,
@@ -138,12 +196,47 @@ const form = reactive({
   enabled: true
 });
 
+/** 厂家模板下拆开填的几项；切换厂家时保留，只换路径。 */
+const endpoint = reactive({
+  ip: "",
+  port: 554 as number | undefined,
+  username: "admin",
+  password: "",
+  channel: 1 as number | undefined
+});
+
 const formTitle = computed(() => (form.editing ? "编辑拉流代理" : "创建拉流代理"));
+const activeTemplate = computed(() => sourceTemplates.find(item => item.key === form.templateKey) ?? sourceTemplates[0]);
 const generatedStream = computed(() => form.editing?.stream ?? "保存后按地址自动生成");
 const nodeOptions = computed(() => props.nodes.map(node => ({ label: node.name || `节点 #${node.id}`, value: node.id })));
+const retryOptions = computed(() => {
+  const options = [...retryPresets];
+  if (!options.some(item => item.value === form.retryCount)) {
+    options.push({ label: `最多 ${form.retryCount} 次`, value: form.retryCount });
+  }
+  return options;
+});
+
+/** 由 IP/端口/账号/通道拼出的地址；自定义模板直接回用户手填的那串。 */
+const builtSourceUrl = computed(() => {
+  const template = activeTemplate.value;
+  if (!template.path) return form.sourceUrl.trim();
+  const ip = endpoint.ip.trim();
+  if (!ip) return "";
+  const username = endpoint.username.trim();
+  // 账号密码里可能有 @ : / 等字符，不编码会把 URL 拆坏
+  const auth = username
+    ? `${encodeURIComponent(username)}${endpoint.password ? `:${encodeURIComponent(endpoint.password)}` : ""}@`
+    : "";
+  const path = template.path.replace("{ch}", String(endpoint.channel ?? 1));
+  return `rtsp://${auth}${ip}:${endpoint.port ?? 554}${path}`;
+});
+
+const effectiveSourceUrl = computed(() => (form.editing ? form.sourceUrl : builtSourceUrl.value));
 
 function openCreate() {
   form.editing = null;
+  form.templateKey = "custom";
   form.nodeId = filters.nodeId ?? props.nodes[0]?.id;
   form.sourceUrl = "";
   form.timeoutSec = 10;
@@ -153,6 +246,11 @@ function openCreate() {
   form.enableAudio = false;
   form.enableMp4 = false;
   form.enabled = true;
+  endpoint.ip = "";
+  endpoint.port = 554;
+  endpoint.username = "admin";
+  endpoint.password = "";
+  endpoint.channel = 1;
   form.visible = true;
 }
 
@@ -170,14 +268,40 @@ function openEdit(record: PullProxyItem) {
   form.visible = true;
 }
 
-function applyTemplate(value: string) {
-  if (value) form.sourceUrl = value;
+/** 切到「自定义」时把已拼好的地址带过去，用户接着改，不用从零敲；
+ *  切回厂家模板时若还没填 IP，就试着从手填地址里反解出来。 */
+function selectTemplate(key: string) {
+  if (form.editing) return;
+  const generated = builtSourceUrl.value;
+  if (key === "custom") {
+    if (generated) form.sourceUrl = generated;
+  } else if (!endpoint.ip) {
+    absorbEndpointFromUrl(form.sourceUrl);
+  }
+  form.templateKey = key;
+}
+
+function absorbEndpointFromUrl(raw: string) {
+  const text = raw.trim();
+  if (!text) return;
+  try {
+    const url = new URL(text);
+    if (url.hostname) endpoint.ip = url.hostname;
+    if (url.port) endpoint.port = Number(url.port);
+    if (url.username) endpoint.username = decodeURIComponent(url.username);
+    if (url.password) endpoint.password = decodeURIComponent(url.password);
+  } catch {
+    // 手填的地址不是合法 URL 就保持原样，让用户自己补
+  }
 }
 
 function validateForm(): string | null {
   if (!form.editing) {
     if (!form.nodeId) return "请选择媒体节点";
-    if (!/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(form.sourceUrl.trim())) return "拉流地址必须以 rtsp:// 等协议开头且不能含空格";
+    if (activeTemplate.value.path && !endpoint.ip.trim()) return "请填写设备 IP";
+    const url = effectiveSourceUrl.value;
+    if (!url) return "请填写拉流地址";
+    if (!/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(url)) return "拉流地址必须以 rtsp:// 等协议开头且不能含空格";
   }
   if (form.timeoutSec < 1 || form.timeoutSec > 60) return "超时时间必须在 1-60 秒之间";
   if (form.retryCount < -1 || form.retryCount > 100) return "重试次数必须在 -1（无限）到 100 之间";
@@ -207,7 +331,7 @@ async function submitForm() {
     } else {
       const response = await createPullProxy({
         nodeId: form.nodeId!,
-        sourceUrl: form.sourceUrl.trim(),
+        sourceUrl: effectiveSourceUrl.value,
         timeoutSec: form.timeoutSec,
         rtpType: form.rtpType,
         noneReader: form.noneReader,
@@ -381,7 +505,7 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1180 }"
+      :scroll="{ x: 1300 }"
     >
       <template #columns>
         <a-table-column title="流 ID" :width="170">
@@ -415,7 +539,7 @@ function changePageSize(size: number) {
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="200" fixed="right">
+        <a-table-column title="操作" :width="240" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <a-link class="uvp-table-action uvp-table-action--view" @click="openAddress(record)">
@@ -458,32 +582,117 @@ function changePageSize(size: number) {
     <a-modal
       v-model:visible="form.visible"
       :title="formTitle"
-      :width="640"
+      :width="720"
       unmount-on-close
       modal-class="uvp-system-dialog"
       :ok-loading="form.saving"
       @ok="submitForm"
     >
       <a-form :model="form" layout="vertical" class="pull-proxy-form">
-        <a-form-item label="拉流地址">
-          <a-input v-model="form.sourceUrl" placeholder="rtsp://用户名:密码@IP:554/..." :disabled="Boolean(form.editing)" />
+        <!-- 第一行：厂家模板卡片（自定义排第一且默认选中） -->
+        <a-form-item v-if="!form.editing" label="设备厂家">
+          <div class="pull-proxy-templates">
+            <button
+              v-for="template in sourceTemplates"
+              :key="template.key"
+              type="button"
+              class="pull-proxy-templates__card"
+              :class="{ 'is-active': form.templateKey === template.key }"
+              :style="`--tpl-brand:${template.brand};--tpl-soft:${template.soft}`"
+              :title="`${template.label} · ${template.hint}`"
+              @click="selectTemplate(template.key)"
+            >
+              <span class="pull-proxy-templates__glyph">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <g v-if="template.glyph === 'custom'">
+                    <path d="M4 20h16" />
+                    <path d="M14.6 4.7l3.7 3.7L8.7 18.1l-4 1 1-4z" />
+                  </g>
+                  <g v-else>
+                    <rect x="2.6" y="6.4" width="12.2" height="10.2" rx="2.2" />
+                    <path d="M14.8 10.7 21 7.2v9.6l-6.2-3.5z" />
+                    <circle cx="7.4" cy="11.5" r="1.5" />
+                  </g>
+                </svg>
+              </span>
+              <span class="pull-proxy-templates__label">{{ template.label }}</span>
+              <svg
+                v-if="form.templateKey === template.key"
+                class="pull-proxy-templates__check"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 12.5l4.4 4.4L19 7.6" />
+              </svg>
+            </button>
+          </div>
+        </a-form-item>
+
+        <!-- 编辑：源地址不可改 -->
+        <a-form-item v-if="form.editing" label="拉流地址">
+          <a-input :model-value="form.sourceUrl" readonly />
           <template #extra>
-            <div v-if="!form.editing" class="pull-proxy-form__templates">
-              <span class="subtle">常用模板：</span>
-              <a-link v-for="template in sourceTemplates" :key="template.label" @click="applyTemplate(template.value)">
-                {{ template.label }}
-              </a-link>
-            </div>
-            <span v-else class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</span>
+            <span class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</span>
           </template>
         </a-form-item>
 
-        <div class="pull-proxy-form__row">
+        <!-- 自定义：直接填完整地址 -->
+        <a-form-item v-else-if="form.templateKey === 'custom'" label="拉流地址">
+          <a-input v-model="form.sourceUrl" placeholder="rtsp://用户名:密码@192.168.1.64:554/..." allow-clear />
+          <template #extra>
+            <span class="subtle">填完整的 RTSP 地址；不确定格式可先选上面的厂家模板。</span>
+          </template>
+        </a-form-item>
+
+        <!-- 厂家模板：填 IP / 端口 / 账号，地址自动生成 -->
+        <template v-else>
+          <div class="pull-proxy-form__row pull-proxy-form__row--host">
+            <a-form-item label="设备 IP">
+              <a-input v-model="endpoint.ip" placeholder="192.168.1.64" />
+            </a-form-item>
+            <a-form-item label="端口">
+              <a-input-number v-model="endpoint.port" :min="1" :max="65535" hide-button placeholder="554" />
+            </a-form-item>
+            <a-form-item label="通道号">
+              <a-input-number v-model="endpoint.channel" :min="1" :max="64" />
+            </a-form-item>
+          </div>
+          <div class="pull-proxy-form__row">
+            <a-form-item label="用户名">
+              <a-input v-model="endpoint.username" placeholder="admin" />
+            </a-form-item>
+            <a-form-item label="密码">
+              <a-input-password v-model="endpoint.password" placeholder="设备登录密码" />
+            </a-form-item>
+          </div>
+          <a-form-item label="生成的拉流地址">
+            <a-input :model-value="builtSourceUrl" readonly placeholder="填写设备 IP 后自动生成">
+              <template #suffix>
+                <a-link v-if="builtSourceUrl" class="pull-proxy-form__copy" @click="copyText(builtSourceUrl)">复制</a-link>
+              </template>
+            </a-input>
+          </a-form-item>
+        </template>
+
+        <div v-if="form.editing" class="pull-proxy-form__row">
           <a-form-item label="应用名">
-            <a-input model-value="pull" disabled />
+            <a-input model-value="pull" readonly />
           </a-form-item>
           <a-form-item label="流 ID">
-            <a-input :model-value="generatedStream" disabled />
+            <a-input :model-value="generatedStream" readonly />
           </a-form-item>
         </div>
 
@@ -493,6 +702,9 @@ function changePageSize(size: number) {
           </a-form-item>
           <a-form-item label="超时时间（秒）">
             <a-input-number v-model="form.timeoutSec" :min="1" :max="60" />
+            <template #extra>
+              <span class="subtle">拉流握手超时，一般 10 秒够用</span>
+            </template>
           </a-form-item>
         </div>
 
@@ -502,11 +714,14 @@ function changePageSize(size: number) {
               <a-radio :value="0">TCP</a-radio>
               <a-radio :value="1">UDP</a-radio>
             </a-radio-group>
+            <template #extra>
+              <span class="subtle">跨网段或丢包多时选 TCP</span>
+            </template>
           </a-form-item>
           <a-form-item label="断线重试">
-            <a-input-number v-model="form.retryCount" :min="-1" :max="100" />
+            <a-select v-model="form.retryCount" :options="retryOptions" />
             <template #extra>
-              <span class="subtle">-1 表示无限重试</span>
+              <span class="subtle">相机掉线后自动重连的次数</span>
             </template>
           </a-form-item>
         </div>
@@ -621,6 +836,11 @@ function changePageSize(size: number) {
   flex: 1;
   min-height: 0;
 }
+
+/* 操作列四个入口并排，宽度卡在临界值时中文会被压成竖排（「地」/「址」各占一行） */
+.pull-proxy-panel__table :deep(.uvp-table-action) {
+  white-space: nowrap;
+}
 .pull-proxy-panel__pagination {
   display: flex;
   justify-content: flex-end;
@@ -634,23 +854,102 @@ function changePageSize(size: number) {
    ⛔ 不要自写 label 字号/颜色：基准页的标签是 14px/620，自写会退成 12px/400。 */
 .pull-proxy-form {
   display: block;
+
+  /* 弹窗内容较长（模板卡片 + 两组字段 + 开关），限高滚动避免撑破视口 */
+  max-height: 68vh;
+  padding: 2px;
+  overflow-y: auto;
 }
 .pull-proxy-form :deep(.arco-form-item) {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+}
+.pull-proxy-form :deep(.arco-form-item-extra) {
+  margin-top: 4px;
+  line-height: 1.45;
 }
 .pull-proxy-form__row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.pull-proxy-form__row--host {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
 .pull-proxy-form__row--three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-.pull-proxy-form__templates {
+.pull-proxy-form__copy {
+  font-size: 12px;
+}
+
+/* 厂家模板卡片：一行六张，图标在上、名称在下；选中态换品牌色边框 + 实心图标 */
+.pull-proxy-templates {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+}
+.pull-proxy-templates__card {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
+  flex-direction: column;
+  gap: 6px;
   align-items: center;
+  min-width: 0;
+  padding: 10px 4px 8px;
+  font: inherit;
+  cursor: pointer;
+  background: var(--uvp-search-control-bg);
+  border: 1px solid var(--uvp-search-secondary-btn-border);
+  border-radius: 10px;
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+.pull-proxy-templates__card:hover {
+  border-color: var(--tpl-brand);
+}
+.pull-proxy-templates__card.is-active {
+  background: var(--tpl-soft);
+  border-color: var(--tpl-brand);
+  box-shadow: 0 0 0 2px var(--tpl-soft);
+}
+.pull-proxy-templates__glyph {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  color: var(--tpl-brand);
+  background: var(--tpl-soft);
+  border-radius: 8px;
+}
+.pull-proxy-templates__card.is-active .pull-proxy-templates__glyph {
+  color: #ffffff;
+  background: var(--tpl-brand);
+}
+.pull-proxy-templates__glyph svg {
+  width: 18px;
+  height: 18px;
+}
+.pull-proxy-templates__label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--zlm-text-1);
+  white-space: nowrap;
+}
+.pull-proxy-templates__check {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 11px;
+  height: 11px;
+  color: var(--tpl-brand);
 }
 
 /* 输入框沿用 ZLM 各页统一的「搜索控件」外观（白底 / #dce6f2 边框 / 10px 圆角），
@@ -707,8 +1006,12 @@ function changePageSize(size: number) {
 }
 
 @media (width <= 900px) {
-  .pull-proxy-form__row {
+  .pull-proxy-form__row,
+  .pull-proxy-form__row--host {
     grid-template-columns: 1fr;
+  }
+  .pull-proxy-templates {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 </style>
