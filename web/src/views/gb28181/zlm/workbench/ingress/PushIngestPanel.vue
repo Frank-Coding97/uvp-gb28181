@@ -567,13 +567,15 @@ onBeforeUnmount(clearPollTimer);
       <a-button size="small" @click="refresh()">重新加载</a-button>
     </div>
 
+    <!-- scroll.x 必须 ≥ 各列 width 之和（170+430+140+120+80+80+80+150+380=1630）：
+         写小了 Arco 会按比例压列，操作列又被挤回去。 -->
     <a-table
       :data="rows"
       :loading="loading"
       :pagination="false"
       row-key="id"
       class="uvp-data-table push-ingest-panel__table"
-      :scroll="{ x: 1560, y: '100%' }"
+      :scroll="{ x: 1630, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="170">
@@ -664,7 +666,10 @@ onBeforeUnmount(clearPollTimer);
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="330" fixed="right">
+        <!-- 操作列要放下 5 个按钮（播放/停止/编辑/重置密钥/删除）：
+             单元格左右内边距吃掉 32px，「重置密钥」比其它多 26px，
+             330 只够 4 个，第 5 个会把文字挤成竖排。 -->
+        <a-table-column title="操作" :width="380" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <!-- 播放对只读用户也开放：这是「看对方推了什么」的唯一入口 -->

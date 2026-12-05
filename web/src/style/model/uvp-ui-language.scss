@@ -945,8 +945,13 @@ body[arco-theme="dark"] .zlm-node-form {
 }
 
 .uvp-data-table .uvp-table-action {
+  /* ⛔ 操作按钮的文案必须一行放得下：flex 子项默认可收缩，列宽差几十像素时
+     它会先把「播放」压成「播/放」两行 —— 看起来像排版坏了，其实是挤的。
+     这里固定不收缩 + 不换行，宽度不够时表现为溢出，一眼就能看出该加列宽。 */
+  flex: 0 0 auto;
   min-height: 28px;
   padding: 0 5px;
+  white-space: nowrap;
   border-radius: 7px;
 }
 
