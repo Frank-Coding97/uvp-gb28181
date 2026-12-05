@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "base_commit": "a962ddeffb6ffc9cd71d39422d5dfac70e6b9a81",
+  "patch_commit": "05317c17",
+  "targets": {
+    "linux-amd64": {
+      "files": {
+        "MediaServer": "d8b2077b94ed33004b7c332b98a2c3f243171b4a88387b376331ae1a10456da9",
+        "lib/libavcodec.so.60": "452b4d54990aa19e0f1ab007897377d6d3ebb4755003c521180f456990968f5f",
+        "lib/libavfilter.so.9": "c739262a0b9a5719c5eda152b155ea71d892656df192371a387fbfb0c7f158c8",
+        "lib/libavformat.so.60": "4f4fd5701dbf16917cf539a53b2d871d965d76da40c5c1d1406ba29072b8724d",
+        "lib/libavutil.so.58": "6c3477a8fe51ea6e00c1e9579dcc050201d6b971928fcc29e56a78a5e8be912a",
+        "lib/libpostproc.so.57": "1ce4d1e7963367276ff206d0caf37b634f36b42dd987d08c0b3244835b6fca1e",
+        "lib/libswresample.so.4": "56dc6168319fd75e9da547ab5ba193b8884be95f4e5b8c8b2477cf9a87205aed",
+        "lib/libswscale.so.7": "f21a254061a36dcafa30e676e38e11943648d962c7172edaafaa98054656fdd1"
+      }
+    },
+    "linux-arm64": {
+      "files": {
+        "MediaServer": "b0fe8fd5ba15135a6a79c3675b1ff1aec4541abc4c4bff0fd0be5f2f4aaabc2c",
+        "lib/libavcodec.so.60": "0b69c9335c2f04955e34cfc4b2787afd811e6a532253894dae24ae933af78620",
+        "lib/libavfilter.so.9": "95403ed89505ff8e80793fa55258f8f2b8cc79b3fdd3d68f803804d2b197f122",
+        "lib/libavformat.so.60": "4ea7681fa657f5f0c7b8d8ccb73c78cc4beca366b06f37de9d6733d4708c92c2",
+        "lib/libavutil.so.58": "6c936a328208ec77bb1356f68e35de1cfa10be15d6de7db8efd3492e5e27770e",
+        "lib/libpostproc.so.57": "dd7092be8a7b6cf8b209af4cdc27c0354bd5493bedd4b20881314d5056f6d693",
+        "lib/libswresample.so.4": "baa417920ef854ca8774469aa5c4ae8b3a32502b1d619bd3e76234452834b267",
+        "lib/libswscale.so.7": "442334c8693dc01374eec239342d7030a13a1986bf3e08f56116ad1fcda2ca89"
+      }
+    },
+    "windows-amd64": {
+      "files": {
+        "MediaServer.exe": "0cc9a121a97b372780799bf31099aa2cdf7cda6a84132fa6a59bc6ef4b914cab"
+      }
+    }
+  }
+}
