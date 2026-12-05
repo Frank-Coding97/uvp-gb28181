@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -30,6 +31,11 @@ const (
 	// PullProxyInfiniteRetry 与 ZLM 上游默认值一致：断线无限重试。
 	PullProxyInfiniteRetry = -1
 	PullProxyMaxRetryCount = 100
+	// pullProxyOnlineWait 是「重建后等首帧」的上限。ZLM 拉流是异步的，
+	// 通常 200~500ms 出流；等太久会把「点播放」拖成转圈。
+	pullProxyOnlineWait = 3 * time.Second
+	// pullProxyOnlinePollInterval 是等首帧时的轮询间隔。
+	pullProxyOnlinePollInterval = 120 * time.Millisecond
 )
 
 // PullProxyNodeSource 提供节点快照与媒体端口，用来校验目标节点和拼播放地址。
@@ -49,6 +55,11 @@ type PullProxyManager struct {
 	config   *repo.PullProxyRepo
 	nodes    PullProxyNodeSource
 	clock    func() time.Time
+	// streamLocks 让同一路流的「查状态 → 重建」串行执行。
+	// ⛔ 不串行会互相踩：前端点播放走 StartStream、播放器握手触发 hook 的
+	//    on_stream_not_found 走 Restore，两边各做一次「删 + 建」，
+	//    后一个的 remove 正好把前一个刚建好的流删掉 ⇒ 播放器 websocketError。
+	streamLocks sync.Map // map[string]*sync.Mutex
 }
 
 func NewPullProxyManager(
@@ -316,7 +327,7 @@ func (m *PullProxyManager) StopStream(ctx context.Context, id uint64) (*PullProx
 	return m.runtimeView(ctx, *row), nil
 }
 
-// StartStream 按配置把代理重新拉起来，供「停止」之后点播放时调用。
+// StartStream 保证这路流在跑，供「停止」之后点播放、或列表数据过期时调用。
 func (m *PullProxyManager) StartStream(ctx context.Context, id uint64) (*PullProxyView, error) {
 	if err := m.requireDependencies(); err != nil {
 		return nil, err
@@ -328,10 +339,65 @@ func (m *PullProxyManager) StartStream(ctx context.Context, id uint64) (*PullPro
 	if !row.Enabled {
 		return nil, NewValidationError(map[string]string{"enabled": "代理已停用，请先启用"})
 	}
-	if err := m.rebuildProxy(ctx, *row); err != nil {
+	return m.ensureRunning(ctx, *row)
+}
+
+// ensureRunning 让这路流处于可播状态：已经在跑就原样返回，确实没在跑才重建。
+//
+// ⛔⛔ 不能无条件 rebuild：列表里的「未拉流」可能是过期数据（流其实还活着），
+// 删掉重建会把正在看的人全部踢掉；播放器紧接着去握手，正好撞在重建窗口里，
+// 就报 websocketError（2026-12-05 实测踩过：日志里 rtsp 刚 regist=true
+// 立刻 regist=false，再靠 hook 的 on_stream_not_found 才重新拉起来）。
+func (m *PullProxyManager) ensureRunning(ctx context.Context, row gbmodels.GbZLMPullProxy) (*PullProxyView, error) {
+	unlock := m.lockStream(row.NodeID, row.App, row.Stream)
+	defer unlock()
+
+	if runningPullProxy(ctx, m, row) {
+		return m.runtimeView(ctx, row), nil
+	}
+	if err := m.rebuildProxy(ctx, row); err != nil {
 		return nil, err
 	}
-	return m.runtimeView(ctx, *row), nil
+	return m.waitOnline(ctx, row), nil
+}
+
+// waitOnline 给 ZLM 一点时间把首帧拉出来。
+//
+// 拉流是异步的：addStreamProxy 一返回就放播放器进来，握手常常赶在流就绪之前。
+// 等不到也不报错 —— 源站慢的情况交给播放器的「重试」，别把一次慢握手变成失败。
+func (m *PullProxyManager) waitOnline(ctx context.Context, row gbmodels.GbZLMPullProxy) *PullProxyView {
+	deadline := m.clock().Add(pullProxyOnlineWait)
+	for {
+		view := m.runtimeView(ctx, row)
+		if view.Online || !m.clock().Before(deadline) {
+			return view
+		}
+		select {
+		case <-ctx.Done():
+			return view
+		case <-time.After(pullProxyOnlinePollInterval):
+		}
+	}
+}
+
+// runningPullProxy 判断 ZLM 上这路流此刻是不是活的（代理对象在、且最近一次拉流成功）。
+// 只查运行态，不拼播放地址，hook 里调用也够轻。
+func runningPullProxy(ctx context.Context, m *PullProxyManager, row gbmodels.GbZLMPullProxy) bool {
+	probe := PullProxyView{NodeID: row.NodeID, App: row.App, Stream: row.Stream}
+	m.fillRuntime(ctx, &probe)
+	return probe.Present && probe.Online
+}
+
+// lockStream 把同一路流的运行态操作串起来（查状态 → 重建 必须是一个原子动作）。
+func (m *PullProxyManager) lockStream(nodeID int64, app, stream string) func() {
+	key := fmt.Sprintf("%d|%s|%s", nodeID, app, stream)
+	value, _ := m.streamLocks.LoadOrStore(key, &sync.Mutex{})
+	mu, ok := value.(*sync.Mutex)
+	if !ok {
+		return func() {}
+	}
+	mu.Lock()
+	return mu.Unlock
 }
 
 // pullProxyRow 取配置行；不存在时转成字段级错误。
@@ -480,6 +546,14 @@ func (m *PullProxyManager) Restore(ctx context.Context, nodeID int64, app, strea
 	}
 	if !row.Enabled {
 		return false, nil
+	}
+	unlock := m.lockStream(nodeID, app, stream)
+	defer unlock()
+	// ⛔ 代理对象在、最近一次拉流也成功 ⇒ 流是活的，这次 on_stream_not_found
+	// 只是某个协议（flv/hls/rtsp 各来一次）晚了一步。重建会把它删掉，
+	// 正在看的人立刻断流 —— 而且删完还得靠下一次 hook 才拉回来。
+	if runningPullProxy(ctx, m, *row) {
+		return true, nil
 	}
 	return true, m.rebuildProxy(ctx, *row)
 }

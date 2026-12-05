@@ -588,8 +588,9 @@ function openPlayer(record: PullProxyItem) {
     Message.warning("代理已停用，启用后才能播放。");
     return;
   }
-  if (!record.present) {
-    // 被「停止」过的代理配置还在、启用状态也没变，点播放就按配置重新拉起来
+  // 没拉起来、或者代理对象在但最近一次拉流失败（status != 0）都先让后端拉起。
+  // ⛔ 别直接开控制台：播放器只会停在等首帧，用户以为卡了。
+  if (!record.present || !record.online) {
     void restartAndPlay(record);
     return;
   }
@@ -598,14 +599,23 @@ function openPlayer(record: PullProxyItem) {
   playerSeq.value += 1;
 }
 
-/** 停止之后点播放：先让后端按配置重建代理，成功再开控制台。 */
+/** 停止之后点播放：先让后端把这路流拉起来，出流了再开控制台。 */
 async function restartAndPlay(record: PullProxyItem) {
   if (streamBusy.value !== null) return;
   streamBusy.value = { id: record.id, action: "start" };
   try {
     const response = await startPullProxyStream(record.id);
     if (response.code !== 0) throw new Error(response.message || "拉流失败");
-    player.record = record;
+    const started = response.data;
+    // ⛔ 后端已经等过首帧（最多 3 秒）。还没出流就开控制台，播放器握手必然失败，
+    //    用户看到的是「点播未完成 / websocketError」，比一句提示更难懂。
+    if (started && !started.online) {
+      Message.warning("拉流还没就绪，稍等一下再点播放。");
+      refresh();
+      return;
+    }
+    // 用后端刚返回的运行态开控制台：地址与状态都是此刻的，别用列表里的旧行
+    player.record = started ?? record;
     player.visible = true;
     playerSeq.value += 1;
   } catch (error) {

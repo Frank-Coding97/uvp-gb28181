@@ -413,3 +413,76 @@ func TestPullProxyStartStreamRejectsDisabledProxy(t *testing.T) {
 	require.ErrorAs(t, err, &validationErr)
 	require.Equal(t, management.CodeInvalidRequest, validationErr.Code)
 }
+
+// 流已经在跑时，点播放（StartStream）不许删+建。
+//
+// ⛔⛔ 列表里的「未拉流」可能是过期数据。无条件 rebuild 会把正在看的人全部踢掉，
+// 而播放器紧接着去握手，正好撞在重建窗口里 ⇒ websocketError（2026-12-05 实测）。
+func TestPullProxyStartStreamKeepsRunningProxy(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	executor.added = nil
+	executor.deleted = nil
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{Key: "__defaultVhost__/pull/" + created.Stream, Status: 0, StatusStr: "success",
+			Src: &zlm.ProxyMediaTuple{App: management.PullProxyApp, Stream: created.Stream}}},
+	}
+
+	view, err := manager.StartStream(ctx, created.ID)
+	require.NoError(t, err)
+	require.True(t, view.Online)
+	require.Empty(t, executor.deleted, "流活着时不许删代理")
+	require.Empty(t, executor.added, "流活着时不许重建")
+}
+
+// hook 的 on_stream_not_found 在流活着时同样不能重建。
+//
+// flv / hls / rtsp 每个协议各会来一次这个 hook，晚到的那次一旦重建，
+// 正在看的人立刻断流 —— 日志里 rtsp regist=true 紧跟 regist=false 就是这么来的。
+func TestPullProxyRestoreLeavesRunningStreamAlone(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	executor.added = nil
+	executor.deleted = nil
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{Key: "__defaultVhost__/pull/" + created.Stream, Status: 0,
+			Src: &zlm.ProxyMediaTuple{App: management.PullProxyApp, Stream: created.Stream}}},
+	}
+
+	handled, err := manager.Restore(ctx, 3, management.PullProxyApp, created.Stream)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Empty(t, executor.deleted)
+	require.Empty(t, executor.added)
+}
+
+// 代理对象还在但最近一次拉流失败（status != 0）时，Restore 必须重建，
+// 否则断掉的流永远等不到人拉。
+func TestPullProxyRestoreRebuildsDeadProxy(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	ctx := context.Background()
+	created, err := manager.Create(ctx, 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	executor.added = nil
+	executor.deleted = nil
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{Key: "__defaultVhost__/pull/" + created.Stream, Status: -1, StatusStr: "connect failed",
+			Src: &zlm.ProxyMediaTuple{App: management.PullProxyApp, Stream: created.Stream}}},
+	}
+
+	handled, err := manager.Restore(ctx, 3, management.PullProxyApp, created.Stream)
+	require.NoError(t, err)
+	require.True(t, handled)
+	require.Len(t, executor.deleted, 1, "死掉的代理要删掉才能重建")
+	require.Len(t, executor.added, 1)
+}
