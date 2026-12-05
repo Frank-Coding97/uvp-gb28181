@@ -581,6 +581,12 @@ func SetIngressSourcePolicy(policy gbhandler.IngressSourcePolicy) {
 	hookController.SetIngressSourcePolicy(policy)
 }
 
+// SetPushIngestAuthorizer 注入推流接入的密钥校验器。
+// 传 nil 会退回「普通推流一律放行」的旧行为。
+func SetPushIngestAuthorizer(authorizer gbhandler.PushIngestAuthorizer) {
+	hookController.SetPushIngestAuthorizer(authorizer)
+}
+
 func SetHookAuthResolver(resolver gbhandler.HookAuthNodeResolver) {
 	hookAuthenticator.SetResolver(resolver)
 }
@@ -1255,6 +1261,14 @@ func registerZLMManagementRoutes(zlm *gin.RouterGroup) {
 	zlm.POST("/pull-proxies/:id/stop", func(c *gin.Context) { currentZLMManagementController().StopPullProxyStream(c) })
 	zlm.POST("/pull-proxies/:id/start", func(c *gin.Context) { currentZLMManagementController().StartPullProxyStream(c) })
 	zlm.DELETE("/pull-proxies/:id", func(c *gin.Context) { currentZLMManagementController().DeletePullProxyConfig(c) })
+
+	// 推流接入：不创建 ZLM 对象，只登记密钥并下发固定推流地址。
+	// 与上面的 pull-proxies 并列，因为两者都是「接入管理」的业务面。
+	zlm.GET("/push-ingests", func(c *gin.Context) { currentZLMManagementController().PushIngestConfigs(c) })
+	zlm.POST("/push-ingests", func(c *gin.Context) { currentZLMManagementController().CreatePushIngestConfig(c) })
+	zlm.PUT("/push-ingests/:id", func(c *gin.Context) { currentZLMManagementController().UpdatePushIngestConfig(c) })
+	zlm.POST("/push-ingests/:id/reset", func(c *gin.Context) { currentZLMManagementController().ResetPushIngestSecret(c) })
+	zlm.DELETE("/push-ingests/:id", func(c *gin.Context) { currentZLMManagementController().DeletePushIngestConfig(c) })
 
 	zlm.GET("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().PullProxies(c) })
 	zlm.POST("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().CreatePullProxy(c) })

@@ -102,6 +102,8 @@ type ZLMManagementBundle struct {
 	// PullProxies 是「接入管理」的拉流代理业务面：跨节点汇总、配置持久化、
 	// 按需重拉。与 Proxies（ZLM 资源浏览器）是两套语义，不要合并。
 	PullProxies ZLMPullProxyAPI
+	// PushIngests 是「推流接入」业务面：不建 ZLM 对象，只登记密钥与地址。
+	PushIngests ZLMPushIngestAPI
 	FFmpeg      ZLMFFmpegAPI
 	RTP       ZLMRTPAPI
 	Recording ZLMRecordingAPI
@@ -484,5 +486,17 @@ type ZLMPullProxyAPI interface {
 	// StartStream 供停止之后点播放时按配置重新拉起。
 	StopStream(context.Context, uint64) (*management.PullProxyView, error)
 	StartStream(context.Context, uint64) (*management.PullProxyView, error)
+	Delete(context.Context, uint64) error
+}
+
+// ZLMPushIngestAPI 是「接入管理」的推流接入业务面。
+//
+// ⛔ 它和上面的 ZLMPullProxyAPI 不是一回事：拉流代理会创建 ZLM 对象，
+// 推流接入不创建任何对象，只登记密钥并下发固定地址。
+type ZLMPushIngestAPI interface {
+	List(context.Context, management.PushIngestListQuery) ([]management.PushIngestView, error)
+	Create(context.Context, uint64, management.PushIngestCreateInput) (*management.PushIngestView, error)
+	Update(context.Context, uint64, management.PushIngestPatch) (*management.PushIngestView, error)
+	ResetSecret(context.Context, uint64) (*management.PushIngestView, error)
 	Delete(context.Context, uint64) error
 }

@@ -3,10 +3,10 @@
   "meta": {
     "source_database": "uvp_gb28181",
     "source_server_version": "8.0.46",
-    "live_table_count": 119,
-    "included_table_count": 118,
+    "live_table_count": 120,
+    "included_table_count": 119,
     "excluded_table_count": 20,
-    "schema_fingerprint": "manual_edit_pull_proxy_name_2026_12_05",
+    "schema_fingerprint": "manual_add_gb_zlm_push_ingest_2026_12_05",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -16851,6 +16851,142 @@
       "foreign_keys": [],
       "checks": [],
       "seeded": false
+    },
+    {
+      "name": "gb_zlm_push_ingest",
+      "comment": "ZLM推流接入配置",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": null,
+          "extra": "auto_increment",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "node_id",
+          "type": "bigint",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "app",
+          "type": "varchar(64)",
+          "nullable": false,
+          "default": "live",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "stream",
+          "type": "varchar(128)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "name",
+          "type": "varchar(128)",
+          "nullable": false,
+          "default": "",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "secret",
+          "type": "varchar(64)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "enabled",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "1",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "created_by",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "created_at",
+          "type": "datetime(3)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime(3)",
+          "nullable": false,
+          "default": null,
+          "extra": "",
+          "comment": "",
+          "collation": null
+        }
+      ],
+      "primary_key": [
+        {
+          "name": "id",
+          "prefix": null
+        }
+      ],
+      "uniques": [
+        {
+          "name": "uk_gb_zlm_push_ingest_identity",
+          "columns": [
+            {
+              "name": "node_id",
+              "prefix": null
+            },
+            {
+              "name": "app",
+              "prefix": null
+            },
+            {
+              "name": "stream",
+              "prefix": null
+            }
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_gb_zlm_push_ingest_enabled",
+          "columns": [
+            {
+              "name": "node_id",
+              "prefix": null
+            },
+            {
+              "name": "enabled",
+              "prefix": null
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "meta_node",

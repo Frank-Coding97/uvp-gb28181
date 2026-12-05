@@ -31,6 +31,8 @@ type zlmManagementCoreRuntime struct {
 	// pullProxies 是「接入管理」的拉流代理业务面，同时供 hook 的
 	// 无人观看判定与按需重建使用。
 	pullProxies *gbzlmmanagement.PullProxyManager
+	// pushIngests 是「推流接入」业务面，同时供 hook 的 on_publish 校验密钥。
+	pushIngests *gbzlmmanagement.PushIngestManager
 }
 
 type zlmManagementBusinessRuntime struct {
@@ -83,14 +85,21 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 		gbzlmrepo.NewPullProxyRepo(app.DB()),
 		pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache},
 	)
+	pushIngests := gbzlmmanagement.NewPushIngestManager(
+		gbzlmrepo.NewPushIngestRepo(app.DB()),
+		pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache},
+	)
 	// hook 侧必须在核心装配时就有策略：无人观看回调和按需重建都走它。
 	// 传 nil 会让拉流代理退回「没人看就关、关了不会自己起来」的旧行为。
 	gbroutes.SetIngressSourcePolicy(pullProxies)
+	// 推流接入的密钥校验也必须在核心装配时就位：on_publish 是 ZLM 直接回调，
+	// 晚一步注入就会出现「地址已经发出去了但还没开始校验」的窗口。
+	gbroutes.SetPushIngestAuthorizer(pushIngests)
 
 	zlmManagementCore = &zlmManagementCoreRuntime{
 		registry: zlmRegistry, executor: executor,
 		runtime: runtime, ledger: ledger, restart: restart, overview: overview,
-		pullProxies: pullProxies,
+		pullProxies: pullProxies, pushIngests: pushIngests,
 		// No production allow-list source exists yet. An explicit empty set
 		// keeps FFmpeg listing available while create rejects every template
 		// instead of accepting arbitrary command text.
@@ -145,6 +154,7 @@ func clearZLMManagementController() {
 func teardownZLMManagementCore() {
 	clearZLMManagementController()
 	gbroutes.SetIngressSourcePolicy(nil)
+	gbroutes.SetPushIngestAuthorizer(nil)
 	gbroutes.SetRestartStartedNotifier(nil)
 	if zlmManagementCore != nil && zlmManagementCore.overview != nil {
 		zlmManagementCore.overview.Close()
@@ -211,6 +221,9 @@ func newZLMManagementBundle(core *zlmManagementCoreRuntime, business zlmManageme
 
 	if core.pullProxies != nil {
 		bundle.PullProxies = core.pullProxies
+	}
+	if core.pushIngests != nil {
+		bundle.PushIngests = core.pushIngests
 	}
 
 	if core.ledger != nil {

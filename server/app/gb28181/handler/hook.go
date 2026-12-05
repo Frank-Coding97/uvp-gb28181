@@ -186,6 +186,14 @@ type TalkPublishAuthorizer interface {
 	AuthorizeTalkPublish(context.Context, TalkPublishRequest) (bool, error)
 }
 
+// PushIngestAuthorizer 校验「推流接入」登记的固定密钥。
+//
+// configured=false 表示这路 app/stream 没有登记过 —— 调用方必须保持历史放行，
+// 否则升级当天所有既有推流会被一起挡掉。登记过但停用、密钥不匹配一律拒绝。
+type PushIngestAuthorizer interface {
+	AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (configured bool, allowed bool, err error)
+}
+
 type TalkStreamObserver interface {
 	ObserveTalkStream(context.Context, int64, string, string, bool) error
 }
@@ -262,6 +270,8 @@ type HookController struct {
 	talkAuthorizer                 TalkPublishAuthorizer
 	talkObserver                   TalkStreamObserver
 	talkMu                         sync.RWMutex
+	pushIngest                     PushIngestAuthorizer
+	pushIngestMu                   sync.RWMutex
 	playAuthorizer                 PlayAuthorizer
 	playResolver                   PlaybackMediaContextResolver
 	openAPIViewerBinder            OpenAPIViewerBinder
@@ -362,6 +372,20 @@ func (h *HookController) SetTalk(resolver NodeUUIDResolver, authorizer TalkPubli
 	h.talkResolver = resolver
 	h.talkAuthorizer = authorizer
 	h.talkObserver = observer
+}
+
+func (h *HookController) SetPushIngestAuthorizer(authorizer PushIngestAuthorizer) {
+	h.pushIngestMu.Lock()
+	defer h.pushIngestMu.Unlock()
+	h.pushIngest = authorizer
+}
+
+func (h *HookController) pushIngestAuthorizer() (PushIngestAuthorizer, NodeUUIDResolver) {
+	h.pushIngestMu.RLock()
+	defer h.pushIngestMu.RUnlock()
+	h.talkMu.RLock()
+	defer h.talkMu.RUnlock()
+	return h.pushIngest, h.talkResolver
 }
 
 func (h *HookController) SetPlayAuthorizer(authorizer PlayAuthorizer) {
@@ -873,6 +897,10 @@ func (h *HookController) OnPublish(c *gin.Context) {
 		return
 	}
 	if body.App != "talk" {
+		// 推流接入：登记过密钥的 app/stream 必须带对 key；没登记的保持历史放行。
+		if !h.authorizePushIngest(c, body) {
+			return
+		}
 		hookOK(c)
 		return
 	}
@@ -900,6 +928,42 @@ func (h *HookController) OnPublish(c *gin.Context) {
 		return
 	}
 	hookOK(c)
+}
+
+// authorizePushIngest 校验推流接入的固定密钥，返回 true 表示放行。
+//
+// 放行口径刻意保守：没登记过的流、节点无法识别、鉴权器未装配，一律沿用
+// 「普通推流放行」的历史行为 —— 这个改动只收紧「已经登记过的流」，
+// 不能顺手把升级前就在推的第三方推流全挡掉。
+func (h *HookController) authorizePushIngest(c *gin.Context, body onPublishBody) bool {
+	authorizer, resolver := h.pushIngestAuthorizer()
+	if authorizer == nil || resolver == nil || body.MediaServerID == "" {
+		return true
+	}
+	nodeID, ok := resolver.IDForUUID(body.MediaServerID)
+	if !ok {
+		return true
+	}
+	params, err := url.ParseQuery(strings.TrimPrefix(body.Params, "?"))
+	if err != nil {
+		hookDenied(c, "invalid publish parameters")
+		return false
+	}
+	configured, allowed, err := authorizer.AuthorizePublish(c.Request.Context(), nodeID, body.App, body.Stream, params.Get("key"))
+	if err != nil {
+		// 库里查不到就先拒绝：宁可这路推流失败，也不能在鉴权失效时放行。
+		hookLog(c).Warn("推流接入鉴权查询失败", zap.String("event", "hook.on_publish.push_ingest_failed"),
+			zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream), zap.Error(err))
+		hookDenied(c, "publish authorization unavailable")
+		return false
+	}
+	if !configured || allowed {
+		return true
+	}
+	hookLog(c).Info("推流接入密钥校验未通过", zap.String("event", "hook.on_publish.push_ingest_denied"),
+		zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream))
+	hookDenied(c, "publish key rejected")
+	return false
 }
 
 func (h *HookController) talkDependencies() (NodeUUIDResolver, TalkPublishAuthorizer, TalkStreamObserver) {

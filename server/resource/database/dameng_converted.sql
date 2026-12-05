@@ -1,7 +1,7 @@
 -- UVP-GB28181 达梦 DM8 release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_edit_pull_proxy_name_2026_12_05
+-- Schema fingerprint: manual_add_gb_zlm_push_ingest_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 -- 方言差异（由 profile 消化，阅读时注意）：
@@ -2183,6 +2183,24 @@ CREATE TABLE "gb_zlm_pull_proxy" (
 COMMENT ON TABLE "gb_zlm_pull_proxy" IS 'ZLM拉流代理配置';
 CREATE INDEX "gb_zlm_pull_proxy__idx_gb_zlm_pull_proxy_enabled" ON "gb_zlm_pull_proxy" ("node_id", "enabled");
 
+DROP TABLE IF EXISTS "gb_zlm_push_ingest";
+CREATE TABLE "gb_zlm_push_ingest" (
+  "id" BIGINT IDENTITY(1,1) NOT NULL,
+  "node_id" BIGINT NOT NULL,
+  "app" VARCHAR(192) NOT NULL DEFAULT 'live',
+  "stream" VARCHAR(384) NOT NULL,
+  "name" VARCHAR(384) NOT NULL DEFAULT '',
+  "secret" VARCHAR(192) NOT NULL,
+  "enabled" TINYINT NOT NULL DEFAULT 1,
+  "created_by" BIGINT NOT NULL DEFAULT 0,
+  "created_at" TIMESTAMP(3) NOT NULL,
+  "updated_at" TIMESTAMP(3) NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "gb_zlm_push_ingest__uk_gb_zlm_push_ingest_identity" UNIQUE ("node_id", "app", "stream")
+);
+COMMENT ON TABLE "gb_zlm_push_ingest" IS 'ZLM推流接入配置';
+CREATE INDEX "gb_zlm_push_ingest__idx_gb_zlm_push_ingest_enabled" ON "gb_zlm_push_ingest" ("node_id", "enabled");
+
 DROP TABLE IF EXISTS "meta_node";
 CREATE TABLE "meta_node" (
   "id" INT IDENTITY(1,1) NOT NULL,
@@ -3674,7 +3692,12 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (695, '启停拉流代理', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
 (696, '删除拉流代理配置', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '流媒体管理', '2026-12-05 11:00:00.000000', '2026-12-05 11:00:00.000000', NULL, 1),
 (697, '停止拉流代理', '/api/gb28181/zlm/pull-proxies/:id/stop', 'POST', '流媒体管理', '2026-12-05 14:30:00.000000', '2026-12-05 14:30:00.000000', NULL, 1),
-(698, '启动拉流代理', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '流媒体管理', '2026-12-05 14:30:00.000000', '2026-12-05 14:30:00.000000', NULL, 1);
+(698, '启动拉流代理', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '流媒体管理', '2026-12-05 14:30:00.000000', '2026-12-05 14:30:00.000000', NULL, 1),
+(699, '查看推流接入列表', '/api/gb28181/zlm/push-ingests', 'GET', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(700, '新增推流接入', '/api/gb28181/zlm/push-ingests', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(701, '编辑推流接入', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(702, '重置推流接入密钥', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1);
 SET IDENTITY_INSERT "sys_api" OFF;
 SET IDENTITY_INSERT "sys_casbin_rule" ON;
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
@@ -4225,7 +4248,12 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10367, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/enabled', 'POST', '*', '', ''),
 (10368, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id', 'DELETE', '*', '', ''),
 (10369, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/stop', 'POST', '*', '', ''),
-(10370, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '*', '', '');
+(10370, 'p', 'role_1', '/api/gb28181/zlm/pull-proxies/:id/start', 'POST', '*', '', ''),
+(10371, 'p', 'role_1', '/api/gb28181/zlm/push-ingests', 'GET', '*', '', ''),
+(10372, 'p', 'role_1', '/api/gb28181/zlm/push-ingests', 'POST', '*', '', ''),
+(10373, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '*', '', ''),
+(10374, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '*', '', ''),
+(10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', '');
 SET IDENTITY_INSERT "sys_casbin_rule" OFF;
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8615,7 +8643,12 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140622, 690),
 (140622, 691),
 (140418, 697),
-(140418, 698);
+(140418, 698),
+(140418, 699),
+(140418, 700),
+(140418, 701),
+(140418, 702),
+(140418, 703);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, 0, NULL, 0);
 SET IDENTITY_INSERT "sys_role" ON;

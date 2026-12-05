@@ -542,3 +542,8 @@
 {"id": 10368, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
 {"id": 10369, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id/stop", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
 {"id": 10370, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/pull-proxies/:id/start", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10371, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests", "v2": "GET", "v3": "*", "v4": "", "v5": ""}
+{"id": 10372, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10373, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id", "v2": "PUT", "v3": "*", "v4": "", "v5": ""}
+{"id": 10374, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id/reset", "v2": "POST", "v3": "*", "v4": "", "v5": ""}
+{"id": 10375, "ptype": "p", "v0": "role_1", "v1": "/api/gb28181/zlm/push-ingests/:id", "v2": "DELETE", "v3": "*", "v4": "", "v5": ""}
