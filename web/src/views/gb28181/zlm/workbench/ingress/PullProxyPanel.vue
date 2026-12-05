@@ -678,6 +678,11 @@ function noneReaderText(value: PullProxyNoneReader): string {
   return value === "ondemand" ? "按需拉流" : "常驻保流";
 }
 
+/** 运行列第二行：码率 · 观看数。列很窄，截断时靠 title 看全。 */
+function runSummary(record: PullProxyItem): string {
+  return record.present ? `${formatZLMByteRate(record.bytesSpeed)} · ${record.readerCount} 观看` : "当前无拉流";
+}
+
 function formatCreatedAt(value: number): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -794,13 +799,15 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1620, y: '100%' }"
+      :scroll="{ x: 1520, y: '100%' }"
     >
       <template #columns>
-        <a-table-column title="名称" :width="200">
+        <a-table-column title="名称" :width="150">
           <template #cell="{ record }">
-            <div class="pull-proxy-name" :class="{ 'is-empty': !record.name }">{{ record.name || "未命名" }}</div>
-            <code class="subtle">{{ record.stream }}</code>
+            <div class="pull-proxy-name" :class="{ 'is-empty': !record.name }" :title="record.name || '未命名'">
+              {{ record.name || "未命名" }}
+            </div>
+            <code class="subtle" :title="record.stream">{{ record.stream }}</code>
           </template>
         </a-table-column>
         <a-table-column title="拉流地址" :width="300" ellipsis tooltip>
@@ -850,12 +857,10 @@ onBeforeUnmount(clearPollTimer);
             />
           </template>
         </a-table-column>
-        <a-table-column title="运行" :width="170">
+        <a-table-column title="运行" :width="140">
           <template #cell="{ record }">
             <div>{{ record.present ? formatZLMDuration(record.liveSecs) : "—" }}</div>
-            <div class="subtle">
-              {{ record.present ? `${formatZLMByteRate(record.bytesSpeed)} · ${record.readerCount} 观看` : "当前无拉流" }}
-            </div>
+            <div class="subtle" :title="runSummary(record)">{{ runSummary(record) }}</div>
           </template>
         </a-table-column>
         <a-table-column title="创建时间" :width="150">
@@ -1115,6 +1120,15 @@ onBeforeUnmount(clearPollTimer);
 .pull-proxy-panel__pagination {
   display: flex;
   justify-content: flex-end;
+}
+
+/* 名称列的流 ID、状态/运行列的第二行都挂这个类。列宽收紧后必须能截断，
+   否则流 ID 会顶出格子把表格撑出横向滚动条（完整值挂在 title 上）。 */
+.pull-proxy-panel__table .subtle {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .subtle {
   font-size: var(--zlm-fs-caption);
