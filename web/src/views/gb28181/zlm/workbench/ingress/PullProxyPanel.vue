@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { Copy, Pencil, Plus, RefreshCw, Trash2, Video } from "lucide-vue-next";
+import { Copy, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 
 import {
   createPullProxy,
@@ -19,6 +19,7 @@ import type { MediaNodeCatalogNode } from "@/store/modules/media-workbench";
 import { hasPermission } from "@/hooks/usePermission";
 
 import { formatZLMByteRate, formatZLMDuration, zlmErrorPresentation } from "../../components/zlmFormatters";
+import PlayWindow from "../../../components/PlayWindow.vue";
 
 const props = withDefaults(
   defineProps<{
@@ -228,7 +229,7 @@ watch(
 onMounted(() => {
   void load();
   pollTimer = setInterval(() => {
-    if (props.active && !form.visible && !address.visible && !loading.value) void load();
+    if (props.active && !form.visible && !player.visible && !loading.value) void load();
   }, 8_000);
 });
 
@@ -511,13 +512,13 @@ async function confirmDelete() {
 }
 
 // ---------------------------------------------------------------------------
-// 播放地址
+// 播放
 // ---------------------------------------------------------------------------
 
-const address = reactive({ visible: false, record: null as PullProxyItem | null });
+const player = reactive({ visible: false, record: null as PullProxyItem | null });
 
 const addressItems = computed(() => {
-  const urls = address.record?.playbackUrls ?? {};
+  const urls = player.record?.playbackUrls ?? {};
   const labels: Record<string, string> = {
     httpFlv: "HTTP-FLV",
     wsFlv: "WS-FLV",
@@ -532,9 +533,54 @@ const addressItems = computed(() => {
     .filter((item): item is { key: string; label: string; url: string } => typeof item.url === "string" && item.url.length > 0);
 });
 
-function openAddress(record: PullProxyItem) {
-  address.record = record;
-  address.visible = true;
+/** 播放器吃哪条地址：https 页面下 http/ws 会被混合内容拦掉，得优先走 https 那两条。 */
+const playerUrl = computed(() => {
+  const urls = player.record?.playbackUrls ?? {};
+  const order =
+    window.location.protocol === "https:"
+      ? ["httpsFlv", "httpsHls", "wsFlv", "hls", "httpFlv"]
+      : ["wsFlv", "httpFlv", "hls", "httpsFlv", "httpsHls"];
+  for (const key of order) {
+    const url = urls[key as keyof typeof urls];
+    if (typeof url === "string" && url) return url;
+  }
+  return "";
+});
+
+/** 停用时代理已从节点移除，挂播放器只会白等首帧，直接不给播 */
+const playerBlocked = computed(() => Boolean(player.record && !player.record.enabled));
+
+/** 停用/没拉起来时给一句人话，别让播放器空转 */
+const playerHint = computed(() => {
+  const record = player.record;
+  if (!record) return "";
+  if (!record.enabled) return "代理已停用，启用后才能播放。";
+  if (!record.present) return "当前没有拉流，源地址可能不通或超时。";
+  return "";
+});
+
+function openPlayer(record: PullProxyItem) {
+  player.record = record;
+  player.visible = true;
+}
+
+function closePlayer() {
+  // 先清地址再关弹窗，PlayWindow 会因此卸载播放器、断掉媒体连接
+  player.record = null;
+  player.visible = false;
+}
+
+/** 点右上角 X 也要走 closePlayer，否则播放器连接会留着 */
+const playerVisible = computed({
+  get: () => player.visible,
+  set: (value: boolean) => {
+    if (value) player.visible = true;
+    else closePlayer();
+  }
+});
+
+function onPlayerError(message: string) {
+  Message.error(message || "播放失败，请检查节点在线状态与协议端口");
 }
 
 async function copyText(text: string) {
@@ -629,7 +675,7 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1500 }"
+      :scroll="{ x: 1500, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="流 ID" :width="170">
@@ -699,9 +745,9 @@ function changePageSize(size: number) {
         <a-table-column title="操作" :width="200" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
-              <a-link class="uvp-table-action uvp-table-action--view" @click="openAddress(record)">
-                <template #icon><Video :size="14" /></template>
-                <span>地址</span>
+              <a-link class="uvp-table-action uvp-table-action--view" @click="openPlayer(record)">
+                <template #icon><Play :size="14" /></template>
+                <span>播放</span>
               </a-link>
               <template v-if="canManage">
                 <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">
@@ -859,30 +905,48 @@ function changePageSize(size: number) {
       </template>
     </a-modal>
 
-    <!-- 播放地址 -->
+    <!-- 播放：简化版播放控制台，只保留画面 + 地址复制，不带云台/探针/录制 -->
     <a-modal
-      v-model:visible="address.visible"
-      title="播放地址"
-      :width="620"
+      v-model:visible="playerVisible"
+      title="播放"
+      :width="900"
+      :top="'3vh'"
       :footer="false"
       unmount-on-close
       modal-class="uvp-system-dialog"
     >
-      <div v-if="address.record" class="pull-proxy-address">
-        <div class="pull-proxy-address__head">
-          <strong>{{ address.record.stream }}</strong>
-          <span class="subtle">{{ address.record.nodeName }} · {{ noneReaderText(address.record.noneReader) }}</span>
+      <div v-if="player.record" class="pull-proxy-player">
+        <div class="pull-proxy-player__head">
+          <strong>{{ player.record.stream }}</strong>
+          <span class="subtle">
+            {{ player.record.nodeName || `#${player.record.nodeId}` }} ·
+            {{ noneReaderText(player.record.noneReader) }}
+          </span>
         </div>
-        <div v-if="addressItems.length === 0" class="pull-proxy-address__empty">
-          节点未返回可播放地址：请确认节点在线，且 ZLM 已开启对应协议端口。
+
+        <div class="pull-proxy-player__stage">
+          <PlayWindow
+            v-if="playerUrl && !playerBlocked"
+            :url="playerUrl"
+            :has-audio="player.record.enableAudio"
+            @error="onPlayerError"
+          />
+          <div v-else class="pull-proxy-player__empty">
+            {{ playerHint || "节点未返回可播放地址：请确认节点在线，且 ZLM 已开启对应协议端口。" }}
+          </div>
         </div>
-        <div v-for="item in addressItems" :key="item.key" class="pull-proxy-address__row">
-          <span class="pull-proxy-address__label">{{ item.label }}</span>
-          <code class="pull-proxy-address__url">{{ item.url }}</code>
-          <a-link class="uvp-table-action" @click="copyText(item.url)">
-            <template #icon><Copy :size="14" /></template>
-            <span>复制</span>
-          </a-link>
+
+        <p v-if="playerHint && playerUrl" class="pull-proxy-player__hint">{{ playerHint }}</p>
+
+        <div v-if="addressItems.length" class="pull-proxy-player__urls">
+          <div v-for="item in addressItems" :key="item.key" class="pull-proxy-address__row">
+            <span class="pull-proxy-address__label">{{ item.label }}</span>
+            <code class="pull-proxy-address__url">{{ item.url }}</code>
+            <a-link class="uvp-table-action" @click="copyText(item.url)">
+              <template #icon><Copy :size="14" /></template>
+              <span>复制</span>
+            </a-link>
+          </div>
         </div>
       </div>
     </a-modal>
@@ -915,6 +979,11 @@ function changePageSize(size: number) {
   gap: 10px;
   height: 100%;
   min-height: 0;
+
+  /* 百分比高度在 flex 链路上会有 1px 取整误差（panel scrollHeight 恒比 clientHeight 多 1），
+     不挡住的话内容区右侧就长出一条贯穿全高的竖向滚动条。
+     表体滚动交给 a-table 的 scroll.y，这里只负责裁掉那 1px。 */
+  overflow: hidden;
 }
 
 /* 筛选栏一律用 s-layout-search（控件 40px 高、浅底、10px 圆角、聚焦蓝边都在组件里），
@@ -1091,15 +1160,65 @@ function changePageSize(size: number) {
   border-color: var(--uvp-brand) !important;
   box-shadow: var(--uvp-search-control-focus-shadow) !important;
 }
-.pull-proxy-address {
+
+/* 播放弹窗：16:9 黑底画面 + 下方地址列表（简化版播放控制台，无云台/探针） */
+.pull-proxy-player {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.pull-proxy-address__head {
+.pull-proxy-player__head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.pull-proxy-player__stage {
+  box-sizing: border-box;
+  flex: none;
+  width: 100%;
+
+  /* 矮屏时不能只限 max-height：那会把 16:9 压成扁条。
+     按高度反推最大宽度，画面才会等比缩小并居中。 */
+  max-width: calc(48vh * 16 / 9);
+  max-height: 48vh;
+  aspect-ratio: 16 / 9;
+  margin: 0 auto;
+  overflow: hidden;
+  background: #000000;
+  border-radius: 10px;
+}
+.pull-proxy-player__stage > * {
+  width: 100%;
+  height: 100%;
+}
+.pull-proxy-player__empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 16px;
+  font-size: var(--zlm-fs-caption);
+  color: rgb(255 255 255 / 72%);
+  text-align: center;
+}
+.pull-proxy-player__hint {
+  margin: 0;
+  font-size: var(--zlm-fs-caption);
+  color: var(--zlm-warn-600);
+}
+.pull-proxy-player__urls {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+}
+
+/* 矮屏（笔记本 768 以下可视高度）地址区收窄，保证弹窗整体不顶出视口 */
+@media (height <= 700px) {
+  .pull-proxy-player__urls {
+    /* 112 = 4 行（行距 28）整好，避免切半行 */
+    max-height: 112px;
+  }
 }
 .pull-proxy-address__row {
   display: flex;
@@ -1117,14 +1236,6 @@ function changePageSize(size: number) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.pull-proxy-address__empty {
-  padding: 16px;
-  font-size: var(--zlm-fs-caption);
-  color: var(--zlm-text-3);
-  text-align: center;
-  background: var(--zlm-fill-2);
-  border-radius: var(--zlm-radius-md);
 }
 
 @media (width <= 900px) {
