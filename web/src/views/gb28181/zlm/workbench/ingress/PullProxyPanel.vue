@@ -915,7 +915,7 @@ onBeforeUnmount(clearPollTimer);
         </a-form-item>
 
         <!-- 第一行：厂家模板卡片（自定义排第一且默认选中） -->
-        <a-form-item v-if="!form.editing" label="设备厂家">
+        <a-form-item v-if="!form.editing" label="厂家模板">
           <div class="pull-proxy-templates">
             <button
               v-for="template in sourceTemplates"
