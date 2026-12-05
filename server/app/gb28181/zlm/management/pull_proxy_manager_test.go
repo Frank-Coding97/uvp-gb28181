@@ -243,3 +243,15 @@ func TestPullProxyListKeepsRowWhenNodeIsUnreachable(t *testing.T) {
 	require.False(t, views[0].Present)
 	require.False(t, views[0].Online)
 }
+
+func TestPullProxyCreateCanSaveWithoutPulling(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	disabled := false
+	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://192.168.1.10:554/later", TimeoutSec: 10, Enabled: &disabled,
+	})
+	require.NoError(t, err)
+	require.False(t, created.Enabled)
+	require.Empty(t, executor.added, "关闭启用时不应向 ZLM 发起拉流")
+	require.False(t, created.Present)
+}

@@ -21,22 +21,27 @@ const (
 //
 // SourceURL 含 RTSP 明文口令，json tag 故意为 "-"：
 // 对外一律返回脱敏摘要，只有创建/重建代理时才从库里取全量地址。
+//
+// ⛔⛔ 这些字段**故意不写 gorm 的 `default:` 标签**，默认值只保留在建表 SQL 里。
+// 原因：GORM 插入时对「带 default 标签」的字段会**无条件跳过零值**（Select 也救不回），
+// 于是「创建时就勾了停用」（enabled=false）会被数据库默认值改成 1 —— 配置与 ZLM 运行态
+// 从此不一致。默认值交给 DDL，写入值一律以 Go 结构体为准。
 type GbZLMPullProxy struct {
 	ID         uint64 `gorm:"primaryKey;column:id" json:"id"`
 	NodeID     int64  `gorm:"column:node_id;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:1;index:idx_gb_zlm_pull_proxy_enabled,priority:1" json:"nodeId"`
-	App        string `gorm:"column:app;size:64;not null;default:'pull';uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:2" json:"app"`
+	App        string `gorm:"column:app;size:64;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:2" json:"app"`
 	Stream     string `gorm:"column:stream;size:128;not null;uniqueIndex:uk_gb_zlm_pull_proxy_identity,priority:3" json:"stream"`
 	SourceURL  string `gorm:"column:source_url;size:1024;not null" json:"-"`
-	TimeoutSec int    `gorm:"column:timeout_sec;not null;default:10" json:"timeoutSec"`
+	TimeoutSec int    `gorm:"column:timeout_sec;not null" json:"timeoutSec"`
 	// RTPType 透传 ZLM rtp_type：0 = TCP，1 = UDP。
-	RTPType    int  `gorm:"column:rtp_type;not null;default:0" json:"rtpType"`
-	NoneReader string `gorm:"column:none_reader;size:16;not null;default:'keep'" json:"noneReader"`
+	RTPType    int  `gorm:"column:rtp_type;not null" json:"rtpType"`
+	NoneReader string `gorm:"column:none_reader;size:16;not null" json:"noneReader"`
 	// RetryCount 是断线重拉次数，-1 表示无限重试（ZLM 上游默认值）。
-	RetryCount  int       `gorm:"column:retry_count;not null;default:-1" json:"retryCount"`
-	EnableAudio bool      `gorm:"column:enable_audio;not null;default:0" json:"enableAudio"`
-	EnableMP4   bool      `gorm:"column:enable_mp4;not null;default:0" json:"enableMp4"`
-	Enabled     bool      `gorm:"column:enabled;not null;default:1;index:idx_gb_zlm_pull_proxy_enabled,priority:2" json:"enabled"`
-	CreatedBy   uint64    `gorm:"column:created_by;not null;default:0" json:"createdBy"`
+	RetryCount  int       `gorm:"column:retry_count;not null" json:"retryCount"`
+	EnableAudio bool      `gorm:"column:enable_audio;not null" json:"enableAudio"`
+	EnableMP4   bool      `gorm:"column:enable_mp4;not null" json:"enableMp4"`
+	Enabled     bool      `gorm:"column:enabled;not null;index:idx_gb_zlm_pull_proxy_enabled,priority:2" json:"enabled"`
+	CreatedBy   uint64    `gorm:"column:created_by;not null" json:"createdBy"`
 	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"createdAt"`
 	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`
 }

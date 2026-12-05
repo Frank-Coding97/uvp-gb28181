@@ -278,5 +278,7 @@ func (s pullProxyNodeSource) ServerConfig(ctx context.Context, nodeID int64) (no
 	if s.configs == nil {
 		return node.ServerConfig{}, errors.New("media server config cache is not configured")
 	}
-	return s.configs.Refresh(ctx, nodeID)
+	// 用 Get 而不是 Refresh：列表页每 8 秒刷一次，Refresh 会每轮都把每个节点
+	// 的 getServerConfig 打一遍。端口变更由现有 Invalidate（ZLM 重启/配置热更）覆盖。
+	return s.configs.Get(ctx, nodeID)
 }

@@ -70,10 +70,13 @@ type PullProxyCreateInput struct {
 	RetryCount  int    `json:"retryCount"`
 	EnableAudio bool   `json:"enableAudio"`
 	EnableMP4   bool   `json:"enableMp4"`
+	// Enabled 为空表示按默认值 true 处理：先建配置、暂不拉流时传 false。
+	Enabled *bool `json:"enabled"`
 }
 
 // PullProxyPatch 是可编辑字段。源地址与节点不可改：
 // 流 ID 是源地址的指纹，改地址等于换一路流，应当删除后重建。
+// ⛔ 启用状态不在这里：它要连带建/拆 ZLM 代理，走独立的 SetEnabled 接口。
 type PullProxyPatch struct {
 	TimeoutSec  int    `json:"timeoutSec"`
 	RTPType     int    `json:"rtpType"`
@@ -154,9 +157,16 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 		return nil, err
 	}
 
-	key, err := m.addProxy(ctx, in.NodeID, stream, in.SourceURL, normalized, in.EnableAudio, in.EnableMP4)
-	if err != nil {
-		return nil, err
+	enabled := true
+	if in.Enabled != nil {
+		enabled = *in.Enabled
+	}
+	var key string
+	if enabled {
+		key, err = m.addProxy(ctx, in.NodeID, stream, in.SourceURL, normalized, in.EnableAudio, in.EnableMP4)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	row := &gbmodels.GbZLMPullProxy{
@@ -170,20 +180,26 @@ func (m *PullProxyManager) Create(ctx context.Context, actorUserID uint64, in Pu
 		RetryCount:  normalized.RetryCount,
 		EnableAudio: in.EnableAudio,
 		EnableMP4:   in.EnableMP4,
-		Enabled:     true,
+		Enabled:     enabled,
 		CreatedBy:   actorUserID,
 	}
 	if err := m.config.Create(ctx, row); err != nil {
 		// ZLM 已经建好了代理，配置落库失败必须回滚，否则会出现
 		// 「ZLM 里有一条没人管、删不掉的流」。
-		m.deleteProxyBestEffort(ctx, in.NodeID, key)
+		if key != "" {
+			m.deleteProxyBestEffort(ctx, in.NodeID, key)
+		}
 		return nil, err
 	}
-	m.registerLedgerBestEffort(ctx, actorUserID, in.NodeID, key, stream, parsed, in.SourceURL)
+	if key != "" {
+		m.registerLedgerBestEffort(ctx, actorUserID, in.NodeID, key, stream, parsed, in.SourceURL)
+	}
 
 	view := m.viewFromRow(*row, mediaNode)
 	view.SourceURL = redactPullProxyURL(in.SourceURL)
-	view.Present, view.Online, view.StatusText = true, true, "created"
+	if enabled {
+		view.Present, view.Online, view.StatusText = true, true, "created"
+	}
 	view.PlaybackURLs = m.playbackURLs(ctx, in.NodeID, mediaNode, stream)
 	return &view, nil
 }
@@ -243,12 +259,9 @@ func (m *PullProxyManager) SetEnabled(ctx context.Context, id uint64, enabled bo
 		return nil, err
 	}
 	if enabled {
-		if !row.Enabled {
-			if err := m.rebuildProxy(ctx, *row); err != nil {
-				return nil, err
-			}
-		} else if err := m.rebuildProxy(ctx, *row); err != nil {
-			// 已启用但代理不在（节点重启、被按需回收）时同样重建。
+		// 已启用也重建：节点重启、按需回收后 ZLM 上可能已经没有代理对象，
+		// 点「启用」就是让配置与运行态重新对齐的最直接动作。
+		if err := m.rebuildProxy(ctx, *row); err != nil {
 			return nil, err
 		}
 	} else {
@@ -316,6 +329,13 @@ func (m *PullProxyManager) List(ctx context.Context, query PullProxyListQuery) (
 		runtimeByNode[row.NodeID] = index
 	}
 
+	// 端口配置按节点取一次：一页里同一节点可能有十几行，
+	// 每行都问一次节点 API 会把列表接口拖成秒级。
+	type nodePorts struct {
+		cfg node.ServerConfig
+		ok  bool
+	}
+	ports := make(map[int64]nodePorts, len(nodes))
 	views := make([]PullProxyView, 0, len(rows))
 	for _, row := range rows {
 		mediaNode := nodes[row.NodeID]
@@ -324,8 +344,14 @@ func (m *PullProxyManager) List(ctx context.Context, query PullProxyListQuery) (
 		if item, ok := runtimeByNode[row.NodeID][row.App+"/"+row.Stream]; ok {
 			applyProxyRuntime(&view, item)
 		}
-		if mediaNode != nil {
-			view.PlaybackURLs = m.playbackURLs(ctx, row.NodeID, mediaNode, row.Stream)
+		entry, seen := ports[row.NodeID]
+		if !seen {
+			cfg, err := m.nodes.ServerConfig(ctx, row.NodeID)
+			entry = nodePorts{cfg: cfg, ok: err == nil}
+			ports[row.NodeID] = entry
+		}
+		if mediaNode != nil && entry.ok {
+			view.PlaybackURLs = playurl.Build(mediaNode.EffectivePlaybackHost(), entry.cfg, PullProxyApp, row.Stream)
 		}
 		views = append(views, view)
 	}

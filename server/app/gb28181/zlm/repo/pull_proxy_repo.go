@@ -49,6 +49,9 @@ func (r *PullProxyRepo) Create(ctx context.Context, row *gbmodels.GbZLMPullProxy
 	now := r.currentTime()
 	row.CreatedAt = now
 	row.UpdatedAt = now
+	// ⛔ 这里必须用普通 Create：模型上刻意没有 gorm 的 `default:` 标签，
+	// 零值（如 enabled=false）才能如实写库。若将来给模型补 default 标签，
+	// GORM 会跳过零值并让数据库默认值生效，表现为「建了停用却变成启用」。
 	if err := r.db.WithContext(ctx).Create(row).Error; err != nil {
 		if isDuplicateKey(err) {
 			return ErrPullProxyConflict

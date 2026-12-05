@@ -127,7 +127,8 @@ const form = reactive({
   noneReader: "keep" as PullProxyNoneReader,
   retryCount: -1,
   enableAudio: false,
-  enableMp4: false
+  enableMp4: false,
+  enabled: true
 });
 
 const formTitle = computed(() => (form.editing ? "编辑拉流代理" : "创建拉流代理"));
@@ -144,6 +145,7 @@ function openCreate() {
   form.retryCount = -1;
   form.enableAudio = false;
   form.enableMp4 = false;
+  form.enabled = true;
   form.visible = true;
 }
 
@@ -157,6 +159,7 @@ function openEdit(record: PullProxyItem) {
   form.retryCount = record.retryCount;
   form.enableAudio = record.enableAudio;
   form.enableMp4 = record.enableMp4;
+  form.enabled = record.enabled;
   form.visible = true;
 }
 
@@ -203,7 +206,8 @@ async function submitForm() {
         noneReader: form.noneReader,
         retryCount: form.retryCount,
         enableAudio: form.enableAudio,
-        enableMp4: form.enableMp4
+        enableMp4: form.enableMp4,
+        enabled: form.enabled
       });
       if (response.code !== 0 || !response.data) throw new Error(response.message || "创建失败");
       Message.success(`代理已创建：${response.data.stream}`);
@@ -471,6 +475,9 @@ function changePageSize(size: number) {
             </a-link>
           </div>
           <div v-else class="subtle">源地址与流 ID 不可修改；要换地址请删除后重建。</div>
+          <div v-if="form.editing" class="subtle">
+            修改超时、传输模式、无人观看或音频/录制会重建代理，正在观看的播放器会短暂断开。
+          </div>
         </div>
 
         <div class="pull-proxy-form__row">
@@ -520,7 +527,12 @@ function changePageSize(size: number) {
           </a-radio-group>
         </div>
 
-        <div class="pull-proxy-form__row">
+        <div class="pull-proxy-form__row pull-proxy-form__row--three">
+          <div class="pull-proxy-form__field pull-proxy-form__switch">
+            <label>启用</label>
+            <a-switch v-model="form.enabled" :disabled="Boolean(form.editing)" />
+            <div v-if="!form.editing" class="subtle">关闭则只保存配置</div>
+          </div>
           <div class="pull-proxy-form__field pull-proxy-form__switch">
             <label>开启音频</label>
             <a-switch v-model="form.enableAudio" />
@@ -528,7 +540,7 @@ function changePageSize(size: number) {
           <div class="pull-proxy-form__field pull-proxy-form__switch">
             <label>开启录制</label>
             <a-switch v-model="form.enableMp4" />
-            <div class="subtle">ZLM 本地 MP4，不是平台云端录像</div>
+            <div class="subtle">ZLM 本地 MP4，非云端录像</div>
           </div>
         </div>
       </div>
@@ -658,6 +670,9 @@ function changePageSize(size: number) {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+.pull-proxy-form__row--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .pull-proxy-form__field {
   display: flex;

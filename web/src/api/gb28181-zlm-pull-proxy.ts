@@ -62,6 +62,8 @@ export interface PullProxyCreateRequest {
   retryCount?: number;
   enableAudio?: boolean;
   enableMp4?: boolean;
+  /** 默认 true。传 false 表示先建配置、暂不拉流。 */
+  enabled?: boolean;
 }
 
 /** 可编辑项。节点与源地址不可改（流 ID 是地址指纹，改地址等于换一路流）。 */
