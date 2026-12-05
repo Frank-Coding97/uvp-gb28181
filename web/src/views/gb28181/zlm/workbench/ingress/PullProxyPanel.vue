@@ -171,7 +171,8 @@ const form = reactive({
   sourceUrl: "",
   timeoutSec: 10,
   rtpType: 0,
-  noneReader: "keep" as PullProxyNoneReader,
+  /** 新建默认按需拉流：没人看就关，下次有人看再拉，省带宽也省节点资源 */
+  noneReader: "ondemand" as PullProxyNoneReader,
   retryCount: -1,
   enableAudio: false,
   enableMp4: false
@@ -229,7 +230,7 @@ function openCreate() {
   form.sourceUrl = "";
   form.timeoutSec = 10;
   form.rtpType = 0;
-  form.noneReader = "keep";
+  form.noneReader = "ondemand";
   form.retryCount = -1;
   form.enableAudio = false;
   form.enableMp4 = false;
