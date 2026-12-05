@@ -80,7 +80,15 @@ type SourceView = "devices" | "administrative" | "department" | "business" | "fa
 const sourceView = ref<SourceView>();
 const sourceTreeRef = ref<{ openFavoriteDialogForChannels?: (channels: ChannelVO[]) => void } | null>(null);
 /** 推拉流列表的刷新入口：树组件的刷新按钮在流视图下转发到这里。 */
-const ingressSourceRef = ref<{ refresh?: () => void } | null>(null);
+const ingressSourceRef = ref<{
+  refresh?: () => void;
+  toggleFilters?: () => void;
+  playableStreams?: () => IngressStreamSource[];
+} | null>(null);
+/** 左侧树当前停在「推拉流」页签 —— 「播放全部」的语义随它变。 */
+const streamsTabActive = ref(false);
+/** 流列表回传的统计/筛选状态 —— 画在树的标题行里，跟其它页签同一位置。 */
+const streamStats = ref({ online: 0, offline: 0, hasFilters: false, filtersOpen: false });
 const pollingDraft = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingSettings = reactive({ enabled: false, intervalSeconds: 30, skipOffline: true });
 const pollingChannels = ref<ChannelVO[]>([]);
@@ -384,7 +392,13 @@ function stopAll() {
 }
 
 async function playAll() {
-  if (!canStartPlayback.value || !canViewDevices.value || playAllLoading.value) return;
+  if (playAllLoading.value) return;
+  // 站在「推拉流」页签上时，用户要铺满墙的是流，不是国标通道
+  if (streamsTabActive.value) {
+    await playAllStreams();
+    return;
+  }
+  if (!canStartPlayback.value || !canViewDevices.value) return;
   const token = playAllToken + 1;
   playAllToken = token;
   stopPolling();
@@ -408,6 +422,41 @@ async function playAll() {
     );
   } catch (reason: any) {
     if (token === playAllToken) Message.error(reason?.message || "加载在线通道失败");
+  } finally {
+    playAllLoading.value = false;
+  }
+}
+
+/**
+ * 把列表里可播的流按顺序铺满当前布局。
+ *
+ * 拉流代理报「离线」只代表此刻没在拉，点播能把它拉起来，所以照样铺；
+ * 推流接入没在推就是真没有，列表那边已经筛掉了。拉不起来的流自己会落到错误格子里。
+ */
+async function playAllStreams() {
+  if (!canUseIngressStreams.value) return;
+  const token = playAllToken + 1;
+  playAllToken = token;
+  stopPolling();
+  playAllLoading.value = true;
+  try {
+    const streams = ingressSourceRef.value?.playableStreams?.() ?? [];
+    if (token !== playAllToken) return;
+    slots.forEach(resetSlot);
+    focusedIndex.value = null;
+    const batch = streams.slice(0, layout.value);
+    if (!batch.length) {
+      Message.info("当前列表里没有可播放的推拉流");
+      return;
+    }
+    await Promise.all(
+      batch.map((stream, index) => {
+        const slot = slots[index];
+        slot.channel = null;
+        slot.stream = stream;
+        return playSlot(slot);
+      })
+    );
   } finally {
     playAllLoading.value = false;
   }
@@ -675,6 +724,10 @@ function refreshStreams() {
   ingressSourceRef.value?.refresh?.();
 }
 
+function toggleStreamFilters() {
+  ingressSourceRef.value?.toggleFilters?.();
+}
+
 function reportClientPlaybackFact(slot: PlaybackSlot, fact: PlaybackClientFact) {
   const result = slot.result;
   if (!result?.lifecycleId || !result.clientFeedbackToken) return;
@@ -700,13 +753,21 @@ onBeforeUnmount(() => {
         v-model:view="sourceView"
         :used-channel-ids="usedChannelIds"
         :show-streams="canUseIngressStreams"
+        :streams-stats="streamStats"
+        @update:streams-active="streamsTabActive = $event"
         @select="assignChannel"
         @select-group="playFavoriteGroup"
         @favorite-saved="handleFavoriteSaved"
         @refresh-streams="refreshStreams"
+        @toggle-stream-filters="toggleStreamFilters"
       >
         <template #streams>
-          <IngressSourceList ref="ingressSourceRef" :used-stream-keys="usedStreamKeys" @select="assignStream" />
+          <IngressSourceList
+            ref="ingressSourceRef"
+            :used-stream-keys="usedStreamKeys"
+            @select="assignStream"
+            @stats="streamStats = $event"
+          />
         </template>
       </ChannelSourceTree>
       <BasicPtzPanel v-if="canRenderPtz" :channel="focusedSlot?.channel || null" @action-change="handlePtzActionChange" />
@@ -750,7 +811,7 @@ onBeforeUnmount(() => {
             data-test="play-all"
             :disabled="playAllLoading || pollingSaving"
             :aria-label="playAllLoading ? '正在播放全部' : '播放全部'"
-            :title="playAllLoading ? '正在加载在线通道' : '播放全部'"
+            :title="playAllLoading ? '正在加载可播放画面' : streamsTabActive ? '播放全部推拉流' : '播放全部'"
             @click="playAll"
           >
             <RefreshCw v-if="playAllLoading" :size="17" class="spin" aria-hidden="true" /><Play
@@ -986,7 +1047,12 @@ onBeforeUnmount(() => {
   overflow: hidden;
   border-right: 1px solid var(--zlm-border);
 }
-.source-panel:has(> .playback-source-tree > .tree-pagination) {
+
+/* 底部分页条自己就是分隔线：有它就别再留 12px 空隙。
+   ⛔ 推拉流的分页条在列表组件内部（`> .ingress-source > ...`），只认 `.tree-pagination`
+   会漏掉它 —— 表现就是流页签下面多出一条 12px 白缝、面板比设备树矮一截。 */
+.source-panel:has(> .playback-source-tree > .tree-pagination),
+.source-panel:has(> .playback-source-tree .ingress-source-pagination) {
   row-gap: 0;
 }
 .text-action {

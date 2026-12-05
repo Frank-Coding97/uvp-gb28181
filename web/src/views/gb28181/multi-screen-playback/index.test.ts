@@ -26,7 +26,7 @@ const account = vi.hoisted(() => ({ permissions: ["*:*:*"] as string[] }));
 /** 菜单树：`/media/ingress` 在不在，决定左侧有没有「推拉流」页签。 */
 const routeStore = vi.hoisted(() => ({ routeList: [] as Array<{ path: string }> }));
 const pullProxyApi = vi.hoisted(() => ({ startPullProxyStream: vi.fn() }));
-const ingressList = vi.hoisted(() => ({ refreshed: 0 }));
+const ingressList = vi.hoisted(() => ({ refreshed: 0, filterToggles: 0 }));
 
 vi.mock("../device-mgmt/api", () => api);
 vi.mock("@/api/gb28181", () => playback);
@@ -38,9 +38,57 @@ vi.mock("./IngressSourceList.vue", () => ({
   default: {
     name: "IngressSourceList",
     props: ["usedStreamKeys"],
-    emits: ["select"],
+    emits: ["select", "stats"],
     setup(_props: unknown, { expose }: { expose: (value: unknown) => void }) {
-      expose({ refresh: () => (ingressList.refreshed += 1) });
+      expose({
+        refresh: () => (ingressList.refreshed += 1),
+        toggleFilters: () => (ingressList.filterToggles += 1),
+        // 「播放全部」在流页签下就吃这份顺序
+        playableStreams: () => [
+          {
+            kind: "pull",
+            id: 11,
+            name: "大门拉流",
+            app: "pull",
+            stream: "gate",
+            nodeId: 7,
+            nodeName: "zlm-220",
+            enableAudio: true,
+            enabled: true,
+            online: true,
+            present: true,
+            playbackUrls: { wsFlv: "ws://zlm/pull/gate.live.flv" }
+          },
+          {
+            kind: "push",
+            id: 21,
+            name: "OBS 推流",
+            app: "live",
+            stream: "obs",
+            nodeId: 8,
+            nodeName: "zlm-b",
+            enableAudio: false,
+            enabled: true,
+            online: true,
+            playbackUrls: { wsFlv: "ws://zlm/live/obs.live.flv" }
+          },
+          {
+            // 拉流代理报离线只是「此刻没在拉」，播放全部要现场把它拉起来
+            kind: "pull",
+            id: 13,
+            name: "离线拉流",
+            app: "pull",
+            stream: "warehouse",
+            nodeId: 7,
+            nodeName: "zlm-220",
+            enableAudio: false,
+            enabled: true,
+            online: false,
+            present: false,
+            playbackUrls: { wsFlv: "ws://zlm/pull/warehouse.live.flv" }
+          }
+        ]
+      });
       return {};
     },
     template: `
@@ -76,7 +124,7 @@ vi.mock("../components/channel-tree/ChannelSourceTree.vue", () => ({
   default: {
     name: "ChannelSourceTree",
     props: ["usedChannelIds", "view", "showStreams"],
-    emits: ["select", "selectGroup", "favoriteSaved", "refreshStreams"],
+    emits: ["select", "selectGroup", "favoriteSaved", "refreshStreams", "update:streamsActive"],
     setup(_props: unknown, { expose }: { expose: (value: unknown) => void }) {
       expose({
         openFavoriteDialogForChannels: (channels: ChannelVO[]) => {
@@ -99,6 +147,8 @@ vi.mock("../components/channel-tree/ChannelSourceTree.vue", () => ({
                 })">重点通道</button>
                 <button data-test="favorite-saved" @click="$emit('favoriteSaved', '重点设备', 1, 0)">收藏成功</button>
                 <button data-test="tree-refresh-streams" @click="$emit('refreshStreams')">刷新流</button>
+                <button data-test="tree-enter-streams" @click="$emit('update:streamsActive', true)">进推拉流</button>
+                <button data-test="tree-leave-streams" @click="$emit('update:streamsActive', false)">回目录</button>
                 <span v-if="favoriteDialog.opened" data-test="favorite-dialog-opened" />
                 <slot name="streams" />
             </div>
@@ -930,6 +980,51 @@ describe("multi-screen playback page", () => {
 
     expect(pullProxyApi.startPullProxyStream).toHaveBeenCalledWith(12);
     expect(wrapper.get(".mock-play-window").attributes("data-url")).toBe("ws://zlm/pull/warehouse.live.flv");
+    wrapper.unmount();
+  });
+
+  it("fills the wall with online streams while the streams tab is active", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=tree-enter-streams]").trigger("click");
+    await wrapper.get("[data-test=play-all]").trigger("click");
+    await flushPromises();
+
+    // ⛔ 站在推拉流页签上，用户要铺的是流：不该去拉国标通道列表、也不该发点播
+    expect(api.listChannels).not.toHaveBeenCalled();
+    expect(playback.startPlay).not.toHaveBeenCalled();
+    expect(wrapper.findAll("[data-test=screen-slot]")[0].text()).toContain("大门拉流");
+    expect(wrapper.findAll("[data-test=screen-slot]")[1].text()).toContain("OBS 推流");
+
+    // 回到目录页签，语义立刻变回国标通道
+    await wrapper.get("[data-test=tree-leave-streams]").trigger("click");
+    api.listChannels.mockResolvedValue({
+      code: 0,
+      data: {
+        list: [{ id: 11, channelId: "channel-1", deviceId: "device-1", name: "东门", status: 1, audioEnabled: false }],
+        total: 1,
+        page: 1,
+        pageSize: 200
+      }
+    });
+    await wrapper.get("[data-test=play-all]").trigger("click");
+    await flushPromises();
+    expect(api.listChannels).toHaveBeenCalled();
+    expect(wrapper.findAll("[data-test=screen-slot]")[0].text()).toContain("东门");
+    wrapper.unmount();
+  });
+
+  it("pulls an offline pull proxy up when playing all streams", async () => {
+    const wrapper = mount(MultiScreenPlayback);
+    await flushPromises();
+
+    await wrapper.get("[data-test=tree-enter-streams]").trigger("click");
+    await wrapper.get("[data-test=play-all]").trigger("click");
+    await flushPromises();
+
+    // ⛔ 离线只是「没在拉」，不是「拉不了」：播放全部要现场拉起，不能直接跳过
+    expect(pullProxyApi.startPullProxyStream).toHaveBeenCalledWith(13);
     wrapper.unmount();
   });
 
