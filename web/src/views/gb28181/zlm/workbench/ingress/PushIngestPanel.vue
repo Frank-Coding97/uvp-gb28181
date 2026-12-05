@@ -521,9 +521,6 @@ onBeforeUnmount(clearPollTimer);
     </div>
 
     <a-modal v-model:visible="form.visible" title="新增推流地址" :width="640" unmount-on-close modal-class="uvp-system-dialog">
-      <a-alert type="info" class="push-ingest-hint">
-        推流接入不需要在媒体服务器上创建任何东西：ZLM 本来就在监听推流端口，这里只是把地址和密钥发给你。
-      </a-alert>
       <a-form :model="form" layout="vertical">
         <a-form-item label="节点" required extra="地址里的 IP 与端口取自这个节点。">
           <a-select v-model="form.nodeId" placeholder="选择节点" :options="nodeOptions" />
@@ -688,10 +685,6 @@ onBeforeUnmount(clearPollTimer);
   color: var(--zlm-danger);
   background: var(--zlm-danger-soft);
   border-radius: 8px;
-}
-
-.push-ingest-hint {
-  margin-bottom: 12px;
 }
 
 .push-ingest-form-grid {
