@@ -119,12 +119,15 @@ func bindActionRequest(q *gatewayRequest) error {
 }
 
 var actionPatterns = map[string]*regexp.Regexp{
-	"deviceId":       regexp.MustCompile(`^[0-9]{20}$`),
-	"channelId":      regexp.MustCompile(`^[0-9]{20}$`),
-	"presetId":       regexp.MustCompile(`^[0-9]{1,3}$`),
-	"fileId":         regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
-	"alarmId":        regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
-	"snapshotId":     regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
+	"deviceId":   regexp.MustCompile(`^[0-9]{20}$`),
+	"channelId":  regexp.MustCompile(`^[0-9]{20}$`),
+	"presetId":   regexp.MustCompile(`^[0-9]{1,3}$`),
+	"fileId":     regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
+	"alarmId":    regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
+	"snapshotId": regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
+	// 接入管理的资源标识是平台自增主键，对外按字符串传；与 fileId 同形，
+	// 但不许出现前导零，也不许是 0。
+	"id":             regexp.MustCompile(`^[1-9][0-9]{0,19}$`),
 	"subscriptionId": regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`),
 	"fileName":       regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`),
 }

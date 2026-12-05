@@ -108,7 +108,7 @@ func targetSchema(name string) map[string]any {
 		return map[string]any{"type": "string", "pattern": "^[0-9]{1,3}$"}
 	case "trackId":
 		return map[string]any{"type": "integer", "minimum": 0, "maximum": 255}
-	case "snapshotId", "alarmId", "fileId":
+	case "snapshotId", "alarmId", "fileId", "id":
 		return map[string]any{"type": "string", "pattern": "^[1-9][0-9]{0,19}$"}
 	case "subscriptionId":
 		return map[string]any{"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}

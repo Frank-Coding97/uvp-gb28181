@@ -51,6 +51,7 @@ import (
 	"uvplatform.com/uvp-gb28181/app/gb28181/videoshare"
 	gbzlm "uvplatform.com/uvp-gb28181/app/gb28181/zlm"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/heartbeat"
+	gbzlmmanagement "uvplatform.com/uvp-gb28181/app/gb28181/zlm/management"
 	"uvplatform.com/uvp-gb28181/app/gb28181/zlm/node"
 	gbzlmprobe "uvplatform.com/uvp-gb28181/app/gb28181/zlm/probe"
 	gbzlmrepo "uvplatform.com/uvp-gb28181/app/gb28181/zlm/repo"
@@ -1358,6 +1359,28 @@ func startSIPDependenciesWithFactory(cfg gbconfig.Config, authority *processauth
 		openapiadapters.NewDeviceConfigAdapterRegistrations(openapideviceconfig.New(deviceDB, newPTZService))...)
 	openAPIAdapterRegistrations = append(openAPIAdapterRegistrations, openapideviceupgrade.NewDispatcher(deviceDB, newFirmwareUpgradeService).Registrations()...)
 	openAPIAdapterRegistrations = append(openAPIAdapterRegistrations, openapirecording.NewAdapterRegistrations(openAPIRecordings)...)
+	// 接入管理（推拉流）：manager 用取值函数而不是直接抓指针 —— SIP 重载会
+	// 重建 zlmManagementCore，抓旧指针的 adapter 重载后全部打空。
+	openAPIIngress := newOpenAPIIngressService(
+		func() *gorm.DB { return app.DB() },
+		func() *gbzlmmanagement.PullProxyManager {
+			if zlmManagementCore == nil {
+				return nil
+			}
+			return zlmManagementCore.pullProxies
+		},
+		func() *gbzlmmanagement.PushIngestManager {
+			if zlmManagementCore == nil {
+				return nil
+			}
+			return zlmManagementCore.pushIngests
+		},
+		func() gbzlmmanagement.PullProxyNodeSource {
+			return pullProxyNodeSource{registry: zlmRegistry, configs: zlmServerConfigCache}
+		},
+	)
+	openAPIAdapterRegistrations = append(openAPIAdapterRegistrations,
+		openapiadapters.NewIngressAdapterRegistrations(openAPIIngress, openAPIIngress)...)
 	openAPIVoice := openapivoice.NewDispatcher(openapivoice.NewGormTargetResolver(deviceDB), talkSvc)
 	openAPIAdapterRegistrations = append(openAPIAdapterRegistrations, openapivoice.NewAdapterRegistrations(openAPIVoice)...)
 	// 图像库（读列表、取图、批量删图）只依赖**库行 + 磁盘目录**：设备离线、

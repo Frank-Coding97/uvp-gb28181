@@ -32,11 +32,13 @@ x-uvp-signature-contract:
     - fileId
     - fileName
     - from
+    - id
     - keyword
     - manufacturer
     - metadataState
     - method
     - model
+    - nodeId
     - operationId
     - order
     - page
@@ -51,6 +53,7 @@ x-uvp-signature-contract:
     - sourceCode
     - startDate
     - startTime
+    - state
     - status
     - streamTransport
     - subscriptionId
@@ -14844,6 +14847,2741 @@ paths:
           description: Service unavailable
           headers: *a216
           content: *a217
+  /openapi/v1/ingress/pull/list:
+    get:
+      operationId: ingressPullList
+      summary: 拉流代理列表
+      description: 分页查询当前客户端部门范围内可见的拉流代理配置，并附上各节点实时运行态。state 是运行态筛选（all/online/offline/disabled），无法下推到 SQL，因此按全量取回后在内存里过滤。节点不可达只影响该节点行的在线标记，不会让整页失败。
+      x-uvp-scope: ingress:pull:list
+      x-uvp-risk: read
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - $ref: '#/components/parameters/Keyword'
+      - $ref: '#/components/parameters/IngressNodeId'
+      - $ref: '#/components/parameters/IngressState'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 拉流代理分页结果
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPullPage'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  items:
+                  - id: '1'
+                    name: 门店入口
+                    nodeId: 1
+                    nodeName: 媒体节点一
+                    app: pull
+                    stream: 3f2a9c1d5e7b4a06
+                    sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                    timeoutSec: 10
+                    rtpType: 0
+                    noneReader: keep
+                    retryCount: 3
+                    enableAudio: true
+                    enableMp4: false
+                    enabled: true
+                    createdAt: '2026-12-05T09:30:00+08:00'
+                    present: true
+                    online: true
+                    status: 0
+                    statusText: 拉流成功
+                    liveSecs: 128
+                    readerCount: 1
+                    bytesSpeed: 1048576
+                    rePullCount: 0
+                    playbackUrls:
+                      wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                      httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                      hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+                  page: 1
+                  pageSize: 20
+                  total: 1
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/info:
+    get:
+      operationId: ingressPullInfo
+      summary: 拉流代理详情
+      description: 读取单条拉流代理配置及实时运行态。越权与不存在返回同一错误，不能靠换 id 探测别的部门有哪些配置。
+      x-uvp-scope: ingress:pull:info
+      x-uvp-risk: read
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - $ref: '#/components/parameters/IngressId'
+      responses:
+        '200':
+          description: 拉流代理详情
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/create:
+    post:
+      operationId: ingressPullCreate
+      summary: 新建拉流代理
+      description: 按源地址新建一路拉流代理。流标识由源地址指纹生成，同一地址在同一节点只能有一条配置。nodeId 不传时由平台选择一个可用节点。创建后返回的 playbackUrls 可直接播放。
+      x-uvp-scope: ingress:pull:create
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: optional
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description: 选填；带上可让重试落到同一次操作。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressPullCreateRequest'
+            example:
+              name: 门店入口
+              nodeId: 1
+              sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+              timeoutSec: 10
+              rtpType: 0
+              noneReader: keep
+              retryCount: 3
+              enableAudio: true
+              enableMp4: false
+              enabled: true
+      responses:
+        '200':
+          description: 新建后的拉流代理
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/update:
+    post:
+      operationId: ingressPullUpdate
+      summary: 编辑拉流代理
+      description: 修改可编辑项。未传的字段保留原值。节点与源地址不可改：流标识是源地址指纹，换地址等于换一路流，应删除后重建。修改无人观看策略、RTP 方式、超时、重试或音视频开关会重建 ZLM 代理，正在观看的连接会断开。
+      x-uvp-scope: ingress:pull:update
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressPullUpdateRequest'
+            example:
+              id: '1'
+              name: 门店入口（主）
+              timeoutSec: 15
+              retryCount: 5
+      responses:
+        '200':
+          description: 修改后的拉流代理
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/enabled:
+    post:
+      operationId: ingressPullEnabled
+      summary: 启停拉流代理
+      description: 启用或停用一条拉流代理。停用只拆除 ZLM 侧代理对象、保留配置；启用会按当前配置重新拉起。启用动作会重建代理，正在观看的连接会断开。
+      x-uvp-scope: ingress:pull:enabled
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressPullEnabledRequest'
+            example:
+              id: '1'
+              enabled: false
+      responses:
+        '200':
+          description: 启停后的拉流代理
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/start:
+    post:
+      operationId: ingressPullStart
+      summary: 拉起拉流代理
+      description: 保证这路流处于可播状态：已经在拉就原样返回，不重建（重建会把正在看的人踢掉）；确实没在拉才按配置重建。停用状态会返回参数错误，需先启用。
+      x-uvp-scope: ingress:pull:start
+      x-uvp-risk: media
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressTargetRequest'
+            example:
+              id: '1'
+      responses:
+        '200':
+          description: 已处于可播状态的拉流代理
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/stop:
+    post:
+      operationId: ingressPullStop
+      summary: 停止拉流代理
+      description: 断开这路代理流的所有观看者，配置与启用状态都保留，下次播放会重新拉起。
+      x-uvp-scope: ingress:pull:stop
+      x-uvp-risk: media
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressTargetRequest'
+            example:
+              id: '1'
+      responses:
+        '200':
+          description: 停止后的拉流代理
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPull'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+                  name: 门店入口
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: pull
+                  stream: 3f2a9c1d5e7b4a06
+                  sourceUrl: rtsp://192.0.2.10:554/Streaming/Channels/101
+                  timeoutSec: 10
+                  rtpType: 0
+                  noneReader: keep
+                  retryCount: 3
+                  enableAudio: true
+                  enableMp4: false
+                  enabled: true
+                  createdAt: '2026-12-05T09:30:00+08:00'
+                  present: true
+                  online: true
+                  status: 0
+                  statusText: 拉流成功
+                  liveSecs: 128
+                  readerCount: 1
+                  bytesSpeed: 1048576
+                  rePullCount: 0
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    httpFlv: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06.live.flv
+                    hls: http://127.0.0.1:8080/pull/3f2a9c1d5e7b4a06/hls.m3u8
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/pull/delete:
+    post:
+      operationId: ingressPullDelete
+      summary: 删除拉流代理
+      description: 删除配置并拆除 ZLM 侧代理。正在观看该流的连接会立即断开，且无法恢复。删除不可撤销，请求体必须显式带 confirmed=true。
+      x-uvp-scope: ingress:pull:delete
+      x-uvp-risk: destructive
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: true
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressConfirmRequest'
+            example:
+              id: '1'
+              confirmed: true
+      responses:
+        '200':
+          description: 已删除的拉流代理主键
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressDeleteResult'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '1'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/list:
+    get:
+      operationId: ingressPushList
+      summary: 推流接入列表
+      description: 分页查询当前客户端部门范围内可见的推流接入配置，并附上实时运行态。online 来自 ZLM 当前媒体源列表，不是「历史上推过一次」。
+      x-uvp-scope: ingress:push:list
+      x-uvp-risk: read
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - $ref: '#/components/parameters/Keyword'
+      - $ref: '#/components/parameters/IngressNodeId'
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: 推流接入分页结果
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPushPage'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  items:
+                  - id: '2'
+                    nodeId: 1
+                    nodeName: 媒体节点一
+                    app: live
+                    stream: gate-cam-01
+                    name: 大门推流
+                    secret: 9f2c1e7d4b8a4c3f
+                    enabled: true
+                    enableAudio: true
+                    recordEnabled: false
+                    rtmpUrl: rtmp://127.0.0.1:11935/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                    rtspUrl: rtsp://127.0.0.1:10554/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                    portsProbed: true
+                    online: true
+                    readerCount: 1
+                    bytesSpeed: 524288
+                    liveSecs: 64
+                    playbackUrls:
+                      wsFlv: ws://127.0.0.1:8080/live/gate-cam-01.live.flv
+                      httpFlv: http://127.0.0.1:8080/live/gate-cam-01.live.flv
+                    createdAt: '2026-12-05T09:30:00+08:00'
+                  page: 1
+                  pageSize: 20
+                  total: 1
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/info:
+    get:
+      operationId: ingressPushInfo
+      summary: 推流接入详情
+      description: 读取单条推流接入配置及实时运行态。越权与不存在返回同一错误。
+      x-uvp-scope: ingress:push:info
+      x-uvp-risk: read
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - $ref: '#/components/parameters/IngressId'
+      responses:
+        '200':
+          description: 推流接入详情
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPush'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: live
+                  stream: gate-cam-01
+                  name: 大门推流
+                  secret: 9f2c1e7d4b8a4c3f
+                  enabled: true
+                  enableAudio: true
+                  recordEnabled: false
+                  rtmpUrl: rtmp://127.0.0.1:11935/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  rtspUrl: rtsp://127.0.0.1:10554/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  portsProbed: true
+                  online: true
+                  readerCount: 1
+                  bytesSpeed: 524288
+                  liveSecs: 64
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/live/gate-cam-01.live.flv
+                    httpFlv: http://127.0.0.1:8080/live/gate-cam-01.live.flv
+                  createdAt: '2026-12-05T09:30:00+08:00'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/create:
+    post:
+      operationId: ingressPushCreate
+      summary: 新建推流接入
+      description: 登记一路推流接入并生成固定密钥。返回的 rtmpUrl / rtspUrl 已带 key，可直接交给推流方。同一节点下 app/stream 唯一。nodeId 不传时由平台选择可用节点。
+      x-uvp-scope: ingress:push:create
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: optional
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description: 选填；带上可让重试落到同一次操作。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressPushCreateRequest'
+            example:
+              nodeId: 1
+              app: live
+              stream: gate-cam-01
+              name: 大门推流
+              enableAudio: true
+              recordEnabled: false
+      responses:
+        '200':
+          description: 新建后的推流接入（含推流地址）
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPush'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: live
+                  stream: gate-cam-01
+                  name: 大门推流
+                  secret: 9f2c1e7d4b8a4c3f
+                  enabled: true
+                  enableAudio: true
+                  recordEnabled: false
+                  rtmpUrl: rtmp://127.0.0.1:11935/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  rtspUrl: rtsp://127.0.0.1:10554/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  portsProbed: true
+                  online: true
+                  readerCount: 1
+                  bytesSpeed: 524288
+                  liveSecs: 64
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/live/gate-cam-01.live.flv
+                    httpFlv: http://127.0.0.1:8080/live/gate-cam-01.live.flv
+                  createdAt: '2026-12-05T09:30:00+08:00'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/update:
+    post:
+      operationId: ingressPushUpdate
+      summary: 编辑推流接入
+      description: 修改备注、启用状态与媒体开关。未传的字段保留原值。节点、app、stream 是身份不可改；密钥有单独的重置接口。
+      x-uvp-scope: ingress:push:update
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressPushUpdateRequest'
+            example:
+              id: '2'
+              name: 大门推流（备用）
+              enabled: true
+              recordEnabled: true
+      responses:
+        '200':
+          description: 修改后的推流接入
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPush'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: live
+                  stream: gate-cam-01
+                  name: 大门推流
+                  secret: 9f2c1e7d4b8a4c3f
+                  enabled: true
+                  enableAudio: true
+                  recordEnabled: false
+                  rtmpUrl: rtmp://127.0.0.1:11935/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  rtspUrl: rtsp://127.0.0.1:10554/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  portsProbed: true
+                  online: true
+                  readerCount: 1
+                  bytesSpeed: 524288
+                  liveSecs: 64
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/live/gate-cam-01.live.flv
+                    httpFlv: http://127.0.0.1:8080/live/gate-cam-01.live.flv
+                  createdAt: '2026-12-05T09:30:00+08:00'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/reset:
+    post:
+      operationId: ingressPushReset
+      summary: 重置推流密钥
+      description: 换发新密钥。旧推流地址立即失效，必须把新地址重新发给推流方。每次调用都会生成新密钥，重试前请先查询当前地址，避免连续换发。
+      x-uvp-scope: ingress:push:secret
+      x-uvp-risk: control
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressTargetRequest'
+            example:
+              id: '2'
+      responses:
+        '200':
+          description: 换发密钥后的推流接入
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPush'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+                  nodeId: 1
+                  nodeName: 媒体节点一
+                  app: live
+                  stream: gate-cam-01
+                  name: 大门推流
+                  secret: 9f2c1e7d4b8a4c3f
+                  enabled: true
+                  enableAudio: true
+                  recordEnabled: false
+                  rtmpUrl: rtmp://127.0.0.1:11935/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  rtspUrl: rtsp://127.0.0.1:10554/live/gate-cam-01?sign=9f2c1e7d4b8a4c3f
+                  portsProbed: true
+                  online: true
+                  readerCount: 1
+                  bytesSpeed: 524288
+                  liveSecs: 64
+                  playbackUrls:
+                    wsFlv: ws://127.0.0.1:8080/live/gate-cam-01.live.flv
+                    httpFlv: http://127.0.0.1:8080/live/gate-cam-01.live.flv
+                  createdAt: '2026-12-05T09:30:00+08:00'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/stop:
+    post:
+      operationId: ingressPushStop
+      summary: 断开推流接入
+      description: 强制断开对方正在推的这一路流，配置与密钥保留。对方若配了自动重连会立刻推回来。返回 closed=false 表示点下去时已经没在推了，不是失败。
+      x-uvp-scope: ingress:push:stop
+      x-uvp-risk: media
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: false
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressTargetRequest'
+            example:
+              id: '2'
+      responses:
+        '200':
+          description: 断开结果
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressPushStopResult'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+                  closed: true
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+  /openapi/v1/ingress/push/delete:
+    post:
+      operationId: ingressPushDelete
+      summary: 删除推流接入
+      description: 删除配置。删除后该地址与密钥立即失效，正在推的流不受影响但无法再次推流。删除不可撤销，请求体必须显式带 confirmed=true。
+      x-uvp-scope: ingress:push:delete
+      x-uvp-risk: destructive
+      x-uvp-idempotency-mode: none
+      x-uvp-protocol-versions:
+      - '2016'
+      - '2022'
+      x-uvp-standard-refs:
+      - 平台接入管理：推拉流由媒体节点承载，不涉及 GB/T 28181 设备信令
+      x-uvp-requires-confirmation: true
+      x-uvp-enabled: true
+      x-uvp-content-type: application/json
+      security:
+      - uvpHmac: []
+      parameters:
+      - $ref: '#/components/parameters/SignVersion'
+      - $ref: '#/components/parameters/AccessKey'
+      - $ref: '#/components/parameters/Timestamp'
+      - $ref: '#/components/parameters/Nonce'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngressConfirmRequest'
+            example:
+              id: '2'
+              confirmed: true
+      responses:
+        '200':
+          description: 已删除的推流接入主键
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - code
+                - message
+                - requestId
+                - data
+                properties:
+                  code:
+                    type: string
+                    enum:
+                    - OK
+                  message:
+                    type: string
+                    enum:
+                    - success
+                  requestId:
+                    type: string
+                  data:
+                    $ref: '#/components/schemas/IngressDeleteResult'
+              example:
+                code: OK
+                message: success
+                requestId: req_20261205_001
+                data:
+                  id: '2'
+        '400':
+          description: Invalid request
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Authentication failed (AUTHENTICATION_FAILED), expired (REQUEST_EXPIRED), or replayed (REQUEST_REPLAYED).
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Capability denied
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Resource not found
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Rate limited or quota exceeded
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+            Retry-After:
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Service unavailable
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed; an HTTP HEAD response has no body.
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                - no-store
 components:
   securitySchemes:
     uvpHmac:
@@ -15062,6 +17800,36 @@ components:
           - device
           - zlm
           - browser
+    IngressId:
+      name: id
+      in: query
+      required: true
+      description: 平台接入配置主键，以字符串表示避免大整数精度丢失；an explicit empty value is rejected.
+      example: "1"
+      schema:
+        type: string
+        pattern: ^[1-9][0-9]{0,19}$
+    IngressNodeId:
+      name: nodeId
+      in: query
+      required: false
+      description: 媒体节点编号筛选；an explicit empty value is rejected.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    IngressState:
+      name: state
+      in: query
+      required: false
+      description: 运行态筛选：all 全部，online 正在拉流，offline 配置已启用但没在拉，disabled 配置已停用；an explicit empty value is rejected.
+      schema:
+        type: string
+        enum:
+        - all
+        - online
+        - offline
+        - disabled
   schemas:
     EmptyObject:
       type: object
@@ -24516,3 +27284,652 @@ components:
         - items
         - startDate
         - endDate
+    IngressPullPage:
+      additionalProperties: false
+      properties:
+        items:
+          description: 本页结果；没有记录时返回空数组。
+          items:
+            additionalProperties: false
+            description: 平台拉流代理配置及实时运行态。sourceUrl 中的口令固定显示为 ******；present 只表示 ZLM 侧此刻存在代理对象，不等于有人观看。
+            properties:
+              app:
+                description: 媒体应用名，接入管理固定为 pull。
+                type: string
+              bytesSpeed:
+                description: 当前码率，单位字节每秒。
+                type: integer
+              createdAt:
+                description: 配置创建时间。
+                format: date-time
+                type: string
+              enableAudio:
+                description: 是否保留音频轨。
+                type: boolean
+              enableMp4:
+                description: 是否录制 MP4 到节点磁盘。
+                type: boolean
+              enabled:
+                description: 配置是否启用。停用后配置保留，可随时重新启用。
+                type: boolean
+              id:
+                description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+                pattern: ^[1-9][0-9]{0,19}$
+                type: string
+              liveSecs:
+                description: 当前这路流已持续的时间，单位秒；未在拉流时为 0。
+                type: integer
+              name:
+                description: 用户填写的名称；未填写时为空字符串，界面回落显示流标识。
+                type: string
+              nodeId:
+                description: 承载该代理的媒体节点编号。
+                format: int64
+                type: integer
+              nodeName:
+                description: 媒体节点名称；节点已删除时为空字符串。
+                type: string
+              noneReader:
+                description: 无人观看策略：keep 常驻保流，ondemand 无人时关流、下次播放再拉起。
+                enum:
+                - keep
+                - ondemand
+                type: string
+              online:
+                description: ZLM 最近一次拉流是否成功。present=true 且 online=false 表示代理在但流是断的。
+                type: boolean
+              playbackUrls:
+                description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
+                type: object
+              present:
+                description: ZLM 侧此刻是否存在该代理对象。false 不代表故障：按需模式下无人观看时会被回收。
+                type: boolean
+              rePullCount:
+                description: ZLM 记录的重连次数。
+                type: integer
+              readerCount:
+                description: 当前观看连接数。
+                type: integer
+              retryCount:
+                description: 断线重试次数，-1 表示无限重试。
+                type: integer
+              rtpType:
+                description: RTP 传输方式：0 TCP，1 UDP。
+                enum:
+                - 0
+                - 1
+                type: integer
+              sourceUrl:
+                description: 已脱敏的源地址：保留协议、账号、主机与路径，口令替换为 ******。
+                type: string
+              status:
+                description: ZLM 返回的最近一次拉流状态码，0 表示成功。
+                type: integer
+              statusText:
+                description: 状态码对应的可读说明；没有时为空字符串。
+                type: string
+              stream:
+                description: 流标识，由源地址指纹生成，同一地址永远相同。
+                type: string
+              timeoutSec:
+                description: 拉流超时时间，单位秒。
+                type: integer
+            required:
+            - id
+            - name
+            - nodeId
+            - nodeName
+            - app
+            - stream
+            - sourceUrl
+            - timeoutSec
+            - rtpType
+            - noneReader
+            - retryCount
+            - enableAudio
+            - enableMp4
+            - enabled
+            - createdAt
+            - present
+            - online
+            - status
+            - statusText
+            - liveSecs
+            - readerCount
+            - bytesSpeed
+            - rePullCount
+            - playbackUrls
+            type: object
+          type: array
+        page:
+          description: 当前页码，从 1 开始。
+          minimum: 1
+          type: integer
+        pageSize:
+          description: 每页条数。
+          maximum: 100
+          minimum: 1
+          type: integer
+        total:
+          description: 匹配筛选条件的总条数。
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      type: object
+    IngressPull:
+      additionalProperties: false
+      description: 平台拉流代理配置及实时运行态。sourceUrl 中的口令固定显示为 ******；present 只表示 ZLM 侧此刻存在代理对象，不等于有人观看。
+      properties:
+        app:
+          description: 媒体应用名，接入管理固定为 pull。
+          type: string
+        bytesSpeed:
+          description: 当前码率，单位字节每秒。
+          type: integer
+        createdAt:
+          description: 配置创建时间。
+          format: date-time
+          type: string
+        enableAudio:
+          description: 是否保留音频轨。
+          type: boolean
+        enableMp4:
+          description: 是否录制 MP4 到节点磁盘。
+          type: boolean
+        enabled:
+          description: 配置是否启用。停用后配置保留，可随时重新启用。
+          type: boolean
+        id:
+          description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+        liveSecs:
+          description: 当前这路流已持续的时间，单位秒；未在拉流时为 0。
+          type: integer
+        name:
+          description: 用户填写的名称；未填写时为空字符串，界面回落显示流标识。
+          type: string
+        nodeId:
+          description: 承载该代理的媒体节点编号。
+          format: int64
+          type: integer
+        nodeName:
+          description: 媒体节点名称；节点已删除时为空字符串。
+          type: string
+        noneReader:
+          description: 无人观看策略：keep 常驻保流，ondemand 无人时关流、下次播放再拉起。
+          enum:
+          - keep
+          - ondemand
+          type: string
+        online:
+          description: ZLM 最近一次拉流是否成功。present=true 且 online=false 表示代理在但流是断的。
+          type: boolean
+        playbackUrls:
+          description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
+          type: object
+        present:
+          description: ZLM 侧此刻是否存在该代理对象。false 不代表故障：按需模式下无人观看时会被回收。
+          type: boolean
+        rePullCount:
+          description: ZLM 记录的重连次数。
+          type: integer
+        readerCount:
+          description: 当前观看连接数。
+          type: integer
+        retryCount:
+          description: 断线重试次数，-1 表示无限重试。
+          type: integer
+        rtpType:
+          description: RTP 传输方式：0 TCP，1 UDP。
+          enum:
+          - 0
+          - 1
+          type: integer
+        sourceUrl:
+          description: 已脱敏的源地址：保留协议、账号、主机与路径，口令替换为 ******。
+          type: string
+        status:
+          description: ZLM 返回的最近一次拉流状态码，0 表示成功。
+          type: integer
+        statusText:
+          description: 状态码对应的可读说明；没有时为空字符串。
+          type: string
+        stream:
+          description: 流标识，由源地址指纹生成，同一地址永远相同。
+          type: string
+        timeoutSec:
+          description: 拉流超时时间，单位秒。
+          type: integer
+      required:
+      - id
+      - name
+      - nodeId
+      - nodeName
+      - app
+      - stream
+      - sourceUrl
+      - timeoutSec
+      - rtpType
+      - noneReader
+      - retryCount
+      - enableAudio
+      - enableMp4
+      - enabled
+      - createdAt
+      - present
+      - online
+      - status
+      - statusText
+      - liveSecs
+      - readerCount
+      - bytesSpeed
+      - rePullCount
+      - playbackUrls
+      type: object
+    IngressPullCreateRequest:
+      additionalProperties: false
+      properties:
+        enableAudio:
+          description: 是否保留音频轨。
+          type: boolean
+        enableMp4:
+          description: 是否录制 MP4。
+          type: boolean
+        enabled:
+          description: 默认 true。传 false 表示先建配置、暂不拉流。
+          type: boolean
+        name:
+          description: 名称，选填。
+          maxLength: 64
+          type: string
+        nodeId:
+          description: 目标媒体节点编号；不传时平台自动选择。
+          format: int64
+          minimum: 1
+          type: integer
+        noneReader:
+          description: 无人观看策略，默认 keep。
+          enum:
+          - keep
+          - ondemand
+          type: string
+        retryCount:
+          description: 断线重试次数，-1 无限，默认 0。
+          maximum: 100
+          minimum: -1
+          type: integer
+        rtpType:
+          description: 0 TCP（默认），1 UDP。
+          enum:
+          - 0
+          - 1
+          type: integer
+        sourceUrl:
+          description: 拉流源地址，支持 rtsp/rtmp/http-flv 等；可含账号口令，查询时会被脱敏。
+          maxLength: 2048
+          minLength: 1
+          type: string
+        timeoutSec:
+          description: 拉流超时秒数，默认 10。
+          maximum: 60
+          minimum: 1
+          type: integer
+      required:
+      - sourceUrl
+      type: object
+    IngressPullUpdateRequest:
+      additionalProperties: false
+      minProperties: 3
+      properties:
+        enableAudio:
+          description: 是否保留音频轨。
+          type: boolean
+        enableMp4:
+          description: 是否录制 MP4。
+          type: boolean
+        id:
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+        name:
+          description: 名称；空字符串表示清空。
+          maxLength: 64
+          type: string
+        noneReader:
+          description: 无人观看策略。
+          enum:
+          - keep
+          - ondemand
+          type: string
+        retryCount:
+          description: 断线重试次数。
+          maximum: 100
+          minimum: -1
+          type: integer
+        rtpType:
+          description: 0 TCP，1 UDP。
+          enum:
+          - 0
+          - 1
+          type: integer
+        timeoutSec:
+          description: 拉流超时秒数。
+          maximum: 60
+          minimum: 1
+          type: integer
+      required:
+      - id
+      type: object
+    IngressPullEnabledRequest:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: true 启用，false 停用。
+          type: boolean
+        id:
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+      required:
+      - enabled
+      - id
+      type: object
+    IngressTargetRequest:
+      additionalProperties: false
+      properties:
+        id:
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+      required:
+      - id
+      type: object
+    IngressDeleteResult:
+      additionalProperties: false
+      properties:
+        id:
+          description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+      required:
+      - id
+      type: object
+    IngressConfirmRequest:
+      additionalProperties: false
+      properties:
+        confirmed:
+          description: 删除确认，必须为 true。
+          type: boolean
+        id:
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+      required:
+      - confirmed
+      - id
+      type: object
+    IngressPushPage:
+      additionalProperties: false
+      properties:
+        items:
+          description: 本页结果；没有记录时返回空数组。
+          items:
+            additionalProperties: false
+            description: 平台推流接入配置及实时运行态。推流地址已带 key，可直接交给推流方；online 只表示此刻 ZLM 里存在这一路流。
+            properties:
+              app:
+                description: 媒体应用名，默认 live。
+                type: string
+              bytesSpeed:
+                description: 当前码率，单位字节每秒。
+                type: integer
+              createdAt:
+                description: 配置创建时间。
+                format: date-time
+                type: string
+              enableAudio:
+                description: 是否保留音频轨。false 表示 ZLM 侧直接丢弃音频。
+                type: boolean
+              enabled:
+                description: 是否接受推流。停用后带旧密钥的推流会被拒绝。
+                type: boolean
+              id:
+                description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+                pattern: ^[1-9][0-9]{0,19}$
+                type: string
+              liveSecs:
+                description: 这路流已持续的时间，单位秒；未在推流时为 0。
+                type: integer
+              name:
+                description: 备注名称；未填写时为空字符串。
+                type: string
+              nodeId:
+                description: 接收推流的媒体节点编号。
+                format: int64
+                type: integer
+              nodeName:
+                description: 媒体节点名称；节点已删除时为空字符串。
+                type: string
+              online:
+                description: 此刻 ZLM 里是否存在这一路流，即对方是否正在推。
+                type: boolean
+              playbackUrls:
+                description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
+                type: object
+              portsProbed:
+                description: false 表示节点端口未读到，地址按 ZLM 默认端口拼装。
+                type: boolean
+              readerCount:
+                description: 当前观看连接数。
+                type: integer
+              recordEnabled:
+                description: 对方推上来是否自动录 MP4 进云端录像。
+                type: boolean
+              rtmpUrl:
+                description: 推流地址（RTMP，已带 key）；节点未开放 RTMP 时为空字符串。
+                type: string
+              rtspUrl:
+                description: 推流地址（RTSP，已带 key）；节点未开放 RTSP 时为空字符串。
+                type: string
+              secret:
+                description: 推流密钥。重置后旧地址立即失效。
+                type: string
+              stream:
+                description: 流标识，由调用方指定。
+                type: string
+            required:
+            - id
+            - nodeId
+            - nodeName
+            - app
+            - stream
+            - name
+            - secret
+            - enabled
+            - enableAudio
+            - recordEnabled
+            - rtmpUrl
+            - rtspUrl
+            - portsProbed
+            - online
+            - readerCount
+            - bytesSpeed
+            - liveSecs
+            - playbackUrls
+            - createdAt
+            type: object
+          type: array
+        page:
+          description: 当前页码，从 1 开始。
+          minimum: 1
+          type: integer
+        pageSize:
+          description: 每页条数。
+          maximum: 100
+          minimum: 1
+          type: integer
+        total:
+          description: 匹配筛选条件的总条数。
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+      type: object
+    IngressPush:
+      additionalProperties: false
+      description: 平台推流接入配置及实时运行态。推流地址已带 key，可直接交给推流方；online 只表示此刻 ZLM 里存在这一路流。
+      properties:
+        app:
+          description: 媒体应用名，默认 live。
+          type: string
+        bytesSpeed:
+          description: 当前码率，单位字节每秒。
+          type: integer
+        createdAt:
+          description: 配置创建时间。
+          format: date-time
+          type: string
+        enableAudio:
+          description: 是否保留音频轨。false 表示 ZLM 侧直接丢弃音频。
+          type: boolean
+        enabled:
+          description: 是否接受推流。停用后带旧密钥的推流会被拒绝。
+          type: boolean
+        id:
+          description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+        liveSecs:
+          description: 这路流已持续的时间，单位秒；未在推流时为 0。
+          type: integer
+        name:
+          description: 备注名称；未填写时为空字符串。
+          type: string
+        nodeId:
+          description: 接收推流的媒体节点编号。
+          format: int64
+          type: integer
+        nodeName:
+          description: 媒体节点名称；节点已删除时为空字符串。
+          type: string
+        online:
+          description: 此刻 ZLM 里是否存在这一路流，即对方是否正在推。
+          type: boolean
+        playbackUrls:
+          description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
+          type: object
+        portsProbed:
+          description: false 表示节点端口未读到，地址按 ZLM 默认端口拼装。
+          type: boolean
+        readerCount:
+          description: 当前观看连接数。
+          type: integer
+        recordEnabled:
+          description: 对方推上来是否自动录 MP4 进云端录像。
+          type: boolean
+        rtmpUrl:
+          description: 推流地址（RTMP，已带 key）；节点未开放 RTMP 时为空字符串。
+          type: string
+        rtspUrl:
+          description: 推流地址（RTSP，已带 key）；节点未开放 RTSP 时为空字符串。
+          type: string
+        secret:
+          description: 推流密钥。重置后旧地址立即失效。
+          type: string
+        stream:
+          description: 流标识，由调用方指定。
+          type: string
+      required:
+      - id
+      - nodeId
+      - nodeName
+      - app
+      - stream
+      - name
+      - secret
+      - enabled
+      - enableAudio
+      - recordEnabled
+      - rtmpUrl
+      - rtspUrl
+      - portsProbed
+      - online
+      - readerCount
+      - bytesSpeed
+      - liveSecs
+      - playbackUrls
+      - createdAt
+      type: object
+    IngressPushCreateRequest:
+      additionalProperties: false
+      properties:
+        app:
+          description: 媒体应用名，默认 live。
+          maxLength: 64
+          type: string
+        enableAudio:
+          description: 是否保留音频轨，默认 true。
+          type: boolean
+        name:
+          description: 备注名称，选填。
+          maxLength: 64
+          type: string
+        nodeId:
+          description: 接收推流的媒体节点编号；不传时平台自动选择。
+          format: int64
+          minimum: 1
+          type: integer
+        recordEnabled:
+          description: 是否自动录制 MP4，默认 false。
+          type: boolean
+        stream:
+          description: 流标识，同一节点下唯一。
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - stream
+      type: object
+    IngressPushUpdateRequest:
+      additionalProperties: false
+      minProperties: 3
+      properties:
+        enableAudio:
+          description: 是否保留音频轨。
+          type: boolean
+        enabled:
+          description: 是否接受推流。
+          type: boolean
+        id:
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+        name:
+          description: 备注名称；空字符串表示清空。
+          maxLength: 64
+          type: string
+        recordEnabled:
+          description: 是否自动录制 MP4。
+          type: boolean
+      required:
+      - id
+      type: object
+    IngressPushStopResult:
+      additionalProperties: false
+      properties:
+        closed:
+          description: 是否真的断开了连接；false 表示调用时已经没在推。
+          type: boolean
+        id:
+          description: 平台接入配置主键，以字符串表示避免大整数精度丢失。
+          pattern: ^[1-9][0-9]{0,19}$
+          type: string
+      required:
+      - id
+      - closed
+      type: object

@@ -23,9 +23,20 @@ func contractOperation(scope string) (contracts.Operation, bool) {
 	return contracts.Operation{}, false
 }
 
+// isResourceRead 判断该 scope 是否走「进程内资源读取」这条老路径
+// （readMetadata + Gateway.read 闭包）。
+//
+// ⛔ 判据不能只看 AdapterKey 前缀：readMetadata 构造的 Invocation **不带
+// Params 也不带 Body**，只适合设备/通道这类「目标标识走 deviceId/channelId、
+// 没有任何写操作」的读取。接入管理（resource.ingress.*）同样是 resource.
+// 前缀，但它有 POST 写操作、目标标识走 id，走 readMetadata 会既拿不到 id
+// 也拿不到 body ⇒ 一律 ErrInvalidRequest。按 ResourceType 区分才稳。
 func isResourceRead(scope string) bool {
 	operation, ok := contractOperation(scope)
-	return ok && strings.HasPrefix(operation.AdapterKey, "resource.")
+	if !ok || !strings.HasPrefix(operation.AdapterKey, "resource.") {
+		return false
+	}
+	return operation.ResourceType == "device" || operation.ResourceType == "channel"
 }
 
 // The transport reads bytes exactly once. Signature verification uses these
