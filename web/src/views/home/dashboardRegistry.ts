@@ -1,3 +1,8 @@
+// ⛔⛔ 改这个版本号、或者改下面任何一张卡的默认位置/尺寸/可缩放范围，
+// 都必须同步后端 `server/app/gb28181/dashboard/contracts.go`（`CurrentSchemaVersion`
+// 与 `widgetDefinitions`），否则用户点「保存布局」会被后端判成
+// "unsupported dashboard schema version" 直接 400（2026-09-02 踩过，一直到 2026-12-05 才修好）。
+// 跨端一致性由后端测试 `dashboard.TestWidgetRegistryMatchesFrontend` 守住。
 export const DASHBOARD_SCHEMA_VERSION = 8;
 
 export type DashboardWidgetId =

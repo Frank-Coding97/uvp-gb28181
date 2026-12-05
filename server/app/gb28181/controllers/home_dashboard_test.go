@@ -3,6 +3,7 @@ package controllers
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 
+	"uvplatform.com/uvp-gb28181/app/gb28181/dashboard"
 	"uvplatform.com/uvp-gb28181/app/gb28181/models"
 	"uvplatform.com/uvp-gb28181/app/global/app"
 	"uvplatform.com/uvp-gb28181/app/global/consts"
@@ -65,6 +67,28 @@ func TestHomeDashboardControllerRejectsOversizedLayout(t *testing.T) {
 	payload := bytes.Repeat([]byte("x"), maxDashboardLayoutBody+1)
 	result := performDashboardRequest(router, http.MethodPut, "/layout", payload)
 	require.Equal(t, http.StatusBadRequest, result.Code)
+}
+
+func TestHomeDashboardControllerAcceptsFrontendSchemaVersionOnSave(t *testing.T) {
+	// 用户在仪表盘上点「保存布局」时，前端是把整份布局（连同它自己的 DASHBOARD_SCHEMA_VERSION）
+	// 原样回传的。后端一旦认不出这个版本号，保存就有 400，前端还没有任何补救办法。
+	app.Response = response.NewResponseHandler()
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.GbDashboardLayout{}))
+	controller := NewHomeDashboardController(func() *gorm.DB { return db })
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(consts.BindContextKeyName, &app.Claims{ClaimsUser: app.ClaimsUser{UserID: 7}})
+		c.Next()
+	})
+	router.PUT("/layout", controller.SaveLayout)
+
+	payload, err := json.Marshal(map[string]any{"revision": 0, "layout": dashboard.DefaultLayout()})
+	require.NoError(t, err)
+	save := performDashboardRequest(router, http.MethodPut, "/layout", payload)
+	require.Equal(t, http.StatusOK, save.Code, save.Body.String())
+	require.Contains(t, save.Body.String(), fmt.Sprintf(`"schemaVersion":%d`, dashboard.CurrentSchemaVersion))
 }
 
 func TestHomeSummaryRunsOnlyRequestedGroups(t *testing.T) {

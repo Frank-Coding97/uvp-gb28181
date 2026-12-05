@@ -6,7 +6,13 @@ import (
 	"math"
 )
 
-const CurrentSchemaVersion = 7
+// ⛔⛔ 这里必须与 web/src/views/home/dashboardRegistry.ts 的 DASHBOARD_SCHEMA_VERSION
+// 以及 DASHBOARD_WIDGET_REGISTRY 的几何与 min/max **完全一致**。
+// 前端提交的 schemaVersion 只要大于这个数，NormalizeLayout 就报
+// "unsupported dashboard schema version"，用户点保存布局必然 400。
+// 踩过：2026-09-02 的 b837f81f 只动前端（7→8 + 右侧三张卡重新排布），后端没跟
+// ⇒ 保存布局一直 400，直到对上方才恢复。跨端一致性由 registry_parity_test.go 守住。
+const CurrentSchemaVersion = 8
 
 type SectionStatus string
 
@@ -83,9 +89,9 @@ var widgetDefinitions = []WidgetDefinition{
 	widget("device-online-rate", 12, 2, 4, 4, true, 3, 7, 3, 7),
 	widget("channel-online-rate", 16, 2, 4, 4, true, 3, 7, 3, 7),
 	widget("active-stream-ranking", 0, 14, 14, 4, false, 7, 20, 3, 7),
-	widget("media-node-health", 12, 6, 8, 5, true, 5, 10, 3, 7),
-	widget("sip-monitor", 0, 6, 12, 8, true, 10, 20, 4, 8),
-	widget("platform-info", 12, 11, 8, 3, true, 6, 10, 2, 3),
+	widget("media-node-health", 12, 6, 8, 4, true, 5, 10, 3, 7),
+	widget("sip-monitor", 0, 6, 12, 7, true, 10, 20, 4, 8),
+	widget("platform-info", 12, 10, 8, 3, true, 6, 10, 2, 3),
 }
 
 var legacyWidgetDefaults = map[string]WidgetLayout{
@@ -174,6 +180,24 @@ var schema6WidgetDefaults = map[string]WidgetLayout{
 	"platform-info":         {ID: "platform-info", X: 12, Y: 10, W: 8, H: 3, Visible: true},
 }
 
+// schema7WidgetDefaults 是 schema 8 之前那一版默认布局（2026-09-02 b837f81f 之前）。
+// 存在的意义只有一个：判断「用户的布局还是不是默认值」。是默认值 ⇒ 直接抄新的 Base，
+// 让右侧三张卡跟着新版排版一起收紧；用户自己调过 ⇒ 保留他的位置只做列宽换算。
+var schema7WidgetDefaults = map[string]WidgetLayout{
+	"sip-rpm":               {ID: "sip-rpm", X: 0, Y: 0, W: 4, H: 2, Visible: true},
+	"sip-today":             {ID: "sip-today", X: 4, Y: 0, W: 4, H: 2, Visible: true},
+	"play-success-24h":      {ID: "play-success-24h", X: 8, Y: 0, W: 4, H: 2, Visible: true},
+	"media-traffic-today":   {ID: "media-traffic-today", X: 12, Y: 0, W: 4, H: 2, Visible: true},
+	"media-runtime":         {ID: "media-runtime", X: 16, Y: 0, W: 4, H: 2, Visible: true},
+	"media-rate":            {ID: "media-rate", X: 0, Y: 2, W: 12, H: 4, Visible: true},
+	"device-online-rate":    {ID: "device-online-rate", X: 12, Y: 2, W: 4, H: 4, Visible: true},
+	"channel-online-rate":   {ID: "channel-online-rate", X: 16, Y: 2, W: 4, H: 4, Visible: true},
+	"active-stream-ranking": {ID: "active-stream-ranking", X: 0, Y: 14, W: 14, H: 4, Visible: false},
+	"media-node-health":     {ID: "media-node-health", X: 12, Y: 6, W: 8, H: 5, Visible: true},
+	"sip-monitor":           {ID: "sip-monitor", X: 0, Y: 6, W: 12, H: 8, Visible: true},
+	"platform-info":         {ID: "platform-info", X: 12, Y: 11, W: 8, H: 3, Visible: true},
+}
+
 func widget(id string, x, y, w, h int, visible bool, minW, maxW, minH, maxH int) WidgetDefinition {
 	return WidgetDefinition{
 		ID: id, MinW: minW, MaxW: maxW, MinH: minH, MaxH: maxH,
@@ -228,6 +252,8 @@ func NormalizeLayout(layout Layout) (Layout, error) {
 func migrateLegacyWidget(item WidgetLayout, definition WidgetDefinition, schemaVersion int) WidgetLayout {
 	defaults, sourceColumns := legacyWidgetDefaults, 12
 	switch schemaVersion {
+	case 7:
+		defaults, sourceColumns = schema7WidgetDefaults, 20
 	case 6:
 		defaults, sourceColumns = schema6WidgetDefaults, 20
 	case 5:

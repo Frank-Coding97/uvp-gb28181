@@ -25,9 +25,9 @@ func TestDefaultLayoutContainsEveryWidgetOnce(t *testing.T) {
 		require.Equal(t, 2, widget.H)
 		require.Zero(t, widget.Y)
 	}
-	require.Equal(t, WidgetLayout{ID: "sip-monitor", X: 0, Y: 6, W: 12, H: 8, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "sip-monitor"))
-	require.Equal(t, WidgetLayout{ID: "media-node-health", X: 12, Y: 6, W: 8, H: 5, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "media-node-health"))
-	require.Equal(t, WidgetLayout{ID: "platform-info", X: 12, Y: 11, W: 8, H: 3, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "platform-info"))
+	require.Equal(t, WidgetLayout{ID: "sip-monitor", X: 0, Y: 6, W: 12, H: 7, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "sip-monitor"))
+	require.Equal(t, WidgetLayout{ID: "media-node-health", X: 12, Y: 6, W: 8, H: 4, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "media-node-health"))
+	require.Equal(t, WidgetLayout{ID: "platform-info", X: 12, Y: 10, W: 8, H: 3, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "platform-info"))
 	require.False(t, widgetByID(t, layout, "active-stream-ranking").Visible)
 	require.Equal(t, WidgetLayout{ID: "media-rate", X: 0, Y: 2, W: 12, H: 4, Visible: true, Settings: map[string]any{}}, widgetByID(t, layout, "media-rate"))
 	for index, id := range []string{"device-online-rate", "channel-online-rate"} {
@@ -133,6 +133,39 @@ func TestNormalizeLayoutMigratesSchema6DefaultsToTallerSIPAndRightStack(t *testi
 	normalized, err := NormalizeLayout(legacy)
 	require.NoError(t, err)
 	require.Equal(t, DefaultLayout(), normalized)
+}
+
+func TestNormalizeLayoutMigratesSchema7DefaultsToCompactedRightStack(t *testing.T) {
+	legacy := Layout{SchemaVersion: 7}
+	for _, id := range []string{"sip-rpm", "sip-today", "play-success-24h", "media-traffic-today", "media-runtime", "media-rate", "device-online-rate", "channel-online-rate", "active-stream-ranking", "media-node-health", "sip-monitor", "platform-info"} {
+		item := schema7WidgetDefaults[id]
+		item.Settings = map[string]any{}
+		legacy.Widgets = append(legacy.Widgets, item)
+	}
+	normalized, err := NormalizeLayout(legacy)
+	require.NoError(t, err)
+	require.Equal(t, DefaultLayout(), normalized)
+}
+
+func TestNormalizeLayoutKeepsUserTunedSchema7Layout(t *testing.T) {
+	// 用户自己把 SIP 监控拉宽到 16 列、拉高到 8 格 ⇒ 不能被"新默认"覆盖，只做版本迁移。
+	legacy := Layout{SchemaVersion: 7, Widgets: []WidgetLayout{{ID: "sip-monitor", X: 0, Y: 6, W: 16, H: 8, Visible: true, Settings: map[string]any{}}}}
+	normalized, err := NormalizeLayout(legacy)
+	require.NoError(t, err)
+	require.Equal(t, CurrentSchemaVersion, normalized.SchemaVersion)
+	sipMonitor := widgetByID(t, normalized, "sip-monitor")
+	require.Equal(t, 6, sipMonitor.Y)
+	require.Equal(t, 16, sipMonitor.W)
+	require.Equal(t, 8, sipMonitor.H)
+}
+
+func TestNormalizeLayoutRejectsNewerSchemaVersion(t *testing.T) {
+	// 前端 DASHBOARD_SCHEMA_VERSION 一旦跑到后端前面，保存布局就会 400，
+	// 所以这里把"越界必须拒绝"钉死，改动时的失败信息能直接指到根因。
+	layout := DefaultLayout()
+	layout.SchemaVersion = CurrentSchemaVersion + 1
+	_, err := NormalizeLayout(layout)
+	require.ErrorContains(t, err, "unsupported dashboard schema version")
 }
 
 func TestNormalizeLayoutRejectsInvalidGeometryAndUnknownWidgets(t *testing.T) {
