@@ -1031,6 +1031,18 @@ body[arco-theme="dark"] .zlm-node-form {
   background: rgb(37 99 235 / 7%);
 }
 
+/* 「播放」是操作列里唯一「点了就有画面」的按钮，用品牌蓝把它从一片灰字里拎出来。
+   ⛔ 不要拿 `--view` 顶：那个 class 还被「复制」等次要动作复用（且本身没配色，
+   等于继承灰），给它染色会把复制、查看一类全带上，主次又乱了。 */
+.uvp-data-table .uvp-table-action--play {
+  color: var(--uvp-brand);
+}
+
+.uvp-data-table .uvp-table-action--play:hover {
+  color: var(--uvp-brand-strong);
+  background: rgb(37 99 235 / 8%);
+}
+
 .uvp-data-table .uvp-table-action--execute,
 .uvp-data-table .uvp-table-action--sync,
 .uvp-data-table .uvp-table-action--unlock {

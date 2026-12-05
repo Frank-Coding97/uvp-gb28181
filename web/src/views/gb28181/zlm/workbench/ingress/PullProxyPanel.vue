@@ -869,7 +869,7 @@ onBeforeUnmount(clearPollTimer);
         <a-table-column title="操作" :width="260" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
-              <a-link class="uvp-table-action uvp-table-action--view" @click="openPlayer(record)">
+              <a-link class="uvp-table-action uvp-table-action--play" @click="openPlayer(record)">
                 <template #icon><Play :size="14" /></template>
                 <span>播放</span>
               </a-link>

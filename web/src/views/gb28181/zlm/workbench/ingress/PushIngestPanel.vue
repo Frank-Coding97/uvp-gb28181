@@ -673,7 +673,7 @@ onBeforeUnmount(clearPollTimer);
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <!-- 播放对只读用户也开放：这是「看对方推了什么」的唯一入口 -->
-              <a-link class="uvp-table-action uvp-table-action--view" @click="openPlayer(record)">
+              <a-link class="uvp-table-action uvp-table-action--play" @click="openPlayer(record)">
                 <template #icon><Play :size="14" /></template>
                 <span>播放</span>
               </a-link>
