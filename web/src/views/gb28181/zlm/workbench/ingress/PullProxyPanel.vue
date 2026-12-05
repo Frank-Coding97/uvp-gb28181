@@ -37,8 +37,16 @@ interface SourceTemplate {
   brand: string;
   /** 暗色下用的品牌色（同色相提亮，保证在深底上有对比度） */
   brandDark: string;
-  /** 地址路径，{ch} 为通道号占位；自定义没有固定路径，由用户直接填完整地址 */
+  /** 地址路径：{ch} 通道号、{ch2} 两位补零通道号；
+   *  含 {user}/{pass} 时凭据写在路径里（雄迈系），不再用 user:pass@ 前缀。
+   *  自定义没有固定路径，由用户直接填完整地址。 */
   path?: string;
+  /** 凭据是否嵌在路径参数里（雄迈这类把 user/password 写进 query 的固件） */
+  authInPath?: boolean;
+  /** 单通道机型（TP-LINK、天视通）没有通道概念，隐藏通道号字段 */
+  channel?: boolean;
+  /** 悬停说明：密码规则这类最容易填错又最难自查的点，做成 title 不占版面 */
+  hint?: string;
 }
 
 /** 常用安防厂家模板：用户只填 IP / 端口 / 账号 / 密码，路径自动拼。 */
@@ -69,7 +77,73 @@ const sourceTemplates: SourceTemplate[] = [
     path: "/cam/realmonitor?channel={ch}&subtype=0"
   },
   { key: "uniview", label: "宇视", abbr: "YS", brand: "#0f8b8d", brandDark: "#4ed3d5", path: "/media/video{ch}" },
-  { key: "tiandy", label: "天地伟业", abbr: "TD", brand: "#c2740a", brandDark: "#f2b055", path: "/{ch}/1" }
+  { key: "tiandy", label: "天地伟业", abbr: "TD", brand: "#c2740a", brandDark: "#f2b055", path: "/{ch}/1" },
+  {
+    key: "tplink",
+    label: "TP-LINK/水星",
+    abbr: "TP",
+    brand: "#00a0e9",
+    brandDark: "#5cc6f5",
+    path: "/stream1",
+    channel: false,
+    hint: "TP-LINK 与水星同属普联，路径一致。出厂 RTSP 默认关闭且没有密码，需先在 App 里设置本地密码并开启 RTSP"
+  },
+  {
+    key: "xm",
+    label: "雄迈",
+    abbr: "XM",
+    brand: "#d4622a",
+    brandDark: "#f59260",
+    path: "/user={user}&password={pass}&channel={ch}&stream=0.sdp?",
+    authInPath: true,
+    hint: "账号密码写在路径里（XMEye/iCSee 及大量贴牌机）。密码不要含 & 和 ?，会把地址截断"
+  },
+  {
+    key: "topsee",
+    label: "天视通",
+    abbr: "TS",
+    brand: "#6d5bd0",
+    brandDark: "#a897f0",
+    path: "/mpeg4",
+    channel: false,
+    hint: "单通道机型，多通道型号路径后缀不同（如 /mpeg4ch2），对不上时改用自定义"
+  },
+  {
+    key: "jovision",
+    label: "中维世纪",
+    abbr: "ZW",
+    brand: "#1f7a8c",
+    brandDark: "#5fc0d2",
+    path: "/h264/ch{ch2}/main/av_stream"
+  },
+  { key: "jooan", label: "乔安", abbr: "JA", brand: "#a0522d", brandDark: "#d99669", path: "/{ch}1" },
+  {
+    key: "ezviz",
+    label: "萤石",
+    abbr: "EZ",
+    brand: "#00b3a4",
+    brandDark: "#4ee0d2",
+    path: "/ch{ch}/main",
+    hint: "密码填机身贴纸上的 6 位验证码，不是萤石 App 的登录密码"
+  },
+  {
+    key: "imou",
+    label: "乐橙",
+    abbr: "LC",
+    brand: "#ff6a00",
+    brandDark: "#ffa15c",
+    path: "/cam/realmonitor?channel={ch}&subtype=0",
+    hint: "密码填设备安全码（机身标签），不是乐橙 App 的登录密码"
+  },
+  {
+    key: "huawei",
+    label: "华为好望",
+    abbr: "HW",
+    brand: "#a30f3c",
+    brandDark: "#ef6b91",
+    path: "/LiveMedia/ch{ch}/Media1",
+    hint: "通道号写 ch1 不是 ch01；子码流把 Media1 换成 Media2"
+  }
 ];
 
 /** 断线重试给中文档位，别让用户对着 -1 猜含义。 */
@@ -211,6 +285,16 @@ const retryOptions = computed(() => {
   return options;
 });
 
+/** 通道号两种写法：{ch} 原样，{ch2} 补到两位（中维、华为要求 ch01 这种）。 */
+function fillPath(path: string, username: string, password: string): string {
+  const channel = String(endpoint.channel ?? 1);
+  return path
+    .replace("{user}", username)
+    .replace("{pass}", password)
+    .replace("{ch2}", channel.padStart(2, "0"))
+    .replace("{ch}", channel);
+}
+
 /** 由 IP/端口/账号/通道拼出的地址；自定义模板直接回用户手填的那串。 */
 const builtSourceUrl = computed(() => {
   const template = activeTemplate.value;
@@ -218,12 +302,14 @@ const builtSourceUrl = computed(() => {
   const ip = endpoint.ip.trim();
   if (!ip) return "";
   const username = endpoint.username.trim();
+  const host = `${ip}:${endpoint.port ?? 554}`;
+  // 雄迈这类把凭据写在路径参数里，拼在 @ 前面设备不认，且编码了也不认（& ? 必须原样）
+  if (template.authInPath) return `rtsp://${host}${fillPath(template.path, username, endpoint.password)}`;
   // 账号密码里可能有 @ : / 等字符，不编码会把 URL 拆坏
   const auth = username
     ? `${encodeURIComponent(username)}${endpoint.password ? `:${encodeURIComponent(endpoint.password)}` : ""}@`
     : "";
-  const path = template.path.replace("{ch}", String(endpoint.channel ?? 1));
-  return `rtsp://${auth}${ip}:${endpoint.port ?? 554}${path}`;
+  return `rtsp://${auth}${host}${fillPath(template.path, username, endpoint.password)}`;
 });
 
 const effectiveSourceUrl = computed(() => (form.editing ? form.sourceUrl : builtSourceUrl.value));
@@ -291,6 +377,10 @@ function validateForm(): string | null {
   if (!form.editing) {
     if (!form.nodeId) return "请选择媒体节点";
     if (activeTemplate.value.path && !endpoint.ip.trim()) return "请填写设备 IP";
+    // 雄迈这类凭据写在地址参数里：& ? # 会截断地址，且设备不认编码后的写法，只能让用户改密码
+    if (activeTemplate.value.authInPath && /[&?#]/.test(endpoint.username + endpoint.password)) {
+      return "该厂家的账号密码写在地址里，不能含 & ? # 字符，请先改设备密码";
+    }
     const url = effectiveSourceUrl.value;
     if (!url) return "请填写拉流地址";
     if (!/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(url)) return "拉流地址必须以 rtsp:// 等协议开头且不能含空格";
@@ -655,7 +745,7 @@ function changePageSize(size: number) {
               class="pull-proxy-templates__card"
               :class="{ 'is-active': form.templateKey === template.key }"
               :style="`--tpl-light:${template.brand};--tpl-dark:${template.brandDark}`"
-              :title="template.label"
+              :title="template.hint || template.label"
               @click="selectTemplate(template.key)"
             >
               <span class="pull-proxy-templates__glyph">{{ template.abbr }}</span>
@@ -689,14 +779,17 @@ function changePageSize(size: number) {
 
         <!-- 厂家模板：填 IP / 端口 / 账号，地址自动生成 -->
         <template v-else>
-          <div class="pull-proxy-form__row pull-proxy-form__row--host">
+          <div
+            class="pull-proxy-form__row"
+            :class="activeTemplate.channel === false ? 'pull-proxy-form__row--host2' : 'pull-proxy-form__row--host'"
+          >
             <a-form-item label="设备 IP">
               <a-input v-model="endpoint.ip" placeholder="192.168.1.64" />
             </a-form-item>
             <a-form-item label="端口">
               <a-input-number v-model="endpoint.port" :min="1" :max="65535" hide-button placeholder="554" />
             </a-form-item>
-            <a-form-item label="通道号">
+            <a-form-item v-if="activeTemplate.channel !== false" label="通道号">
               <a-input-number v-model="endpoint.channel" :min="1" :max="64" />
             </a-form-item>
           </div>
@@ -885,6 +978,11 @@ function changePageSize(size: number) {
 .pull-proxy-form__row--host {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
 }
+
+/* 单通道机型没有通道号，两列均分 */
+.pull-proxy-form__row--host2 {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
 .pull-proxy-form__row--switches {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
@@ -895,7 +993,7 @@ function changePageSize(size: number) {
 /* 厂家模板卡片：一行六张，图标在上、名称在下；选中态换品牌色边框 + 实心图标 */
 .pull-proxy-templates {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 8px;
   width: 100%;
 }
@@ -1032,6 +1130,7 @@ function changePageSize(size: number) {
 @media (width <= 900px) {
   .pull-proxy-form__row,
   .pull-proxy-form__row--host,
+  .pull-proxy-form__row--host2,
   .pull-proxy-form__row--switches {
     grid-template-columns: 1fr;
   }
