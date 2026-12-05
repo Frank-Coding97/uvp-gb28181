@@ -46,6 +46,28 @@ func (r *GormRepo) FindChannelByStream(ctx context.Context, streamID string) (*m
 	return &channel, nil
 }
 
+// FindPushIngestByMedia 按节点 + app/stream 反查推流接入。
+//
+// ⛔ 用 Find 而不是 First：生产装了 MaskNotDataError，First 查不到会返回
+// nil error + 零值结构体，调用方会把零值当"查到了"（见 topics/gorm-masked-notfound.md）。
+// 这里用 RowsAffected 判存在性，查不到返回 (nil, nil)。
+func (r *GormRepo) FindPushIngestByMedia(ctx context.Context, nodeID int64, app, stream string) (*models.GbZLMPushIngest, error) {
+	if nodeID <= 0 || app == "" || stream == "" {
+		return nil, nil
+	}
+	var row models.GbZLMPushIngest
+	result := r.db.WithContext(ctx).
+		Where("node_id = ? AND app = ? AND stream = ?", nodeID, app, stream).
+		Limit(1).Find(&row)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, nil
+	}
+	return &row, nil
+}
+
 func (r *GormRepo) SetDesired(ctx context.Context, channelID uint, enabled bool) (*models.GbChannel, error) {
 	now := time.Now()
 	state := models.CloudRecordingStateStopping

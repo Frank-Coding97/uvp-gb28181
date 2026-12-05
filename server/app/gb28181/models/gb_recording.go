@@ -22,6 +22,11 @@ const (
 	RecordingFileSourceHook      = "hook"
 	RecordingFileSourceReconcile = "reconcile"
 
+	// RecordingOwnerChannel 是默认归属：国标通道。历史行与录像缓存分片都是它。
+	RecordingOwnerChannel = "channel"
+	// RecordingOwnerPushIngest 表示这条录像属于一路「推流接入」，没有通道。
+	RecordingOwnerPushIngest = "push_ingest"
+
 	RecordingMetadataComplete = "complete"
 	RecordingMetadataPartial  = "partial"
 
@@ -55,14 +60,22 @@ func (GbRecordingSession) TableName() string { return "gb_recording_session" }
 
 // GbRecordingFile is the durable index emitted by ZLM's on_record_mp4 hook.
 type GbRecordingFile struct {
-	ID                 uint64     `gorm:"primaryKey" json:"-"`
-	SessionID          *uint64    `gorm:"column:session_id;index" json:"-"`
-	ChannelID          uint       `gorm:"column:channel_id;not null;index:idx_recording_file_channel_start,priority:1" json:"-"`
-	DeviceID           string     `gorm:"column:device_id;size:20;not null;index:idx_recording_file_device_start,priority:1" json:"-"`
-	ChannelCode        string     `gorm:"column:channel_code;size:20;not null;default:''" json:"-"`
-	ChannelName        string     `gorm:"column:channel_name;size:255;not null;default:''" json:"-"`
-	DeviceName         string     `gorm:"column:device_name;size:255;not null;default:''" json:"-"`
-	OwnerDeptID        uint       `gorm:"column:owner_dept_id;not null;default:0;index" json:"-"`
+	ID          uint64  `gorm:"primaryKey" json:"-"`
+	SessionID   *uint64 `gorm:"column:session_id;index" json:"-"`
+	ChannelID   uint    `gorm:"column:channel_id;not null;index:idx_recording_file_channel_start,priority:1" json:"-"`
+	DeviceID    string  `gorm:"column:device_id;size:20;not null;index:idx_recording_file_device_start,priority:1" json:"-"`
+	ChannelCode string  `gorm:"column:channel_code;size:20;not null;default:''" json:"-"`
+	ChannelName string  `gorm:"column:channel_name;size:255;not null;default:''" json:"-"`
+	DeviceName  string  `gorm:"column:device_name;size:255;not null;default:''" json:"-"`
+	OwnerDeptID uint    `gorm:"column:owner_dept_id;not null;default:0;index" json:"-"`
+	// OwnerType / OwnerID 说明这条录像归属谁：channel（国标通道）或 push_ingest（推流接入）。
+	//
+	// ⛔ 为什么不能只靠 channel_id：推流接入不是通道，channel_id 只能填 0，而列表查询
+	// 历史上把 channel_id=0 当成「录像缓存分片」直接排除。加一个显式归属维度，
+	// 才能既保住那条过滤（缓存分片 owner_type 恒为 channel），又让推流录像进列表。
+	// 通道来源时 owner_id 与 channel_id 同值，写入集中在 attribution 一处，不要各写各的。
+	OwnerType          string     `gorm:"column:owner_type;size:16;not null;default:channel" json:"-"`
+	OwnerID            uint64     `gorm:"column:owner_id;not null;default:0" json:"-"`
 	NodeID             int64      `gorm:"column:node_id;not null" json:"-"`
 	VHost              string     `gorm:"column:vhost;size:128;not null" json:"-"`
 	App                string     `gorm:"column:app;size:64;not null" json:"-"`

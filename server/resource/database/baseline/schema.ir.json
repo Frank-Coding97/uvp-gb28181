@@ -6,7 +6,7 @@
     "live_table_count": 120,
     "included_table_count": 119,
     "excluded_table_count": 20,
-    "schema_fingerprint": "manual_add_gb_zlm_push_ingest_2026_12_05",
+    "schema_fingerprint": "manual_add_push_ingest_av_2026_12_05",
     "policy_rev": 1
   },
   "excluded_tables": {
@@ -12254,6 +12254,24 @@
           "collation": null
         },
         {
+          "name": "owner_type",
+          "type": "varchar(16)",
+          "nullable": false,
+          "default": "channel",
+          "extra": "",
+          "comment": "",
+          "collation": "utf8mb4_general_ci"
+        },
+        {
+          "name": "owner_id",
+          "type": "bigint unsigned",
+          "nullable": false,
+          "default": "0",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
           "name": "file_key",
           "type": "varchar(64)",
           "nullable": false,
@@ -16915,6 +16933,24 @@
           "type": "tinyint(1)",
           "nullable": false,
           "default": "1",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "enable_audio",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "1",
+          "extra": "",
+          "comment": "",
+          "collation": null
+        },
+        {
+          "name": "record_enabled",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "0",
           "extra": "",
           "comment": "",
           "collation": null

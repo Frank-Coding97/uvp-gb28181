@@ -18,6 +18,9 @@ export interface RecordingFile {
   channelId: string;
   channelCode: string;
   channelName: string;
+  /** channel（国标通道）或 push_ingest（推流接入）。后者没有设备与通道编码。 */
+  ownerType?: "channel" | "push_ingest" | string;
+  ownerId?: string;
   deviceId: string;
   deviceName: string;
   node: RecordingNode;

@@ -1,7 +1,7 @@
 -- UVP-GB28181 PostgreSQL release initialization script
 -- Generated from the development schema by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_gb_zlm_push_ingest_2026_12_05
+-- Schema fingerprint: manual_add_push_ingest_av_2026_12_05
 -- Contains production table structures and release baseline data only.
 
 SET client_min_messages TO WARNING;
@@ -1531,6 +1531,8 @@ CREATE TABLE "gb_recording_file" (
   "channel_name" VARCHAR(255) NOT NULL DEFAULT '',
   "device_name" VARCHAR(255) NOT NULL DEFAULT '',
   "owner_dept_id" BIGINT NOT NULL DEFAULT 0,
+  "owner_type" VARCHAR(16) NOT NULL DEFAULT 'channel',
+  "owner_id" BIGINT NOT NULL DEFAULT 0,
   "file_key" VARCHAR(64) NOT NULL,
   "source" VARCHAR(16) NOT NULL DEFAULT 'hook',
   "metadata_state" VARCHAR(16) NOT NULL DEFAULT 'complete',
@@ -2107,6 +2109,8 @@ CREATE TABLE "gb_zlm_push_ingest" (
   "name" VARCHAR(128) NOT NULL DEFAULT '',
   "secret" VARCHAR(64) NOT NULL,
   "enabled" SMALLINT NOT NULL DEFAULT 1,
+  "enable_audio" SMALLINT NOT NULL DEFAULT 1,
+  "record_enabled" SMALLINT NOT NULL DEFAULT 0,
   "created_by" BIGINT NOT NULL DEFAULT 0,
   "created_at" TIMESTAMP(3) NOT NULL,
   "updated_at" TIMESTAMP(3) NOT NULL,
@@ -3580,7 +3584,8 @@ INSERT INTO "sys_api" ("id", "title", "path", "method", "api_group", "created_at
 (700, '新增推流接入', '/api/gb28181/zlm/push-ingests', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (701, '编辑推流接入', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (702, '重置推流接入密钥', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
-(703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1);
+(703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1);
 INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5") VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -4134,7 +4139,8 @@ INSERT INTO "sys_casbin_rule" ("id", "ptype", "v0", "v1", "v2", "v3", "v4", "v5"
 (10372, 'p', 'role_1', '/api/gb28181/zlm/push-ingests', 'POST', '*', '', ''),
 (10373, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '*', '', ''),
 (10374, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '*', '', ''),
-(10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', '');
+(10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', ''),
+(10376, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '*', '', '');
 INSERT INTO "sys_civil_code" ("code", "name", "short_name", "parent_code", "level", "pinyin", "created_at", "updated_at") VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8520,7 +8526,8 @@ INSERT INTO "sys_menu_api" ("menu_id", "api_id") VALUES
 (140418, 700),
 (140418, 701),
 (140418, 702),
-(140418, 703);
+(140418, 703),
+(140418, 704);
 INSERT INTO "sys_openapi_security_state" ("id", "must_auth_locked", "locked_at", "lock_version") VALUES
 (1, false, NULL, 0);
 INSERT INTO "sys_role" ("id", "name", "sort", "status", "description", "parent_id", "created_at", "updated_at", "deleted_at", "created_by", "data_scope", "checked_depts") VALUES
@@ -8766,8 +8773,8 @@ INSERT INTO "sys_users" ("id", "username", "password", "email", "status", "dept_
 -- 自增水位：种子行用的是显式 id，PostgreSQL 的序列不会自己前进，
 -- 不补这一步，全新装环境第一次 INSERT 就会撞主键。
 SELECT setval(pg_get_serial_sequence('gb_sip_security_policy', 'id'), 1, true);
-SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 703, true);
-SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10375, true);
+SELECT setval(pg_get_serial_sequence('sys_api', 'id'), 704, true);
+SELECT setval(pg_get_serial_sequence('sys_casbin_rule', 'id'), 10376, true);
 SELECT setval(pg_get_serial_sequence('sys_department', 'id'), 1, true);
 SELECT setval(pg_get_serial_sequence('sys_dict', 'id'), 38, true);
 SELECT setval(pg_get_serial_sequence('sys_dict_item', 'id'), 299, true);

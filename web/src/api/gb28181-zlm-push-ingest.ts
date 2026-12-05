@@ -19,6 +19,13 @@ export interface ZLMPushIngest {
   /** 固定密钥，地址以 ?key= 携带；重置后旧地址立即失效。 */
   secret: string;
   enabled: boolean;
+  /**
+   * 这路推流要不要音频轨。false 时 ZLM 在 on_publish 后直接丢弃音频轨，
+   * 所有协议、所有观看者看到的都是纯视频流 —— 不是播放器静音。
+   */
+  enableAudio: boolean;
+  /** 对方一推上来就自动录 MP4，文件进云端录像。 */
+  recordEnabled: boolean;
   createdBy: number;
   createdAt: number;
   /** 已带 ?key=；节点没开对应协议时为空串。 */
@@ -55,11 +62,16 @@ export interface ZLMPushIngestCreateRequest {
   app?: string;
   stream: string;
   name?: string;
+  /** 不传按 true 处理（保留声音）。 */
+  enableAudio?: boolean;
+  recordEnabled?: boolean;
 }
 
 export interface ZLMPushIngestPatch {
   name?: string;
   enabled?: boolean;
+  enableAudio?: boolean;
+  recordEnabled?: boolean;
 }
 
 export const listZLMPushIngests = (query: ZLMPushIngestQuery = {}, signal?: AbortSignal) => {

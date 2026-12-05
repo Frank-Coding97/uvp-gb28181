@@ -105,9 +105,10 @@ const pushIngestPlayback = computed<PushIngestPlayback | null>(() => {
     app: record.app,
     nodeId: record.nodeId,
     nodeName: record.nodeName,
-    // 推流接入没有「要不要音频」的开关：音频由推流方带。这里按有音频处理，
-    // 对方没推音频时只是静音，不会因此连画面都不出（⛔ 见控制台的 playerHasAudio）。
-    enableAudio: true,
+    // 音频开关关掉时，ZLM 在 on_publish 就已经把音频轨丢了，播放器自然也没声音；
+    // 这里跟着传是为了让控制台的 has-audio 判断与实际流一致，
+    // 不会出现「开关关了、播放器还在等音频轨」的错位。
+    enableAudio: record.enableAudio,
     playbackUrls: record.playbackUrls || {}
   };
 });
@@ -257,10 +258,13 @@ const form = reactive({
   nodeId: undefined as number | undefined,
   app: "live",
   stream: "",
-  name: ""
+  name: "",
+  // 默认保留声音；录制默认关 —— 不能让人建一条接入就悄悄占磁盘。
+  enableAudio: true,
+  recordEnabled: false
 });
 const editing = ref<ZLMPushIngest | null>(null);
-const editForm = reactive({ saving: false, name: "", enabled: true });
+const editForm = reactive({ saving: false, name: "", enabled: true, enableAudio: true, recordEnabled: false });
 const deleting = ref<ZLMPushIngest | null>(null);
 const deletingBusy = ref(false);
 const resetting = ref<ZLMPushIngest | null>(null);
@@ -332,6 +336,8 @@ function openCreate() {
   form.app = "live";
   form.stream = "";
   form.name = "";
+  form.enableAudio = true;
+  form.recordEnabled = false;
   form.visible = true;
 }
 
@@ -352,7 +358,9 @@ async function submitCreate() {
       nodeId: form.nodeId,
       app: form.app.trim() || undefined,
       stream: form.stream.trim(),
-      name: form.name.trim() || undefined
+      name: form.name.trim() || undefined,
+      enableAudio: form.enableAudio,
+      recordEnabled: form.recordEnabled
     });
     if (response.code !== 0 || !response.data) throw new Error(response.message || "创建失败");
     form.visible = false;
@@ -370,6 +378,8 @@ function openEdit(record: ZLMPushIngest) {
   editing.value = record;
   editForm.name = record.name;
   editForm.enabled = record.enabled;
+  editForm.enableAudio = record.enableAudio;
+  editForm.recordEnabled = record.recordEnabled;
 }
 
 async function submitEdit() {
@@ -377,7 +387,12 @@ async function submitEdit() {
   if (!record) return;
   editForm.saving = true;
   try {
-    const response = await updateZLMPushIngest(record.id, { name: editForm.name.trim(), enabled: editForm.enabled });
+    const response = await updateZLMPushIngest(record.id, {
+      name: editForm.name.trim(),
+      enabled: editForm.enabled,
+      enableAudio: editForm.enableAudio,
+      recordEnabled: editForm.recordEnabled
+    });
     if (response.code !== 0) throw new Error(response.message || "保存失败");
     editing.value = null;
     Message.success("已保存");
@@ -556,6 +571,11 @@ onBeforeUnmount(clearPollTimer);
             <div v-if="record.online" class="subtle" :title="`ZLM 侧观看数 ${record.readerCount}`">
               {{ record.readerCount }} 观看 · {{ formatLiveSecs(record.liveSecs) }}
             </div>
+            <!-- 媒体开关是配置态（不是「此刻在录」），只提示这路流怎么被处理 -->
+            <div v-if="record.recordEnabled || !record.enableAudio" class="push-ingest-flags">
+              <span v-if="record.recordEnabled" class="push-ingest-flag">录制</span>
+              <span v-if="!record.enableAudio" class="push-ingest-flag is-muted">无音频</span>
+            </div>
           </template>
         </a-table-column>
         <a-table-column title="启用" :width="80" align="center">
@@ -659,6 +679,14 @@ onBeforeUnmount(clearPollTimer);
         <a-form-item label="备注" extra="选填，例如「三楼会议室 NVR」。">
           <a-input v-model="form.name" placeholder="谁在推这路流" allow-clear />
         </a-form-item>
+        <div class="push-ingest-switches">
+          <a-form-item label="音频" extra="关闭后这路流在媒体服务器上就没有音频轨，所有人看到的都是纯视频。">
+            <a-switch v-model="form.enableAudio" />
+          </a-form-item>
+          <a-form-item label="录制" extra="开启后对方一推上来就自动录 MP4，录像进云端录像。">
+            <a-switch v-model="form.recordEnabled" />
+          </a-form-item>
+        </div>
       </a-form>
       <template #footer>
         <a-button :disabled="form.saving" @click="form.visible = false">取消</a-button>
@@ -680,6 +708,12 @@ onBeforeUnmount(clearPollTimer);
         </a-form-item>
         <a-form-item label="启用" extra="停用后这路推流会被 on_publish 直接拒绝，地址保留。">
           <a-switch v-model="editForm.enabled" />
+        </a-form-item>
+        <a-form-item label="音频" extra="关闭后这路流在媒体服务器上就没有音频轨，所有人看到的都是纯视频。">
+          <a-switch v-model="editForm.enableAudio" />
+        </a-form-item>
+        <a-form-item label="录制" extra="开启后对方一推上来就自动录 MP4，录像进云端录像。">
+          <a-switch v-model="editForm.recordEnabled" />
         </a-form-item>
       </a-form>
       <template #footer>
@@ -814,6 +848,34 @@ onBeforeUnmount(clearPollTimer);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+/* 两个媒体开关并排，和 App/Stream 同一套栅格 */
+.push-ingest-switches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.push-ingest-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.push-ingest-flag {
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--zlm-success-600);
+  background: color-mix(in srgb, var(--zlm-success-600) 12%, transparent);
+  border-radius: 4px;
+}
+
+.push-ingest-flag.is-muted {
+  color: var(--zlm-text-3);
+  background: color-mix(in srgb, var(--zlm-text-3) 12%, transparent);
 }
 
 .subtle {

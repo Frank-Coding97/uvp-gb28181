@@ -16,7 +16,9 @@ func (r *GormRepo) UpsertCompleteFile(ctx context.Context, attribution Recording
 	now := r.currentTime()
 	file := &models.GbRecordingFile{
 		SessionID: attribution.SessionID, ChannelID: attribution.ChannelID, DeviceID: attribution.DeviceID,
-		NodeID: attribution.NodeID, VHost: event.VHost, App: event.App, Stream: event.Stream,
+		OwnerType: attribution.OwnerType, OwnerID: attribution.OwnerID,
+		ChannelName: attribution.DisplayName,
+		NodeID:      attribution.NodeID, VHost: event.VHost, App: event.App, Stream: event.Stream,
 		FileName: event.FileName, FilePath: event.FilePath, Folder: event.Folder, URL: event.URL,
 		StartTime: &startTime, TimeLen: &timeLen, FileSize: &fileSize,
 		Source: models.RecordingFileSourceHook, MetadataState: models.RecordingMetadataComplete,
@@ -43,6 +45,11 @@ func (r *GormRepo) UpsertCompleteFile(ctx context.Context, attribution Recording
 // 所以这里**先用主键查，查不到再按 `channel_code`（国标编码，稳定）反查一次**，
 // 后者能把"通道被删但设备还在"的存量录像救回来。
 func loadRecordingSnapshots(tx *gorm.DB, file *models.GbRecordingFile) error {
+	// 推流接入没有通道、没有设备：展示名来自接入备注（构造 file 时已带上），
+	// 也没有部门归属。这里必须早返回 —— 走下面的通道反查会拿零值覆盖掉名称。
+	if file.OwnerType == models.RecordingOwnerPushIngest {
+		return nil
+	}
 	channel, found := lookupChannel(tx, file)
 	if found {
 		file.ChannelCode = channel.ChannelID
@@ -71,8 +78,10 @@ func loadRecordingSnapshots(tx *gorm.DB, file *models.GbRecordingFile) error {
 //
 // ⛔ 判据说明：这里**故意不把 `err != nil` 当成"查不到"就立即返回**。
 // `First` 查不到时的 err 形态**取决于是否装了 `MaskNotDataError`**：
-//   · 生产（装了屏蔽回调）⇒ err == nil，靠 RowsAffected 判断；
-//   · 未装回调的环境（部分单测、外部工具、直接 new 的 gorm）⇒ err 可能是 ErrRecordNotFound。
+//
+//	· 生产（装了屏蔽回调）⇒ err == nil，靠 RowsAffected 判断；
+//	· 未装回调的环境（部分单测、外部工具、直接 new 的 gorm）⇒ err 可能是 ErrRecordNotFound。
+//
 // 两种都要走兜底，所以这里只把"确实查到了"当成功，其余一律继续尝试按编码反查。
 func lookupChannel(tx *gorm.DB, file *models.GbRecordingFile) (models.GbChannel, bool) {
 	if file.ChannelID != 0 {
@@ -143,6 +152,8 @@ func upsertCatalogFile(tx *gorm.DB, file *models.GbRecordingFile, now time.Time)
 	if file.MetadataState == models.RecordingMetadataComplete {
 		updates["session_id"] = file.SessionID
 		updates["channel_id"] = file.ChannelID
+		updates["owner_type"] = file.OwnerType
+		updates["owner_id"] = file.OwnerID
 		updates["device_id"] = file.DeviceID
 		updates["channel_code"] = file.ChannelCode
 		updates["channel_name"] = file.ChannelName
@@ -174,6 +185,14 @@ func upsertCatalogFile(tx *gorm.DB, file *models.GbRecordingFile, now time.Time)
 func prepareCatalogFile(file *models.GbRecordingFile, now time.Time) {
 	if file.FileKey == "" {
 		file.FileKey = BuildFileKey(file.NodeID, file.FilePath)
+	}
+	if file.OwnerType == "" {
+		file.OwnerType = models.RecordingOwnerChannel
+	}
+	// 通道来源的 owner_id 必须与 channel_id 一致：两个字段分开存是为了让
+	// 「缓存分片（channel_id=0）不进列表」这条历史过滤继续成立，不是两套归属。
+	if file.OwnerType == models.RecordingOwnerChannel && file.OwnerID == 0 {
+		file.OwnerID = uint64(file.ChannelID)
 	}
 	if file.Source == "" {
 		file.Source = models.RecordingFileSourceHook

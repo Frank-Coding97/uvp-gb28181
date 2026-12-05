@@ -211,7 +211,11 @@
                   </a-table-column>
                   <a-table-column title="设备" :width="FILE_TABLE_COLUMN_WIDTHS.device">
                     <template #cell="{ record }">
-                      <div class="recording-entity-cell">
+                      <!-- 推流接入没有设备：写「推流接入」比一个「--」有用，能直接看出录像来源 -->
+                      <div v-if="record.ownerType === 'push_ingest'" class="recording-entity-cell">
+                        <span>推流接入</span><small>第三方推流</small>
+                      </div>
+                      <div v-else class="recording-entity-cell">
                         <span>{{ record.deviceName || record.deviceId || "--" }}</span
                         ><small>{{ entitySubLine(record.deviceName, record.deviceId) }}</small>
                       </div>

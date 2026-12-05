@@ -107,7 +107,15 @@ describe("PushIngestPanel 新增推流地址", () => {
     vm.form.name = "会议室";
     await vm.submitCreate();
 
-    expect(api.create).toHaveBeenCalledWith({ nodeId: 1, app: "live", stream: "cam-1", name: "会议室" });
+    // 音频默认开、录制默认关：这两个值必须一起提交，否则后端拿不到用户的选择。
+    expect(api.create).toHaveBeenCalledWith({
+      nodeId: 1,
+      app: "live",
+      stream: "cam-1",
+      name: "会议室",
+      enableAudio: true,
+      recordEnabled: false
+    });
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(vm.form.visible).toBe(false);
   });
@@ -317,5 +325,68 @@ describe("PushIngestPanel 输入过滤", () => {
     // ⛔ 模型没变时 Vue 不会重渲染，必须手工把输入框改回去，
     //    否则界面显示 abc中、实际提交 abc，用户完全看不出来。
     expect(input.value).toBe("abc");
+  });
+});
+
+describe("PushIngestPanel 媒体开关", () => {
+  const row = (patch: Record<string, unknown> = {}) => ({
+    id: 1,
+    nodeId: 1,
+    nodeName: "节点 1",
+    app: "live",
+    stream: "cam-1",
+    name: "会议室",
+    secret: "s",
+    enabled: true,
+    enableAudio: true,
+    recordEnabled: false,
+    createdBy: 1,
+    createdAt: 0,
+    rtmpUrl: "rtmp://10.0.0.7:1935/live/cam-1?key=s",
+    rtspUrl: "",
+    portsProbed: true,
+    online: true,
+    readerCount: 0,
+    bytesSpeed: 0,
+    liveSecs: 0,
+    playbackUrls: { wsFlv: "ws://10.0.0.7:11980/live/cam-1.live.flv" },
+    ...patch
+  });
+
+  it("submits both switches when editing", async () => {
+    api.update.mockResolvedValue({ code: 0, message: "", data: { id: 1 } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    vm.openEdit(row());
+    // 打开编辑要回填当前值，不能一保存就把配置重置成默认
+    expect(vm.editForm.enableAudio).toBe(true);
+    expect(vm.editForm.recordEnabled).toBe(false);
+
+    vm.editForm.enableAudio = false;
+    vm.editForm.recordEnabled = true;
+    await vm.submitEdit();
+
+    expect(api.update).toHaveBeenCalledWith(1, {
+      name: "会议室",
+      enabled: true,
+      enableAudio: false,
+      recordEnabled: true
+    });
+  });
+
+  it("keeps the console in sync with the audio switch", async () => {
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    vm.openPlayer(row());
+    expect(vm.pushIngestPlayback.enableAudio).toBe(true);
+
+    vm.closePlayer();
+    // 关掉音频后播放器不能还按「有音频」去等音轨
+    vm.openPlayer(row({ enableAudio: false }));
+    expect(vm.pushIngestPlayback.enableAudio).toBe(false);
   });
 });

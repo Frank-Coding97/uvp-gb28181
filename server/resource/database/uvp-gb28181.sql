@@ -1,7 +1,7 @@
 -- UVP-GB28181 MySQL 8.0 release initialization script
 -- Generated from the development schema (8.0.46) by
 -- server/resource/database/baseline/generate_sql.py. Do not edit by hand.
--- Schema fingerprint: manual_add_gb_zlm_push_ingest_2026_12_05
+-- Schema fingerprint: manual_add_push_ingest_av_2026_12_05
 -- Contains production table structures and release baseline data only.
 -- Excludes demo content and all environment-specific device, media-node,
 -- SIP, cascade, alarm, trace, and operation data.
@@ -1513,6 +1513,8 @@ CREATE TABLE `gb_recording_file` (
   `channel_name` varchar(255) NOT NULL DEFAULT '' COMMENT '通道名称快照',
   `device_name` varchar(255) NOT NULL DEFAULT '' COMMENT '设备名称快照',
   `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '归属部门快照',
+  `owner_type` varchar(16) NOT NULL DEFAULT 'channel',
+  `owner_id` bigint unsigned NOT NULL DEFAULT 0,
   `file_key` varchar(64) NOT NULL,
   `source` varchar(16) NOT NULL DEFAULT 'hook' COMMENT 'hook/reconcile',
   `metadata_state` varchar(16) NOT NULL DEFAULT 'complete' COMMENT 'complete/partial',
@@ -2095,6 +2097,8 @@ CREATE TABLE `gb_zlm_push_ingest` (
   `name` varchar(128) NOT NULL DEFAULT '',
   `secret` varchar(64) NOT NULL,
   `enabled` tinyint(1) NOT NULL DEFAULT 1,
+  `enable_audio` tinyint(1) NOT NULL DEFAULT 1,
+  `record_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `created_by` bigint unsigned NOT NULL DEFAULT 0,
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
@@ -3443,7 +3447,8 @@ INSERT INTO `sys_api` (`id`, `title`, `path`, `method`, `api_group`, `created_at
 (700, '新增推流接入', '/api/gb28181/zlm/push-ingests', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (701, '编辑推流接入', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
 (702, '重置推流接入密钥', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
-(703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1);
+(703, '删除推流接入', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '流媒体管理', '2026-12-05 16:10:00.000000', '2026-12-05 16:10:00.000000', NULL, 1),
+(704, '断开推流接入', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '流媒体管理', '2026-12-05 16:52:00.000000', '2026-12-05 16:52:00.000000', NULL, 1);
 INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`) VALUES
 (6266, 'g', 'user_1', 'role_1', '*', '', '', ''),
 (8166, 'p', 'role_3', '/api/users/logout', 'POST', '*', '', ''),
@@ -3997,7 +4002,8 @@ INSERT INTO `sys_casbin_rule` (`id`, `ptype`, `v0`, `v1`, `v2`, `v3`, `v4`, `v5`
 (10372, 'p', 'role_1', '/api/gb28181/zlm/push-ingests', 'POST', '*', '', ''),
 (10373, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'PUT', '*', '', ''),
 (10374, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/reset', 'POST', '*', '', ''),
-(10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', '');
+(10375, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id', 'DELETE', '*', '', ''),
+(10376, 'p', 'role_1', '/api/gb28181/zlm/push-ingests/:id/stop', 'POST', '*', '', '');
 INSERT INTO `sys_civil_code` (`code`, `name`, `short_name`, `parent_code`, `level`, `pinyin`, `created_at`, `updated_at`) VALUES
 ('110000', '北京市', '北京市', '', 1, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
 ('110100', '北京市市辖区', '市辖区', '110000', 2, '', '2026-07-18 17:27:38.000000', '2026-07-18 17:27:38.000000'),
@@ -8383,7 +8389,8 @@ INSERT INTO `sys_menu_api` (`menu_id`, `api_id`) VALUES
 (140418, 700),
 (140418, 701),
 (140418, 702),
-(140418, 703);
+(140418, 703),
+(140418, 704);
 INSERT INTO `sys_openapi_security_state` (`id`, `must_auth_locked`, `locked_at`, `lock_version`) VALUES
 (1, 0, NULL, 0);
 INSERT INTO `sys_role` (`id`, `name`, `sort`, `status`, `description`, `parent_id`, `created_at`, `updated_at`, `deleted_at`, `created_by`, `data_scope`, `checked_depts`) VALUES

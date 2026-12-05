@@ -164,3 +164,84 @@ func (f fakeLocationLookup) Lookup(stream string) (int64, bool) {
 	id, ok := f[stream]
 	return id, ok
 }
+
+// 推流接入开了录制：录像必须归到这条接入名下，并且能进云端录像列表。
+// ⛔ channel_id 只能为 0（推流接入不是通道），所以归属靠 owner_type/owner_id。
+func TestIndexRecordMP4AttributesPushIngestRecordings(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	ingest := &models.GbZLMPushIngest{
+		NodeID: 2, App: "live", Stream: "obs-cam", Name: "会议室 OBS", Secret: "s",
+		Enabled: true, EnableAudio: true, RecordEnabled: true,
+	}
+	require.NoError(t, db.Create(ingest).Error)
+	indexer := NewFileIndexer(repo, fakeLocationLookup{})
+	now := time.Now().UTC()
+
+	indexed, err := indexer.IndexRecordMP4(context.Background(), 2, RecordMP4Event{
+		VHost: models.DefaultRecordingVHost, App: "live", Stream: "obs-cam",
+		FileName: "2026-12-05-17-00-00.mp4", FilePath: "/record/live/obs-cam/file.mp4",
+		StartTime: now, TimeLen: 1800, FileSize: 1024,
+	})
+	require.NoError(t, err)
+	require.True(t, indexed)
+
+	var file models.GbRecordingFile
+	require.NoError(t, db.Where("file_key = ?", BuildFileKey(2, "/record/live/obs-cam/file.mp4")).First(&file).Error)
+	require.Equal(t, models.RecordingOwnerPushIngest, file.OwnerType)
+	require.EqualValues(t, ingest.ID, file.OwnerID)
+	require.Zero(t, file.ChannelID, "推流接入不是通道，channel_id 必须为 0")
+	require.Equal(t, "会议室 OBS", file.ChannelName, "展示名取接入备注")
+	require.Empty(t, file.DeviceID)
+}
+
+// 没开录制的推流接入：哪怕 ZLM 误回调也不入库，避免目录里冒出没打开的录像。
+func TestIndexRecordMP4SkipsPushIngestWithoutRecording(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	require.NoError(t, db.Create(&models.GbZLMPushIngest{
+		NodeID: 2, App: "live", Stream: "obs-cam", Name: "没开录制", Secret: "s",
+		Enabled: true, EnableAudio: true, RecordEnabled: false,
+	}).Error)
+	indexer := NewFileIndexer(repo, fakeLocationLookup{})
+
+	indexed, err := indexer.IndexRecordMP4(context.Background(), 2, RecordMP4Event{
+		VHost: models.DefaultRecordingVHost, App: "live", Stream: "obs-cam",
+		FilePath: "/record/live/obs-cam/file.mp4", StartTime: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.False(t, indexed)
+}
+
+// 列表口径：推流录像要出现，录像缓存分片（channel_id=0 且 owner_type=channel）继续被排除。
+func TestCatalogListIncludesPushIngestAndStillHidesCacheSegments(t *testing.T) {
+	db := newRepoTestDB(t)
+	repo := NewGormRepo(db)
+	now := time.Now().UTC()
+	sixty, thirty := 60.0, 30.0
+
+	pushFile := &models.GbRecordingFile{
+		OwnerType: models.RecordingOwnerPushIngest, OwnerID: 42,
+		NodeID: 2, VHost: models.DefaultRecordingVHost, App: "live", Stream: "obs-cam",
+		FileKey: "push-1", FileName: "push.mp4", FilePath: "/record/push.mp4",
+		ChannelName: "会议室 OBS", StartTime: &now, TimeLen: &sixty,
+		Source: models.RecordingFileSourceHook, MetadataState: models.RecordingMetadataComplete,
+		DiscoveredAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, db.Create(pushFile).Error)
+
+	cacheSegment := &models.GbRecordingFile{
+		OwnerType: models.RecordingOwnerChannel, OwnerID: 0,
+		NodeID: 2, VHost: models.DefaultRecordingVHost, App: models.DefaultRecordingApp, Stream: "pb-cache",
+		FileKey: "cache-1", FileName: "seg.mp4", FilePath: "/record/seg.mp4",
+		StartTime: &now, TimeLen: &thirty,
+		Source: models.RecordingFileSourceHook, MetadataState: models.RecordingMetadataComplete,
+		DiscoveredAt: now, UpdatedAt: now,
+	}
+	require.NoError(t, db.Create(cacheSegment).Error)
+
+	page, err := repo.ListCatalogFiles(context.Background(), FileQuery{Page: 1, PageSize: 20, FullAccess: true})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1, "只应出现推流录像，缓存分片必须继续被排除")
+	require.Equal(t, "push-1", page.Files[0].FileKey)
+}

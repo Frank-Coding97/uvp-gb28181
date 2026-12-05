@@ -43,7 +43,7 @@ type PushIngestStore interface {
 	GetByID(ctx context.Context, id uint64) (*gbmodels.GbZLMPushIngest, error)
 	GetByIdentity(ctx context.Context, nodeID int64, app, stream string) (*gbmodels.GbZLMPushIngest, error)
 	List(ctx context.Context, filter repo.PushIngestFilter) ([]gbmodels.GbZLMPushIngest, error)
-	UpdateMeta(ctx context.Context, id uint64, name string, enabled bool) (*gbmodels.GbZLMPushIngest, error)
+	UpdateMeta(ctx context.Context, id uint64, meta repo.PushIngestMeta) (*gbmodels.GbZLMPushIngest, error)
 	UpdateSecret(ctx context.Context, id uint64, secret string) (*gbmodels.GbZLMPushIngest, error)
 	Delete(ctx context.Context, id uint64) error
 }
@@ -90,28 +90,38 @@ type PushIngestCreateInput struct {
 	App    string `json:"app"`
 	Stream string `json:"stream"`
 	Name   string `json:"name"`
+	// EnableAudio 留空按 true 处理：默认保留声音，静音是显式选择。
+	EnableAudio *bool `json:"enableAudio"`
+	// RecordEnabled 默认 false：不能让人建一条接入就悄悄开始占磁盘。
+	RecordEnabled bool `json:"recordEnabled"`
 }
 
-// PushIngestPatch 只允许改备注与启用状态：
+// PushIngestPatch 只允许改备注、启用状态与两个媒体开关：
 // 节点、app、stream 是身份，密钥有单独的重置入口。
 type PushIngestPatch struct {
-	Name    string `json:"name"`
-	Enabled *bool  `json:"enabled"`
+	Name          string `json:"name"`
+	Enabled       *bool  `json:"enabled"`
+	EnableAudio   *bool  `json:"enableAudio"`
+	RecordEnabled *bool  `json:"recordEnabled"`
 }
 
 // PushIngestView 是列表返回的形状。密钥与完整地址一并返回 —— 这个页面的
 // 核心用途就是「把地址复制给推流方」，藏起来等于不能用。
 type PushIngestView struct {
-	ID        uint64 `json:"id"`
-	NodeID    int64  `json:"nodeId"`
-	NodeName  string `json:"nodeName"`
-	App       string `json:"app"`
-	Stream    string `json:"stream"`
-	Name      string `json:"name"`
-	Secret    string `json:"secret"`
-	Enabled   bool   `json:"enabled"`
-	CreatedBy uint64 `json:"createdBy"`
-	CreatedAt int64  `json:"createdAt"`
+	ID       uint64 `json:"id"`
+	NodeID   int64  `json:"nodeId"`
+	NodeName string `json:"nodeName"`
+	App      string `json:"app"`
+	Stream   string `json:"stream"`
+	Name     string `json:"name"`
+	Secret   string `json:"secret"`
+	Enabled  bool   `json:"enabled"`
+	// EnableAudio=false 表示这路流在 ZLM 侧就没有音频轨（不是播放静音）。
+	EnableAudio bool `json:"enableAudio"`
+	// RecordEnabled=true 表示对方一推上来 ZLM 就自动录 MP4，文件进云端录像。
+	RecordEnabled bool   `json:"recordEnabled"`
+	CreatedBy     uint64 `json:"createdBy"`
+	CreatedAt     int64  `json:"createdAt"`
 
 	// RTMPURL / RTSPURL 已带 ?key=。节点没开对应协议时为空串。
 	RTMPURL string `json:"rtmpUrl"`
@@ -205,6 +215,8 @@ func (m *PushIngestManager) Create(ctx context.Context, actorUserID uint64, in P
 	row := &gbmodels.GbZLMPushIngest{
 		NodeID: in.NodeID, App: app, Stream: stream, Name: name,
 		Secret: secret, Enabled: true, CreatedBy: actorUserID,
+		EnableAudio:   in.EnableAudio == nil || *in.EnableAudio,
+		RecordEnabled: in.RecordEnabled,
 	}
 	if err := m.config.Create(ctx, row); err != nil {
 		if errors.Is(err, repo.ErrPushIngestConflict) {
@@ -229,11 +241,21 @@ func (m *PushIngestManager) Update(ctx context.Context, id uint64, patch PushIng
 	if patch.Enabled != nil {
 		enabled = *patch.Enabled
 	}
+	enableAudio := current.EnableAudio
+	if patch.EnableAudio != nil {
+		enableAudio = *patch.EnableAudio
+	}
+	recordEnabled := current.RecordEnabled
+	if patch.RecordEnabled != nil {
+		recordEnabled = *patch.RecordEnabled
+	}
 	name := strings.TrimSpace(patch.Name)
 	if utf8.RuneCountInString(name) > pushIngestMaxNameRunes {
 		return nil, NewValidationError(map[string]string{"name": "备注过长"})
 	}
-	updated, err := m.config.UpdateMeta(ctx, id, name, enabled)
+	updated, err := m.config.UpdateMeta(ctx, id, repo.PushIngestMeta{
+		Name: name, Enabled: enabled, EnableAudio: enableAudio, RecordEnabled: recordEnabled,
+	})
 	if err != nil {
 		return nil, pushIngestRowError(err)
 	}
@@ -300,27 +322,50 @@ func (m *PushIngestManager) StopStream(ctx context.Context, id uint64) (*PushIng
 	return &PushIngestStopResult{ID: id, Closed: closed > 0}, nil
 }
 
-// AuthorizePublish 供 on_publish 钩子校验推流密钥。
+// PushIngestPublishDecision 是 on_publish 需要的全部结论：放不放行，以及
+// 这路流在 ZLM 侧要怎么处理。
 //
-// 返回 configured=false 表示这路 app/stream 没有登记过 —— 保持历史行为放行，
+// ⛔ 协议参数只在「登记过且密钥通过」时下发（ApplyProtocol=true）。
+// 未登记的流如果被顺手改了 enable_audio / enable_mp4，等于用一次推流就改掉
+// ZLM 的全局默认行为，其他推流会被牵连。
+type PushIngestPublishDecision struct {
+	Configured bool
+	Allowed    bool
+
+	ApplyProtocol bool
+	// EnableAudio=false ⇒ ZLM 丢弃音频轨（纯视频流）。
+	EnableAudio bool
+	// EnableMP4=true ⇒ ZLM 自动录 MP4，文件通过 on_record_mp4 回到平台。
+	EnableMP4 bool
+}
+
+// AuthorizePublish 供 on_publish 钩子校验推流密钥，并给出媒体开关。
+//
+// 返回 Configured=false 表示这路 app/stream 没有登记过 —— 保持历史行为放行，
 // 否则升级当天所有既有推流会被一起挡掉。
 // 登记过但停用、或密钥不匹配一律拒绝；数据库出错也拒绝（fail-closed）。
-func (m *PushIngestManager) AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (configured bool, allowed bool, err error) {
+func (m *PushIngestManager) AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (PushIngestPublishDecision, error) {
 	if m == nil || m.config == nil || nodeID <= 0 {
-		return false, true, nil
+		return PushIngestPublishDecision{Allowed: true}, nil
 	}
 	row, err := m.config.GetByIdentity(ctx, nodeID, app, stream)
 	if errors.Is(err, repo.ErrPushIngestNotFound) {
-		return false, true, nil
+		return PushIngestPublishDecision{Allowed: true}, nil
 	}
 	if err != nil {
-		return true, false, err
+		return PushIngestPublishDecision{Configured: true}, err
 	}
 	if !row.Enabled {
-		return true, false, nil
+		return PushIngestPublishDecision{Configured: true}, nil
 	}
 	// 定长比较，避免按字节提前返回泄露前缀。
-	return true, subtle.ConstantTimeCompare([]byte(row.Secret), []byte(key)) == 1, nil
+	allowed := subtle.ConstantTimeCompare([]byte(row.Secret), []byte(key)) == 1
+	return PushIngestPublishDecision{
+		Configured: true, Allowed: allowed,
+		ApplyProtocol: allowed,
+		EnableAudio:   row.EnableAudio,
+		EnableMP4:     row.RecordEnabled,
+	}, nil
 }
 
 // ShouldKeepOnNoneReader 回答「这路推流无人观看时保不保」。
@@ -384,6 +429,7 @@ func (m *PushIngestManager) viewOf(row gbmodels.GbZLMPushIngest, mediaNode *node
 	view := PushIngestView{
 		ID: row.ID, NodeID: row.NodeID, App: row.App, Stream: row.Stream,
 		Name: row.Name, Secret: row.Secret, Enabled: row.Enabled,
+		EnableAudio: row.EnableAudio, RecordEnabled: row.RecordEnabled,
 		CreatedBy: row.CreatedBy, CreatedAt: row.CreatedAt.UnixMilli(),
 	}
 	if mediaNode != nil {

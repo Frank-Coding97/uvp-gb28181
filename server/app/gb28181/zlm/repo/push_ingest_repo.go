@@ -102,12 +102,24 @@ func (r *PushIngestRepo) List(ctx context.Context, filter PushIngestFilter) ([]g
 	return rows, nil
 }
 
-// UpdateMeta 更新备注与启用状态。节点、app、stream、密钥都不在这里改：
-// 前三个是身份，密钥有单独的重置入口。
-func (r *PushIngestRepo) UpdateMeta(ctx context.Context, id uint64, name string, enabled bool) (*gbmodels.GbZLMPushIngest, error) {
+// PushIngestMeta 是「可以改、但不是身份」的字段集合。
+// 节点/app/stream 是身份，密钥有单独的重置入口，都不在这里。
+type PushIngestMeta struct {
+	Name          string
+	Enabled       bool
+	EnableAudio   bool
+	RecordEnabled bool
+}
+
+// UpdateMeta 更新备注、启用状态与两个媒体开关。
+func (r *PushIngestRepo) UpdateMeta(ctx context.Context, id uint64, meta PushIngestMeta) (*gbmodels.GbZLMPushIngest, error) {
 	result := r.db.WithContext(ctx).Model(&gbmodels.GbZLMPushIngest{}).
 		Where("id = ?", id).
-		Updates(map[string]interface{}{"name": name, "enabled": enabled, "updated_at": r.currentTime()})
+		Updates(map[string]interface{}{
+			"name": meta.Name, "enabled": meta.Enabled,
+			"enable_audio": meta.EnableAudio, "record_enabled": meta.RecordEnabled,
+			"updated_at": r.currentTime(),
+		})
 	if result.Error != nil {
 		return nil, result.Error
 	}

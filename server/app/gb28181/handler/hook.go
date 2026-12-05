@@ -191,7 +191,7 @@ type TalkPublishAuthorizer interface {
 // configured=false 表示这路 app/stream 没有登记过 —— 调用方必须保持历史放行，
 // 否则升级当天所有既有推流会被一起挡掉。登记过但停用、密钥不匹配一律拒绝。
 type PushIngestAuthorizer interface {
-	AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (configured bool, allowed bool, err error)
+	AuthorizePublish(ctx context.Context, nodeID int64, app, stream, key string) (management.PushIngestPublishDecision, error)
 }
 
 // PushIngestKeepAlive 回答「这路推流是不是登记过的推流接入」。
@@ -483,6 +483,40 @@ func (h *HookController) SetAutoOnDemandSettingsProvider(provider AutoOnDemandSe
 func hookOK(c *gin.Context) {
 	response.SetBusinessResult(c, 0, true)
 	c.JSON(200, gin.H{"code": 0, "msg": "success"})
+}
+
+// hookOKWithProtocol 在放行应答上追加这路推流的媒体开关。
+//
+// ⛔ 这几个键不是「给前端看的提示」：ZLM 收到 on_publish 响应后执行
+// `ProtocolOption(jsonToMini(obj))`（server/WebHook.cpp），会把 enable_audio /
+// enable_mp4 真的 load 进这条流的 ProtocolOption —— enable_audio=false 时
+// MediaSink::addTrack 直接丢弃音频轨，enable_mp4=true 时 ZLM 自己起录并按
+// protocol.mp4_max_second 切片。改这里等于改媒体行为，不能当注释随手动。
+//
+// ⛔⛔ 值必须传字符串 "1"/"0"，**不能传 JSON 布尔**。
+// ZLM 侧是 `stringstream >> bool`（ZLToolKit mini.h 的 as_default<bool>），
+// 标准库对 bool 只认 0/1：实测 "true" 解析失败 ⇒ 返回 false。
+// 传 JSON true 的结果是「音频被关掉、录制永远打不开」，而且两边都不报错，
+// 属于最难查的那种静默失效。
+//
+// ⛔ 只有登记过且密钥通过的流才带这些键（decision.ApplyProtocol）。未登记时
+// 一个键都不带，ZLM 沿用全局配置 —— 否则一次陌生推流就会改掉别人的默认行为。
+func hookOKWithProtocol(c *gin.Context, decision management.PushIngestPublishDecision) {
+	response.SetBusinessResult(c, 0, true)
+	body := gin.H{"code": 0, "msg": "success"}
+	if decision.ApplyProtocol {
+		body["enable_audio"] = zlmFlag(decision.EnableAudio)
+		body["enable_mp4"] = zlmFlag(decision.EnableMP4)
+	}
+	c.JSON(200, body)
+}
+
+// zlmFlag 把布尔转成 ZLM 唯一认得的开关值（"1"/"0"）。
+func zlmFlag(enabled bool) string {
+	if enabled {
+		return "1"
+	}
+	return "0"
 }
 
 func hookLog(c *gin.Context) *zap.Logger {
@@ -949,10 +983,11 @@ func (h *HookController) OnPublish(c *gin.Context) {
 	}
 	if body.App != "talk" {
 		// 推流接入：登记过密钥的 app/stream 必须带对 key；没登记的保持历史放行。
-		if !h.authorizePushIngest(c, body) {
+		allowed, decision := h.authorizePushIngest(c, body)
+		if !allowed {
 			return
 		}
-		hookOK(c)
+		hookOKWithProtocol(c, decision)
 		return
 	}
 	talkResolver, talkAuthorizer, _ := h.talkDependencies()
@@ -981,72 +1016,93 @@ func (h *HookController) OnPublish(c *gin.Context) {
 	hookOK(c)
 }
 
-// authorizePushIngest 校验推流接入的固定密钥，返回 true 表示放行。
+// authorizePushIngest 校验推流接入的固定密钥，并给出这路流的媒体开关。
 //
 // 口径由「国标服务配置 → 推流鉴权」总开关决定：
 //   - 关闭：任何人都可以推，完全回到历史行为；
 //   - 开启：必须带对密钥才能推 —— 没登记过的流一律拒绝，登记过但密钥不对也拒绝。
+//
+// ⛔ 鉴权与媒体开关是两件事：鉴权关闭只代表「谁都能推」，不代表「登记过的配置失效」。
+// 密钥校验通过的登记行仍然会下发 enable_audio / enable_mp4；没通过的（停用、密钥错）
+// 一律不下发 —— 否则一次错误推流就能改掉这路流的音视频行为。
 //
 // ⛔ 国标点播 / 回放的 rtp 推流必须豁免：它走的是平台自己的收流端口，
 //
 //	把它一起挡掉等于「打开推流鉴权后所有设备点播全挂」。
 //
 // ⛔ 对讲走 app=talk，在 OnPublish 里已单独分支，不会进到这里。
-func (h *HookController) authorizePushIngest(c *gin.Context, body onPublishBody) bool {
-	if !gbconfig.PushAuthEnabled() {
-		return true
-	}
+func (h *HookController) authorizePushIngest(c *gin.Context, body onPublishBody) (bool, management.PushIngestPublishDecision) {
+	authEnabled := gbconfig.PushAuthEnabled()
+	// rtp 是平台自己的收流端口，不归推流接入管，也不能被媒体开关影响。
 	if body.App == "rtp" {
-		return true
+		return true, management.PushIngestPublishDecision{}
 	}
 	authorizer, _ := h.pushIngestAuthorizer()
 	if authorizer == nil {
+		if !authEnabled {
+			return true, management.PushIngestPublishDecision{}
+		}
 		// 开关开着却没有任何鉴权实现：这种部署本身不完整，按 fail-closed 拒绝并留痕，
 		// 否则「必须带密钥」会静默退化成「谁都能推」。
 		hookLog(c).Warn("推流鉴权已开启但鉴权器未装配,拒绝推流",
 			zap.String("event", "hook.on_publish.push_ingest_unavailable"),
 			zap.String("app", body.App), zap.String("stream", body.Stream))
 		hookDenied(c, "publish authorization unavailable")
-		return false
+		return false, management.PushIngestPublishDecision{}
 	}
 	nodeID, ok := h.pushIngestNodeID(c, body.MediaServerID)
 	if !ok {
-		// 定位不到节点就无法判断这路流归谁，开启模式下不能猜着放行。
+		if !authEnabled {
+			// 定位不到节点就无从判断这路流归谁，只放行、不下发任何协议参数。
+			return true, management.PushIngestPublishDecision{}
+		}
+		// 开启模式下不能猜着放行。
 		hookLog(c).Warn("推流鉴权无法定位媒体节点,拒绝推流",
 			zap.String("event", "hook.on_publish.push_ingest_unknown_node"),
 			zap.String("app", body.App), zap.String("stream", body.Stream),
 			zap.String("media_server_id", body.MediaServerID))
 		hookDenied(c, "unknown media server")
-		return false
+		return false, management.PushIngestPublishDecision{}
 	}
 	params, err := url.ParseQuery(strings.TrimPrefix(body.Params, "?"))
 	if err != nil {
 		hookDenied(c, "invalid publish parameters")
-		return false
+		return false, management.PushIngestPublishDecision{}
 	}
-	configured, allowed, err := authorizer.AuthorizePublish(c.Request.Context(), nodeID, body.App, body.Stream, params.Get("key"))
+	decision, err := authorizer.AuthorizePublish(c.Request.Context(), nodeID, body.App, body.Stream, params.Get("key"))
 	if err != nil {
+		if !authEnabled {
+			// 鉴权关闭时查询失败不该打断推流：放行，但配置读不到就什么都不下发。
+			return true, management.PushIngestPublishDecision{}
+		}
 		// 库里查不到就先拒绝：宁可这路推流失败，也不能在鉴权失效时放行。
 		hookLog(c).Warn("推流接入鉴权查询失败", zap.String("event", "hook.on_publish.push_ingest_failed"),
 			zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream), zap.Error(err))
 		hookDenied(c, "publish authorization unavailable")
-		return false
+		return false, management.PushIngestPublishDecision{}
 	}
-	// ⛔ 顺序不能反：AuthorizePublish 对「没登记过」返回 allowed=true（历史放行口径），
-	//    先判 allowed 会把未登记的推流直接放过去，等于开关没生效。
-	if !configured {
+	// ⛔ 顺序不能反：AuthorizePublish 对「没登记过」返回 Allowed=true（历史放行口径），
+	//    先判 Allowed 会把未登记的推流直接放过去，等于开关没生效。
+	if !decision.Configured {
+		if !authEnabled {
+			return true, decision
+		}
 		hookLog(c).Info("推流鉴权开启,拒绝未登记的推流", zap.String("event", "hook.on_publish.push_ingest_unregistered"),
 			zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream))
 		hookDenied(c, "publish requires registration")
-		return false
+		return false, management.PushIngestPublishDecision{}
 	}
-	if allowed {
-		return true
+	if decision.Allowed {
+		return true, decision
+	}
+	if !authEnabled {
+		// 鉴权关闭：密钥错了也放行，但这条配置的媒体开关不生效。
+		return true, management.PushIngestPublishDecision{}
 	}
 	hookLog(c).Info("推流接入密钥校验未通过", zap.String("event", "hook.on_publish.push_ingest_denied"),
 		zap.Int64("node_id", nodeID), zap.String("app", body.App), zap.String("stream", body.Stream))
 	hookDenied(c, "publish key rejected")
-	return false
+	return false, management.PushIngestPublishDecision{}
 }
 
 // pushIngestNodeID 解析 hook 载荷对应的本地节点。

@@ -132,16 +132,20 @@ func (r *GormRepo) ListCatalogReconcileStates(ctx context.Context) ([]models.GbR
 
 func (r *GormRepo) catalogFileQuery(ctx context.Context, query FileQuery) *gorm.DB {
 	db := r.db.WithContext(ctx).Model(&models.GbRecordingFile{})
-	// ⛔ channel_id=0 的行是录像缓存任务（设备录像下载）的分片内部记录：
-	// 下载流（pb-）不属于任何通道，hook 落库时归属为零，recordcache 靠它们
-	// 拿时长/大小推进度（recordcache/index.go）。它们只属于缓存页，
-	// 2026-10-03 拍板不进云端录像列表；合法录像（hook/对账两条路）必有通道主键。
-	db = db.Where("channel_id <> 0")
+	// ⛔ channel_id=0 的行原本有两种：录像缓存任务（设备录像下载）的分片，
+	// 以及推流接入的录像。前者只属于缓存页（recordcache 靠它们拿时长/大小推进度），
+	// 2026-10-03 拍板不进云端录像列表；后者必须进。所以过滤条件从
+	// 「channel_id <> 0」改成「有归属的通道 或 推流接入」——
+	// 缓存分片的 owner_type 恒为 channel 且 channel_id=0，仍然被排除。
+	db = db.Where("channel_id <> 0 OR owner_type = ?", models.RecordingOwnerPushIngest)
 	if !query.FullAccess {
+		// 推流接入没有部门归属（表里就没有这个维度），只能按「有录像查看权限即可见」
+		// 处理；通道录像仍按部门隔离。
 		if len(query.AllowedDeptIDs) == 0 {
-			return db.Where("1 = 0")
+			db = db.Where("owner_type = ?", models.RecordingOwnerPushIngest)
+		} else {
+			db = db.Where("owner_dept_id IN ? OR owner_type = ?", query.AllowedDeptIDs, models.RecordingOwnerPushIngest)
 		}
-		db = db.Where("owner_dept_id IN ?", query.AllowedDeptIDs)
 	}
 	if query.Start != nil {
 		db = db.Where("start_time >= ?", *query.Start)

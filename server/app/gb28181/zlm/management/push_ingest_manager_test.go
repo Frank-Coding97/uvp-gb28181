@@ -62,11 +62,13 @@ func (f *fakePushIngestStore) List(_ context.Context, filter repo.PushIngestFilt
 	return f.rows, nil
 }
 
-func (f *fakePushIngestStore) UpdateMeta(_ context.Context, id uint64, name string, enabled bool) (*gbmodels.GbZLMPushIngest, error) {
+func (f *fakePushIngestStore) UpdateMeta(_ context.Context, id uint64, meta repo.PushIngestMeta) (*gbmodels.GbZLMPushIngest, error) {
 	for i := range f.rows {
 		if f.rows[i].ID == id {
-			f.rows[i].Name = name
-			f.rows[i].Enabled = enabled
+			f.rows[i].Name = meta.Name
+			f.rows[i].Enabled = meta.Enabled
+			f.rows[i].EnableAudio = meta.EnableAudio
+			f.rows[i].RecordEnabled = meta.RecordEnabled
 			copied := f.rows[i]
 			return &copied, nil
 		}
@@ -125,11 +127,13 @@ func newPushIngestTestManagerWithMedia(store PushIngestStore, media PushIngestMe
 
 func TestPushIngestAuthorizePublishKeepsUnregisteredStreamsOpen(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
-	configured, allowed, err := manager.AuthorizePublish(context.Background(), 7, "live", "unknown", "whatever")
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "unknown", "whatever")
 	require.NoError(t, err)
 	// 没登记过 = 历史行为放行，否则升级当天所有既有推流会被一起挡掉。
-	require.False(t, configured)
-	require.True(t, allowed)
+	require.False(t, decision.Configured)
+	require.True(t, decision.Allowed)
+	// 未登记不能下发媒体开关，否则一次陌生推流就改掉 ZLM 的全局默认。
+	require.False(t, decision.ApplyProtocol)
 }
 
 func TestPushIngestAuthorizePublishRequiresTheRegisteredKey(t *testing.T) {
@@ -139,20 +143,22 @@ func TestPushIngestAuthorizePublishRequiresTheRegisteredKey(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, created.Secret)
 
-	configured, allowed, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
 	require.NoError(t, err)
-	require.True(t, configured)
-	require.True(t, allowed)
+	require.True(t, decision.Configured)
+	require.True(t, decision.Allowed)
+	require.True(t, decision.ApplyProtocol)
 
-	configured, allowed, err = manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", "wrong")
+	decision, err = manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", "wrong")
 	require.NoError(t, err)
-	require.True(t, configured)
-	require.False(t, allowed)
+	require.True(t, decision.Configured)
+	require.False(t, decision.Allowed)
+	require.False(t, decision.ApplyProtocol, "密钥不对时不能下发媒体开关")
 
 	// 别的节点上的同名流不受影响。
-	_, allowed, err = manager.AuthorizePublish(context.Background(), 8, "live", "cam-1", created.Secret)
+	decision, err = manager.AuthorizePublish(context.Background(), 8, "live", "cam-1", created.Secret)
 	require.NoError(t, err)
-	require.True(t, allowed)
+	require.True(t, decision.Allowed)
 }
 
 func TestPushIngestAuthorizePublishDeniesDisabledAndFailsClosedOnErrors(t *testing.T) {
@@ -164,15 +170,15 @@ func TestPushIngestAuthorizePublishDeniesDisabledAndFailsClosedOnErrors(t *testi
 	disabled := false
 	_, err = manager.Update(context.Background(), created.ID, PushIngestPatch{Enabled: &disabled})
 	require.NoError(t, err)
-	configured, allowed, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
 	require.NoError(t, err)
-	require.True(t, configured)
-	require.False(t, allowed, "停用后即使密钥正确也必须拒绝")
+	require.True(t, decision.Configured)
+	require.False(t, decision.Allowed, "停用后即使密钥正确也必须拒绝")
 
 	broken := newPushIngestTestManager(&fakePushIngestStore{queryErr: errors.New("db down")})
-	_, allowed, err = broken.AuthorizePublish(context.Background(), 7, "live", "cam-1", "k")
+	decision, err = broken.AuthorizePublish(context.Background(), 7, "live", "cam-1", "k")
 	require.Error(t, err)
-	require.False(t, allowed, "查不到就必须拒绝，不能在鉴权失效时放行")
+	require.False(t, decision.Allowed, "查不到就必须拒绝，不能在鉴权失效时放行")
 }
 
 func TestPushIngestResetSecretInvalidatesTheOldAddress(t *testing.T) {
@@ -186,9 +192,9 @@ func TestPushIngestResetSecretInvalidatesTheOldAddress(t *testing.T) {
 	require.NotEqual(t, created.Secret, reset.Secret)
 	require.Contains(t, reset.RTMPURL, "?key="+reset.Secret)
 
-	_, allowed, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
 	require.NoError(t, err)
-	require.False(t, allowed, "重置后旧密钥必须立刻失效")
+	require.False(t, decision.Allowed, "重置后旧密钥必须立刻失效")
 }
 
 func TestPushIngestBuildsBothProtocolsWithTheNodePorts(t *testing.T) {
@@ -398,4 +404,54 @@ func TestPushIngestStopWithoutCloserIsUnavailable(t *testing.T) {
 	manager := newPushIngestTestManager(&fakePushIngestStore{})
 	_, err := manager.StopStream(context.Background(), 1)
 	require.Error(t, err)
+}
+
+// 新建时音频默认开、录制默认关：不能让人建一条接入就悄悄开始占磁盘。
+func TestPushIngestCreateDefaultsKeepAudioAndSkipRecording(t *testing.T) {
+	manager := newPushIngestTestManager(&fakePushIngestStore{})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+	require.True(t, created.EnableAudio)
+	require.False(t, created.RecordEnabled)
+}
+
+// 开关必须真的流到 on_publish 的决策里，否则页面上的勾选框只是个装饰。
+func TestPushIngestMediaSwitchesReachThePublishDecision(t *testing.T) {
+	manager := newPushIngestTestManager(&fakePushIngestStore{})
+	audioOff, recordOn := false, true
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{
+		NodeID: 7, App: "live", Stream: "cam-1", EnableAudio: &audioOff, RecordEnabled: recordOn,
+	})
+	require.NoError(t, err)
+	require.False(t, created.EnableAudio)
+	require.True(t, created.RecordEnabled)
+
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
+	require.NoError(t, err)
+	require.True(t, decision.ApplyProtocol)
+	require.False(t, decision.EnableAudio, "关音频要传到 ZLM")
+	require.True(t, decision.EnableMP4, "开录制要传到 ZLM")
+}
+
+func TestPushIngestUpdateTogglesMediaSwitches(t *testing.T) {
+	manager := newPushIngestTestManager(&fakePushIngestStore{})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+	require.True(t, created.EnableAudio)
+
+	audioOff, recordOn := false, true
+	updated, err := manager.Update(context.Background(), created.ID, PushIngestPatch{
+		EnableAudio: &audioOff, RecordEnabled: &recordOn,
+	})
+	require.NoError(t, err)
+	require.False(t, updated.EnableAudio)
+	require.True(t, updated.RecordEnabled)
+	// 只改开关不能顺手把备注或启用状态清掉。
+	require.Equal(t, created.Name, updated.Name)
+	require.True(t, updated.Enabled)
+
+	decision, err := manager.AuthorizePublish(context.Background(), 7, "live", "cam-1", created.Secret)
+	require.NoError(t, err)
+	require.False(t, decision.EnableAudio)
+	require.True(t, decision.EnableMP4)
 }

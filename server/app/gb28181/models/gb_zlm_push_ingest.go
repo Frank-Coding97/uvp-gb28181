@@ -25,11 +25,21 @@ type GbZLMPushIngest struct {
 	Name string `gorm:"column:name;size:128;not null" json:"name"`
 	// Secret 是推流密钥。它由平台生成、要发给推流方，所以必须能再次展示，
 	// 不做单向哈希 —— 否则「复制地址」这个核心用途就没了。
-	Secret      string    `gorm:"column:secret;size:64;not null" json:"secret"`
-	Enabled     bool      `gorm:"column:enabled;not null;index:idx_gb_zlm_push_ingest_enabled,priority:2" json:"enabled"`
-	CreatedBy   uint64    `gorm:"column:created_by;not null" json:"createdBy"`
-	CreatedAt   time.Time `gorm:"column:created_at;not null" json:"createdAt"`
-	UpdatedAt   time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`
+	Secret  string `gorm:"column:secret;size:64;not null" json:"secret"`
+	Enabled bool   `gorm:"column:enabled;not null;index:idx_gb_zlm_push_ingest_enabled,priority:2" json:"enabled"`
+	// EnableAudio 控制这路推流要不要音频轨。
+	//
+	// ⛔ 这不是「播放时静音」：on_publish 应答里回 enable_audio=0，ZLM 会在
+	// MediaSink::addTrack 直接把音频轨丢掉（源码注释「Audio disabled, audio track ignored」），
+	// 之后所有协议、所有观看者看到的都是纯视频流。和拉流代理的 enable_audio 同一语义。
+	EnableAudio bool `gorm:"column:enable_audio;not null" json:"enableAudio"`
+	// RecordEnabled 控制这路推流要不要自动录 MP4。
+	// 实现同样在 on_publish 应答里回 enable_mp4，由 ZLM 自己起录并按
+	// protocol.mp4_max_second 切片；平台只负责在 on_record_mp4 里把文件登记进云端录像。
+	RecordEnabled bool      `gorm:"column:record_enabled;not null" json:"recordEnabled"`
+	CreatedBy     uint64    `gorm:"column:created_by;not null" json:"createdBy"`
+	CreatedAt     time.Time `gorm:"column:created_at;not null" json:"createdAt"`
+	UpdatedAt     time.Time `gorm:"column:updated_at;not null" json:"updatedAt"`
 }
 
 func (GbZLMPushIngest) TableName() string { return "gb_zlm_push_ingest" }

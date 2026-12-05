@@ -9,11 +9,15 @@ import (
 
 // FileDTO is the public catalog representation of a recording file.
 type FileDTO struct {
-	ID            string     `json:"id"`
-	FileKey       string     `json:"fileKey"`
-	ChannelID     string     `json:"channelId"`
-	ChannelCode   string     `json:"channelCode"`
-	ChannelName   string     `json:"channelName"`
+	ID          string `json:"id"`
+	FileKey     string `json:"fileKey"`
+	ChannelID   string `json:"channelId"`
+	ChannelCode string `json:"channelCode"`
+	ChannelName string `json:"channelName"`
+	// OwnerType 是 channel（国标通道）或 push_ingest（推流接入）。
+	// 前端据此决定是否显示「推流接入」标识、是否隐藏设备相关字段。
+	OwnerType     string     `json:"ownerType"`
+	OwnerID       string     `json:"ownerId"`
 	DeviceID      string     `json:"deviceId"`
 	DeviceName    string     `json:"deviceName"`
 	Node          NodeDTO    `json:"node"`
@@ -119,6 +123,7 @@ func NewFileDTO(file models.GbRecordingFile, node NodeDTO, availability string) 
 	return FileDTO{
 		ID: strconv.FormatUint(file.ID, 10), FileKey: file.FileKey,
 		ChannelID: strconv.FormatUint(uint64(file.ChannelID), 10), ChannelCode: file.ChannelCode, ChannelName: file.ChannelName,
+		OwnerType: file.OwnerType, OwnerID: strconv.FormatUint(file.OwnerID, 10),
 		DeviceID: file.DeviceID, DeviceName: file.DeviceName, Node: node, FileName: file.FileName,
 		StartTime: start, EndTime: end, TimeLen: cloneFloat(file.TimeLen), FileSize: cloneUint64(file.FileSize),
 		Source: file.Source, MetadataState: file.MetadataState, Availability: availability, RecordDate: cloneTime(file.RecordDate),
