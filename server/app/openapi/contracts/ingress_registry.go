@@ -150,6 +150,9 @@ func ingressPlaybackURLsProperty() map[string]any {
 	return map[string]any{
 		"type":        "object",
 		"description": "可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。",
+		// 值类型必须写明：只写 type: object 时生成器会产出无类型的 Object，
+		// 各语言 SDK 就拿不到 Map<String,String>，契约面测试也会判「类型丢失」。
+		"additionalProperties": map[string]any{"type": "string", "nullable": true},
 	}
 }
 

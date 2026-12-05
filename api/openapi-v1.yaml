@@ -27341,6 +27341,9 @@ components:
               playbackUrls:
                 description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
                 type: object
+                additionalProperties:
+                  type: string
+                  nullable: true
               present:
                 description: ZLM 侧此刻是否存在该代理对象。false 不代表故障：按需模式下无人观看时会被回收。
                 type: boolean
@@ -27473,6 +27476,9 @@ components:
         playbackUrls:
           description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
           type: object
+          additionalProperties:
+            type: string
+            nullable: true
         present:
           description: ZLM 侧此刻是否存在该代理对象。false 不代表故障：按需模式下无人观看时会被回收。
           type: boolean
@@ -27718,6 +27724,9 @@ components:
               playbackUrls:
                 description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
                 type: object
+                additionalProperties:
+                  type: string
+                  nullable: true
               portsProbed:
                 description: false 表示节点端口未读到，地址按 ZLM 默认端口拼装。
                 type: boolean
@@ -27824,6 +27833,9 @@ components:
         playbackUrls:
           description: 可直接交给播放器的地址，键为 wsFlv / httpFlv / hls 等；节点未开放该协议时对应值为 null。
           type: object
+          additionalProperties:
+            type: string
+            nullable: true
         portsProbed:
           description: false 表示节点端口未读到，地址按 ZLM 默认端口拼装。
           type: boolean
