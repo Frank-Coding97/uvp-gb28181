@@ -348,12 +348,15 @@ async function submitForm(enable = true) {
 // 启停 / 删除
 // ---------------------------------------------------------------------------
 
-/** 正在切换的代理 id：滑钮切到一半要禁用，否则连点会发两次相反请求 */
-const togglingId = ref<number | null>(null);
+/** 行内开关的并发锁：滑钮切到一半要禁用，否则连点会发两次相反请求。
+    同一行有三个开关（启用 / 音频 / 录制），用「哪一行哪个开关」定位，互不干扰。 */
+type RowToggleField = "enabled" | "audio" | "mp4";
+const toggling = ref<{ id: number; field: RowToggleField } | null>(null);
+const isToggling = (id: number, field: RowToggleField) => toggling.value?.id === id && toggling.value?.field === field;
 
 async function toggleEnabled(record: PullProxyItem) {
-  if (togglingId.value !== null) return;
-  togglingId.value = record.id;
+  if (toggling.value !== null) return;
+  toggling.value = { id: record.id, field: "enabled" };
   try {
     const response = await setPullProxyEnabled(record.id, !record.enabled);
     if (response.code !== 0) throw new Error(response.message || "操作失败");
@@ -362,7 +365,39 @@ async function toggleEnabled(record: PullProxyItem) {
   } catch (error) {
     Message.error(zlmErrorPresentation(error).label);
   } finally {
-    togglingId.value = null;
+    toggling.value = null;
+  }
+}
+
+/**
+ * 表格上直接切音频 / 录制。
+ *
+ * ⛔ 更新接口是「整份可编辑配置替换」而不是局部补丁（后端按值比较判是否重建），
+ * 只传被改的那一项会把超时、传输模式等清零后被校验打回 ⇒ 必须带上当前全部值。
+ */
+async function toggleMedia(record: PullProxyItem, field: "audio" | "mp4") {
+  if (toggling.value !== null) return;
+  toggling.value = { id: record.id, field };
+  const nextAudio = field === "audio" ? !record.enableAudio : record.enableAudio;
+  const nextMp4 = field === "mp4" ? !record.enableMp4 : record.enableMp4;
+  try {
+    const response = await updatePullProxy(record.id, {
+      timeoutSec: record.timeoutSec,
+      rtpType: record.rtpType,
+      noneReader: record.noneReader,
+      retryCount: record.retryCount,
+      enableAudio: nextAudio,
+      enableMp4: nextMp4
+    });
+    if (response.code !== 0) throw new Error(response.message || "操作失败");
+    const name = field === "audio" ? "音频" : "录制";
+    const on = field === "audio" ? nextAudio : nextMp4;
+    Message.success(`${on ? "已开启" : "已关闭"}${name}${record.enabled ? "，代理已重建" : ""}`);
+    refresh();
+  } catch (error) {
+    Message.error(zlmErrorPresentation(error).label);
+  } finally {
+    toggling.value = null;
   }
 }
 
@@ -504,7 +539,7 @@ function changePageSize(size: number) {
       :pagination="false"
       row-key="id"
       class="uvp-data-table pull-proxy-panel__table"
-      :scroll="{ x: 1360 }"
+      :scroll="{ x: 1500 }"
     >
       <template #columns>
         <a-table-column title="流 ID" :width="170">
@@ -527,14 +562,36 @@ function changePageSize(size: number) {
             <div class="subtle">{{ noneReaderText(record.noneReader) }}</div>
           </template>
         </a-table-column>
-        <a-table-column title="启用" :width="90" align="center">
+        <a-table-column title="启用" :width="80" align="center">
           <template #cell="{ record }">
             <a-switch
               size="small"
               :model-value="record.enabled"
-              :loading="togglingId === record.id"
-              :disabled="!canManage || togglingId !== null"
+              :loading="isToggling(record.id, 'enabled')"
+              :disabled="!canManage || toggling !== null"
               @change="toggleEnabled(record)"
+            />
+          </template>
+        </a-table-column>
+        <a-table-column title="音频" :width="80" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.enableAudio"
+              :loading="isToggling(record.id, 'audio')"
+              :disabled="!canManage || toggling !== null"
+              @change="toggleMedia(record, 'audio')"
+            />
+          </template>
+        </a-table-column>
+        <a-table-column title="录制" :width="80" align="center">
+          <template #cell="{ record }">
+            <a-switch
+              size="small"
+              :model-value="record.enableMp4"
+              :loading="isToggling(record.id, 'mp4')"
+              :disabled="!canManage || toggling !== null"
+              @change="toggleMedia(record, 'mp4')"
             />
           </template>
         </a-table-column>

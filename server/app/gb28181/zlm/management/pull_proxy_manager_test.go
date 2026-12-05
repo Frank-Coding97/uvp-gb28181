@@ -296,3 +296,38 @@ func TestPullProxyCreateKeepsInternalErrorForMalformedResponse(t *testing.T) {
 	require.Equal(t, management.CodeInternal, typed.Code)
 	require.Equal(t, http.StatusInternalServerError, typed.HTTPStatus())
 }
+
+// 表格上直接切「音频 / 录制」走的是更新接口：必须拆掉旧代理重建，
+// 且其余配置不能被这次局部改动冲掉（前端会把整份可编辑配置带回来）。
+func TestPullProxyUpdateRebuildsWhenAudioToggled(t *testing.T) {
+	manager, executor, db := newPullProxyManager(t)
+	created, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, executor.added, 1)
+
+	// 让假执行器「看见」ZLM 上已有的代理，否则拆旧那一步会被跳过（真实环境里它是存在的）
+	executor.listed = map[int64][]zlm.StreamProxyInfo{
+		3: {{Key: "__defaultVhost__/pull/" + created.Stream, Src: &zlm.ProxyMediaTuple{App: management.PullProxyApp, Stream: created.Stream}}},
+	}
+
+	_, err = manager.Update(context.Background(), created.ID, management.PullProxyPatch{
+		TimeoutSec: 10, RTPType: 0, NoneReader: gbmodels.PullProxyNoneReaderKeep, RetryCount: 0, EnableAudio: true,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, executor.deleted, 1, "改音频必须先把旧代理拆掉")
+	require.Len(t, executor.added, 2, "拆完要按新参数重新拉流")
+	rebuilt := executor.added[1]
+	require.NotNil(t, rebuilt.EnableAudio)
+	require.Equal(t, 1, *rebuilt.EnableAudio)
+	require.NotNil(t, rebuilt.EnableMP4)
+	require.Equal(t, 0, *rebuilt.EnableMP4, "只切音频不能把录制一起打开")
+	require.Equal(t, float64(10), rebuilt.TimeoutSec, "其余配置要原样带过去")
+	require.Equal(t, 0, rebuilt.RTPType)
+
+	var stored gbmodels.GbZLMPullProxy
+	require.NoError(t, db.First(&stored, created.ID).Error)
+	require.True(t, stored.EnableAudio)
+}
