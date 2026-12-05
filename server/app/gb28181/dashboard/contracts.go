@@ -6,7 +6,14 @@ import (
 	"math"
 )
 
-const CurrentSchemaVersion = 7
+// CurrentSchemaVersion 必须与前端 web/src/views/home/dashboardRegistry.ts 的
+// DASHBOARD_SCHEMA_VERSION 保持一致。
+//
+// ⛔ 两边任一超前都会让「保存布局」直接 400（Save 会校验 schemaVersion 上限，
+//
+//	而前端每次保存送的都是自己的当前版本）。2026-12-05 之前后端停在 7、前端已到 8，
+//	于是编辑仪表盘点保存必然失败 —— 加组件时两边必须同一提交里一起改。
+const CurrentSchemaVersion = 9
 
 type SectionStatus string
 
@@ -86,6 +93,11 @@ var widgetDefinitions = []WidgetDefinition{
 	widget("media-node-health", 12, 6, 8, 5, true, 5, 10, 3, 7),
 	widget("sip-monitor", 0, 6, 12, 8, true, 10, 20, 4, 8),
 	widget("platform-info", 12, 11, 8, 3, true, 6, 10, 2, 3),
+	// schema 9 新增：推拉流 / 国标级联 / OpenAPI 三块汇总。
+	// 默认 visible=false：老用户升级后首页不会突然多出三张卡，要用的自己去编辑里勾。
+	widget("proxy-summary", 0, 16, 8, 3, false, 5, 12, 3, 6),
+	widget("cascade-summary", 0, 19, 8, 3, false, 5, 12, 3, 6),
+	widget("openapi-summary", 0, 22, 8, 3, false, 5, 12, 3, 6),
 }
 
 var legacyWidgetDefaults = map[string]WidgetLayout{
@@ -174,6 +186,38 @@ var schema6WidgetDefaults = map[string]WidgetLayout{
 	"platform-info":         {ID: "platform-info", X: 12, Y: 10, W: 8, H: 3, Visible: true},
 }
 
+// schema7WidgetDefaults 是「SIP 监控拉高 + 平台信息下移」那一版的默认布局。
+// schema8WidgetDefaults 是随后把这两块收紧后的版本（当前 12 个组件的默认位置）。
+var schema7WidgetDefaults = map[string]WidgetLayout{
+	"sip-rpm":               {ID: "sip-rpm", X: 0, Y: 0, W: 4, H: 2, Visible: true},
+	"sip-today":             {ID: "sip-today", X: 4, Y: 0, W: 4, H: 2, Visible: true},
+	"play-success-24h":      {ID: "play-success-24h", X: 8, Y: 0, W: 4, H: 2, Visible: true},
+	"media-traffic-today":   {ID: "media-traffic-today", X: 12, Y: 0, W: 4, H: 2, Visible: true},
+	"media-runtime":         {ID: "media-runtime", X: 16, Y: 0, W: 4, H: 2, Visible: true},
+	"media-rate":            {ID: "media-rate", X: 0, Y: 2, W: 12, H: 4, Visible: true},
+	"device-online-rate":    {ID: "device-online-rate", X: 12, Y: 2, W: 4, H: 4, Visible: true},
+	"channel-online-rate":   {ID: "channel-online-rate", X: 16, Y: 2, W: 4, H: 4, Visible: true},
+	"active-stream-ranking": {ID: "active-stream-ranking", X: 0, Y: 14, W: 14, H: 4, Visible: false},
+	"media-node-health":     {ID: "media-node-health", X: 12, Y: 6, W: 8, H: 5, Visible: true},
+	"sip-monitor":           {ID: "sip-monitor", X: 0, Y: 6, W: 12, H: 8, Visible: true},
+	"platform-info":         {ID: "platform-info", X: 12, Y: 11, W: 8, H: 3, Visible: true},
+}
+
+var schema8WidgetDefaults = map[string]WidgetLayout{
+	"sip-rpm":               {ID: "sip-rpm", X: 0, Y: 0, W: 4, H: 2, Visible: true},
+	"sip-today":             {ID: "sip-today", X: 4, Y: 0, W: 4, H: 2, Visible: true},
+	"play-success-24h":      {ID: "play-success-24h", X: 8, Y: 0, W: 4, H: 2, Visible: true},
+	"media-traffic-today":   {ID: "media-traffic-today", X: 12, Y: 0, W: 4, H: 2, Visible: true},
+	"media-runtime":         {ID: "media-runtime", X: 16, Y: 0, W: 4, H: 2, Visible: true},
+	"media-rate":            {ID: "media-rate", X: 0, Y: 2, W: 12, H: 4, Visible: true},
+	"device-online-rate":    {ID: "device-online-rate", X: 12, Y: 2, W: 4, H: 4, Visible: true},
+	"channel-online-rate":   {ID: "channel-online-rate", X: 16, Y: 2, W: 4, H: 4, Visible: true},
+	"active-stream-ranking": {ID: "active-stream-ranking", X: 0, Y: 14, W: 14, H: 4, Visible: false},
+	"media-node-health":     {ID: "media-node-health", X: 12, Y: 6, W: 8, H: 4, Visible: true},
+	"sip-monitor":           {ID: "sip-monitor", X: 0, Y: 6, W: 12, H: 7, Visible: true},
+	"platform-info":         {ID: "platform-info", X: 12, Y: 10, W: 8, H: 3, Visible: true},
+}
+
 func widget(id string, x, y, w, h int, visible bool, minW, maxW, minH, maxH int) WidgetDefinition {
 	return WidgetDefinition{
 		ID: id, MinW: minW, MaxW: maxW, MinH: minH, MaxH: maxH,
@@ -228,6 +272,10 @@ func NormalizeLayout(layout Layout) (Layout, error) {
 func migrateLegacyWidget(item WidgetLayout, definition WidgetDefinition, schemaVersion int) WidgetLayout {
 	defaults, sourceColumns := legacyWidgetDefaults, 12
 	switch schemaVersion {
+	case 8:
+		defaults, sourceColumns = schema8WidgetDefaults, 20
+	case 7:
+		defaults, sourceColumns = schema7WidgetDefaults, 20
 	case 6:
 		defaults, sourceColumns = schema6WidgetDefaults, 20
 	case 5:

@@ -10,7 +10,7 @@ import (
 func TestDefaultLayoutContainsEveryWidgetOnce(t *testing.T) {
 	layout := DefaultLayout()
 	require.Equal(t, CurrentSchemaVersion, layout.SchemaVersion)
-	require.Len(t, layout.Widgets, 12)
+	require.Len(t, layout.Widgets, 15)
 
 	seen := make(map[string]bool, len(layout.Widgets))
 	for _, widget := range layout.Widgets {
@@ -36,6 +36,13 @@ func TestDefaultLayoutContainsEveryWidgetOnce(t *testing.T) {
 		require.Equal(t, 2, widget.Y)
 		require.Equal(t, 4, widget.W)
 		require.Equal(t, 4, widget.H)
+	}
+	// schema 9 的三张汇总卡默认隐藏：升级后首页不会凭空多出卡片。
+	for _, id := range []string{"proxy-summary", "cascade-summary", "openapi-summary"} {
+		widget := widgetByID(t, layout, id)
+		require.False(t, widget.Visible, "%s must stay hidden by default", id)
+		require.Equal(t, 8, widget.W)
+		require.Equal(t, 3, widget.H)
 	}
 }
 
@@ -66,6 +73,10 @@ func TestNormalizeLayoutMigratesLegacyReferenceRowWithoutGap(t *testing.T) {
 
 	current := Layout{SchemaVersion: 2, Widgets: DefaultLayout().Widgets}
 	for index := range current.Widgets {
+		// schema 2 时还没有这三张汇总卡，迁移应让它们保持默认（隐藏）而不是去老表里找。
+		if isSchema9Widget(current.Widgets[index].ID) {
+			continue
+		}
 		current.Widgets[index] = schema2WidgetByID(t, current.Widgets[index].ID)
 	}
 	normalized, err = NormalizeLayout(current)
@@ -162,8 +173,35 @@ func TestNormalizeLayoutMigratesKnownWidgetsAndAddsMissingDefaults(t *testing.T)
 	normalized, err := NormalizeLayout(legacy)
 	require.NoError(t, err)
 	require.Equal(t, CurrentSchemaVersion, normalized.SchemaVersion)
-	require.Len(t, normalized.Widgets, 12)
+	require.Len(t, normalized.Widgets, 15)
 	require.Equal(t, 5, widgetByID(t, normalized, "sip-rpm").X)
+}
+
+// TestNormalizeLayoutAppendsSchema9CardsWhenMigratingSchema8 锁的是「老布局升级不丢用户排列」：
+// schema 8 的 12 个组件原样保留，三张新卡按默认追加并保持隐藏。
+func TestNormalizeLayoutAppendsSchema9CardsWhenMigratingSchema8(t *testing.T) {
+	legacy := Layout{SchemaVersion: 8}
+	for _, definition := range widgetDefinitions {
+		if isSchema9Widget(definition.ID) {
+			continue
+		}
+		item := schema8WidgetDefaults[definition.ID]
+		item.Settings = map[string]any{}
+		legacy.Widgets = append(legacy.Widgets, item)
+	}
+	require.Len(t, legacy.Widgets, 12)
+	normalized, err := NormalizeLayout(legacy)
+	require.NoError(t, err)
+	require.Equal(t, DefaultLayout(), normalized)
+}
+
+func isSchema9Widget(id string) bool {
+	switch id {
+	case "proxy-summary", "cascade-summary", "openapi-summary":
+		return true
+	default:
+		return false
+	}
 }
 
 func schema2WidgetByID(t *testing.T, id string) WidgetLayout {

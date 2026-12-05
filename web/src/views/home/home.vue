@@ -233,6 +233,72 @@
               <p v-if="!streamRanking.length" class="empty">暂无活跃媒体流</p>
             </div>
           </template>
+          <template v-else-if="widget.id === 'proxy-summary'">
+            <CardTitle icon="proxy" title="推拉流汇总" /><span
+              v-if="proxySummary && !proxySummary.runtimeAvailable"
+              class="runtime-coverage"
+              >运行态不可用</span
+            >
+            <div class="summary-tiles">
+              <span
+                ><small>拉流代理 在线/启用</small><strong>{{ proxyPair(proxySummary?.pull) }}</strong></span
+              >
+              <span
+                ><small>推流接入 在线/启用</small><strong>{{ proxyPair(proxySummary?.ingest) }}</strong></span
+              >
+              <span
+                ><small>观看者</small><strong>{{ proxyRuntimeAvailable ? number(proxyReaders) : "--" }}</strong></span
+              >
+              <span
+                ><small>合计速率</small
+                ><strong
+                  >{{ proxyRuntimeAvailable ? bytes(proxySpeed) : "--" }}<em v-if="proxyRuntimeAvailable">/s</em></strong
+                ></span
+              >
+            </div>
+            <p class="summary-note">{{ proxyNote }}</p>
+          </template>
+          <template v-else-if="widget.id === 'cascade-summary'">
+            <CardTitle icon="cascade" title="国标级联汇总" />
+            <div class="summary-tiles">
+              <span
+                ><small>上级平台 在线/总数</small
+                ><strong>{{ pairText(cascadeSummary?.online, cascadeSummary?.total) }}</strong></span
+              >
+              <span
+                ><small>已注册</small><strong>{{ number(cascadeSummary?.registered) }}</strong></span
+              >
+              <span
+                ><small>下发通道</small><strong>{{ number(cascadeSummary?.publishedChannels) }}</strong></span
+              >
+              <span
+                ><small>心跳异常</small
+                ><strong>{{
+                  number(cascadeSummary ? cascadeSummary.heartbeatStale + cascadeSummary.heartbeatUnknown : null)
+                }}</strong></span
+              >
+            </div>
+            <p class="summary-note">{{ cascadeNote }}</p>
+          </template>
+          <template v-else-if="widget.id === 'openapi-summary'">
+            <CardTitle icon="openapi" title="OpenAPI 汇总" />
+            <div class="summary-tiles">
+              <span
+                ><small>启用客户端 启用/总数</small
+                ><strong>{{ pairText(openapiSummary?.clientsActive, openapiSummary?.clientsTotal) }}</strong></span
+              >
+              <span
+                ><small>今日调用</small><strong>{{ number(openapiSummary?.todayCalls) }}</strong></span
+              >
+              <span
+                ><small>今日成功率</small><strong>{{ percent(openapiSummary?.successRate) }}</strong></span
+              >
+              <span
+                ><small>平均延迟</small><strong>{{ latencyText(openapiSummary?.avgLatencyMs) }}</strong></span
+              >
+            </div>
+            <p class="summary-note">{{ openapiNote }}</p>
+          </template>
         </div>
       </article>
     </main>
@@ -274,7 +340,12 @@ import {
   getHomeDashboardSummary,
   resetHomeDashboardLayout,
   saveHomeDashboardLayout,
-  type HomeDashboardSummary
+  type CascadeSummary,
+  type HomeDashboardSection,
+  type HomeDashboardSummary,
+  type OpenAPISummary,
+  type ProxyKindStat,
+  type ProxySummary
 } from "@/api/home-dashboard";
 import { createDashboardGrid, type DashboardGridHandle } from "./dashboardGridAdapter";
 import { APP_VERSION_TEXT } from "@/config/version";
@@ -319,6 +390,9 @@ const clockNow = ref(new Date());
 const platformInfo = ref<SipPlatformInfo | null>(null);
 const systemEnvironment = ref<SystemEnvironment | null>(null);
 const dashboardSummary = ref<HomeDashboardSummary | null>(null);
+// 推拉流 / 级联 / OpenAPI 三张汇总卡的数据单独走 groups=ops：
+// 不勾这三张卡就完全不发这次请求，也不挤进 aggregate 的 4 秒超时预算里。
+const opsSummary = ref<HomeDashboardSummary | null>(null);
 const devices = ref({ total: 0, online: 0 }),
   channels = ref({ total: 0, online: 0 });
 type TrafficDirection = "upstream" | "downstream";
@@ -503,6 +577,78 @@ const streamRanking = computed(() => {
   return values.map(item => ({ ...item, bar: Math.max(4, Math.round((item.bytesSpeed / max) * 100)) }));
 });
 
+const OPS_WIDGET_IDS: DashboardWidgetId[] = ["proxy-summary", "cascade-summary", "openapi-summary"];
+const needsOpsSummary = computed(() => layout.value.widgets.some(item => item.visible && OPS_WIDGET_IDS.includes(item.id)));
+function opsSection<T>(section: HomeDashboardSection<T> | undefined): T | null {
+  if (!section || !["ok", "partial", "empty"].includes(section.status)) return null;
+  return section.data;
+}
+const proxySummary = computed(() => opsSection<ProxySummary>(opsSummary.value?.proxies));
+const cascadeSummary = computed(() => opsSection<CascadeSummary>(opsSummary.value?.cascade));
+const openapiSummary = computed(() => opsSection<OpenAPISummary>(opsSummary.value?.openapi));
+/**
+ * ⛔ 运行态不可用时 online 恒为 0，那是「不知道」不是「都不在线」：
+ *    这一位为 false 时，在线数、观看者、速率一律显示「--」。
+ */
+const proxyRuntimeAvailable = computed(() => proxySummary.value?.runtimeAvailable === true);
+function proxyPair(stat: ProxyKindStat | undefined) {
+  if (!stat) return "--";
+  return `${proxyRuntimeAvailable.value ? number(stat.online) : "--"}/${number(stat.enabled)}`;
+}
+function pairText(online: number | undefined | null, total: number | undefined | null) {
+  if (online == null || total == null) return "--";
+  return `${number(online)}/${number(total)}`;
+}
+function latencyText(value: number | undefined | null) {
+  if (value == null || !Number.isFinite(value)) return "--";
+  return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${Math.round(value)}ms`;
+}
+const proxyReaders = computed(() =>
+  proxySummary.value ? proxySummary.value.pull.readers + proxySummary.value.ingest.readers : null
+);
+const proxySpeed = computed(() =>
+  proxySummary.value ? proxySummary.value.pull.bytesSpeed + proxySummary.value.ingest.bytesSpeed : null
+);
+const proxyNote = computed(() => {
+  const summary = proxySummary.value;
+  if (!summary) return "暂无推拉流配置";
+  if (!summary.runtimeAvailable) return "未取得媒体节点运行态，在线数与速率暂不可用";
+  const offlinePull = Math.max(0, summary.pull.enabled - summary.pull.online);
+  const offlineIngest = Math.max(0, summary.ingest.enabled - summary.ingest.online);
+  if (offlinePull + offlineIngest === 0) return "已启用的拉流/推流全部在线";
+  return `已启用但离线：拉流 ${offlinePull} 路 · 推流 ${offlineIngest} 路`;
+});
+const cascadeNote = computed(() => {
+  const summary = cascadeSummary.value;
+  if (!summary) return "暂无上级平台";
+  if (summary.lastError) return `最近错误：${summary.lastError.platformName} · ${summary.lastError.code}`;
+  const abnormal = summary.heartbeatStale + summary.heartbeatUnknown;
+  if (abnormal > 0) return `心跳异常 ${abnormal} 个平台`;
+  return `${summary.enabled} 个已启用平台 · 下发设备 ${number(summary.publishedDevices)} 台`;
+});
+const OPENAPI_REASON_LABELS: Record<string, string> = {
+  RATE_LIMITED: "触发限流",
+  QUOTA_EXCEEDED: "超出配额",
+  DEVICE_OFFLINE: "设备离线",
+  AUTHENTICATION_FAILED: "鉴权失败",
+  REQUEST_EXPIRED: "请求过期",
+  REQUEST_REPLAYED: "重放拦截",
+  CAPABILITY_DENIED: "无能力授权",
+  CAPABILITY_NOT_SUPPORTED: "能力不支持",
+  RESOURCE_NOT_FOUND: "资源不存在",
+  CONFLICT: "状态冲突",
+  SERVICE_UNAVAILABLE: "服务不可用",
+  INVALID_REQUEST: "参数不合法",
+  process_interrupted: "进程中断"
+};
+const openapiNote = computed(() => {
+  const summary = openapiSummary.value;
+  if (!summary) return "暂无 OpenAPI 客户端";
+  if (summary.todayCalls === 0) return `${summary.clientsActive} 个客户端启用中 · 今日暂无调用`;
+  const top = summary.failureReasons[0];
+  if (!top) return `今日 ${number(summary.todaySuccess)} 次调用全部成功`;
+  return `失败最多：${OPENAPI_REASON_LABELS[top.key] ?? top.key} ${number(top.count)} 次`;
+});
 function clone(value: DashboardLayout): DashboardLayout {
   return { schemaVersion: value.schemaVersion, widgets: value.widgets.map(item => ({ ...item, settings: {} })) };
 }
@@ -522,7 +668,10 @@ function widgetTitle(id: DashboardWidgetId): string {
     "media-rate": "媒体实时速率",
     "media-node-health": "媒体节点健康",
     "active-stream-ranking": "活跃流排行",
-    "platform-info": "平台信息"
+    "platform-info": "平台信息",
+    "proxy-summary": "推拉流汇总",
+    "cascade-summary": "国标级联汇总",
+    "openapi-summary": "OpenAPI 汇总"
   }[id];
 }
 function openMediaRuntimeLedger(kind: MediaRuntimeLedgerKind) {
@@ -568,14 +717,17 @@ async function loadLayout() {
 async function refreshData() {
   if (refreshing.value) return;
   refreshing.value = true;
+  const opsNeeded = needsOpsSummary.value;
   const results = await Promise.allSettled([
     fetchSipDashboardSnapshot({ window: "60s", precision: "1s" }),
     getZLMOverview(),
     canViewSipConfig.value ? fetchSipPlatformInfo() : Promise.resolve(null),
     getHomeDashboardSummary(["assets", "aggregate"]),
-    getSystemEnvironment()
+    getSystemEnvironment(),
+    // 三张汇总卡没勾就不发这次请求：它们各自要查不同的表，没必要陪着 5 秒轮询一起跑。
+    opsNeeded ? getHomeDashboardSummary(["ops"]) : Promise.resolve(null)
   ]);
-  const [sip, overview, platform, summary, environment] = results;
+  const [sip, overview, platform, summary, environment, ops] = results;
   if (sip.status === "fulfilled") sipSnapshot.value = sip.value.data;
   if (overview.status === "fulfilled") {
     mediaOverview.value = overview.value.data;
@@ -595,6 +747,9 @@ async function refreshData() {
     // ⛔ 这里不再自攒趋势样本：成功率与流量的序列都由后端随 summary 一起给
     //    （前端自攒只有"打开页面后这 2 分钟"，且一刷新就归零，画出来是假的平线）。
   } else dashboardSummary.value = null;
+  // ops 失败时保留上一帧：三张卡都比「整块清空」更怕闪。
+  if (ops.status === "fulfilled" && ops.value) opsSummary.value = ops.value.data;
+  else if (!opsNeeded) opsSummary.value = null;
   updatedAt.value = new Date();
   refreshing.value = false;
 }
@@ -939,6 +1094,60 @@ onBeforeUnmount(() => {
 .runtime strong {
   font-size: 20px;
   line-height: 1.05;
+}
+
+// 推拉流 / 级联 / OpenAPI 三张汇总卡共用一套栅格：2×2 数字块 + 一行脚注。
+// ⛔ 这里故意不用 <button>：这三张卡只读，不能给用户"点了会跳转"的错觉
+//    （媒体运行态那四个数字是可点的台账入口，两者不要混用同一套样式）。
+.summary-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+.summary-tiles > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.summary-tiles small {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--uvp-text-tertiary);
+  white-space: nowrap;
+}
+.summary-tiles strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 19px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+.summary-tiles strong em {
+  margin-left: 2px;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--uvp-text-tertiary);
+}
+.summary-note {
+  padding-top: 8px;
+  margin-top: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--uvp-text-tertiary);
+  white-space: nowrap;
+}
+.widget-proxy-summary .card,
+.widget-cascade-summary .card,
+.widget-openapi-summary .card {
+  display: flex;
+  flex-direction: column;
 }
 .widget-media-node-health .card,
 .widget-platform-info .card {

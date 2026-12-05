@@ -3,8 +3,8 @@ import { DEFAULT_DASHBOARD_LAYOUT, normalizeDashboardLayout } from "./dashboardR
 
 describe("dashboard registry", () => {
   it("contains five equal visible cards in the reference first row", () => {
-    expect(DEFAULT_DASHBOARD_LAYOUT.widgets).toHaveLength(12);
-    expect(new Set(DEFAULT_DASHBOARD_LAYOUT.widgets.map(widget => widget.id)).size).toBe(12);
+    expect(DEFAULT_DASHBOARD_LAYOUT.widgets).toHaveLength(15);
+    expect(new Set(DEFAULT_DASHBOARD_LAYOUT.widgets.map(widget => widget.id)).size).toBe(15);
     for (const [index, id] of ["sip-rpm", "sip-today", "play-success-24h", "media-traffic-today", "media-runtime"].entries()) {
       expect(DEFAULT_DASHBOARD_LAYOUT.widgets.find(widget => widget.id === id)).toMatchObject({
         x: index * 4,
@@ -57,6 +57,14 @@ describe("dashboard registry", () => {
       h: 4,
       visible: true
     });
+    // schema 9 的三张汇总卡默认隐藏：升级后首页不会凭空多出卡片。
+    for (const id of ["proxy-summary", "cascade-summary", "openapi-summary"] as const) {
+      expect(DEFAULT_DASHBOARD_LAYOUT.widgets.find(widget => widget.id === id)).toMatchObject({
+        w: 8,
+        h: 3,
+        visible: false
+      });
+    }
   });
 
   it("migrates a known old widget and appends new defaults", () => {
@@ -64,8 +72,8 @@ describe("dashboard registry", () => {
       schemaVersion: 0,
       widgets: [{ id: "sip-rpm", x: 3, y: 2, w: 2, h: 2, visible: true, settings: {} }]
     });
-    expect(normalized.schemaVersion).toBe(8);
-    expect(normalized.widgets).toHaveLength(12);
+    expect(normalized.schemaVersion).toBe(9);
+    expect(normalized.widgets).toHaveLength(15);
     expect(normalized.widgets.find(widget => widget.id === "sip-rpm")?.x).toBe(5);
   });
 
@@ -195,6 +203,14 @@ describe("dashboard registry", () => {
     expect(normalizeDashboardLayout({ schemaVersion: 7, widgets })).toEqual(DEFAULT_DASHBOARD_LAYOUT);
   });
 
+  it("appends the schema 9 summary cards when migrating a schema 8 layout", () => {
+    const widgets = DEFAULT_DASHBOARD_LAYOUT.widgets
+      .filter(widget => !["proxy-summary", "cascade-summary", "openapi-summary"].includes(widget.id))
+      .map(widget => ({ ...widget, settings: {} }));
+    expect(widgets).toHaveLength(12);
+    expect(normalizeDashboardLayout({ schemaVersion: 8, widgets })).toEqual(DEFAULT_DASHBOARD_LAYOUT);
+  });
+
   const invalidLayouts = [
     [{ id: "unknown", x: 0, y: 0, w: 2, h: 2, visible: true, settings: {} }],
     [
@@ -207,7 +223,7 @@ describe("dashboard registry", () => {
 
   it("rejects unknown, duplicate or invalid widgets", () => {
     for (const widgets of invalidLayouts) {
-      expect(() => normalizeDashboardLayout({ schemaVersion: 8, widgets })).toThrow();
+      expect(() => normalizeDashboardLayout({ schemaVersion: 9, widgets })).toThrow();
     }
   });
 });

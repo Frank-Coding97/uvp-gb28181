@@ -8,14 +8,17 @@
 import { computed } from "vue";
 import {
   Activity,
+  ArrowLeftRight,
   BadgeInfo,
   CircleGauge,
   HeartPulse,
   ListOrdered,
   Network,
   PlayCircle,
+  Plug,
   RadioTower,
   Server,
+  Share2,
   TrafficCone,
   Video
 } from "lucide-vue-next";
@@ -31,7 +34,10 @@ const icons: Record<string, any> = {
   rate: Network,
   health: HeartPulse,
   ranking: ListOrdered,
-  platform: BadgeInfo
+  platform: BadgeInfo,
+  proxy: ArrowLeftRight,
+  cascade: Share2,
+  openapi: Plug
 };
 const iconComponent = computed(() => icons[props.icon] ?? CircleGauge);
 </script>
