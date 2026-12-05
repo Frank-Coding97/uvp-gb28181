@@ -8,7 +8,7 @@ export interface StoredDashboardLayout {
   layout: DashboardLayout;
 }
 
-export type HomeDashboardGroup = "realtime" | "assets" | "aggregate";
+export type HomeDashboardGroup = "realtime" | "assets" | "aggregate" | "proxies";
 
 export interface HomeDashboardSection<T> {
   status: "ok" | "empty" | "partial" | "unavailable" | "forbidden" | "disabled";
@@ -98,6 +98,29 @@ export interface HomeDashboardSummary {
   play?: HomeDashboardSection<PlaySuccessSummary>;
   traffic?: HomeDashboardSection<TodayTrafficSummary>;
   bindings?: HomeDashboardSection<HomeRuntimeBinding[]>;
+  /** 仅当请求里带 groups=proxies 时返回；供「流媒体运行态」卡显示推拉流在线数。 */
+  proxies?: HomeDashboardSection<ProxySummary>;
+}
+
+/** 推拉流汇总：一类接入（拉流代理 / 推流接入）的配置量与运行量。 */
+export interface ProxyKindStat {
+  total: number;
+  enabled: number;
+  /** 只在 ProxySummary.runtimeAvailable 为 true 时才可信。 */
+  online: number;
+  readers: number;
+  bytesSpeed: number;
+}
+
+export interface ProxySummary {
+  pull: ProxyKindStat;
+  ingest: ProxyKindStat;
+  /**
+   * false = 本次没拿到媒体总览（无权限 / 未装配 / 节点全失败）。
+   * ⛔ 此时 online 恒为 0，界面必须显示「--」，不能当成「一个都不在线」。
+   */
+  runtimeAvailable: boolean;
+  asOf: string;
 }
 
 export interface HomeRuntimeBinding {

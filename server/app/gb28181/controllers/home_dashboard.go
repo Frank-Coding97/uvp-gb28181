@@ -142,6 +142,38 @@ func (controller *HomeDashboardController) Summary(c *gin.Context) {
 		})
 	}
 
+	if groups["proxies"] {
+		// 推拉流的「在线」= 配置表 ∩ 媒体总览，只能后端算：
+		// ⛔ OriginType 分不出「推流接入」和国标点播（两者都报 rtp_push），
+		//    配置表里也没有 online 列，前端拿 streams 自己数一定算错。
+		mediaAllowed := controller.mediaRead != nil && controller.mediaRead(c)
+		launch("proxies", func(ctx context.Context) any {
+			streams := make([]dashboard.ProxyStreamKey, 0)
+			available := false
+			if mediaAllowed {
+				controller.overviewMu.RLock()
+				overview := controller.overview
+				controller.overviewMu.RUnlock()
+				if overview != nil {
+					if raw, queryErr := overview.GetOverview(ctx); queryErr == nil {
+						available = true
+						for _, item := range raw.Streams {
+							streams = append(streams, dashboard.ProxyStreamKey{
+								NodeID:     item.NodeID,
+								App:        item.Media.App,
+								Stream:     item.Media.Stream,
+								Readers:    item.ReaderCount,
+								BytesSpeed: item.BytesSpeed,
+							})
+						}
+					}
+				}
+			}
+			summary, queryErr := dashboard.NewProxySummaryService(db).Summary(ctx, streams, available)
+			return homeSection(asOf, dashboard.Scope{Type: dashboard.ScopePlatform}, summary, queryErr)
+		})
+	}
+
 	if groups["realtime"] {
 		mediaScope := dashboard.Scope{Type: dashboard.ScopePlatform}
 		if nodeID > 0 {
@@ -180,7 +212,7 @@ func parseHomeSummaryQuery(c *gin.Context) (map[string]bool, int64, error) {
 		groups = make(map[string]bool)
 		for _, value := range strings.Split(raw, ",") {
 			value = strings.TrimSpace(value)
-			if value != "realtime" && value != "assets" && value != "aggregate" {
+			if value != "realtime" && value != "assets" && value != "aggregate" && value != "proxies" {
 				return nil, 0, fmt.Errorf("未知仪表盘分组 %q", value)
 			}
 			groups[value] = true

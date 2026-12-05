@@ -10,6 +10,8 @@ describe("editable realtime dashboard layout", () => {
     expect(source).toContain('fetchSipDashboardSnapshot({ window: "60s", precision: "1s" })');
     expect(source).toContain("getZLMOverview");
     expect(source).toContain('getHomeDashboardSummary(["assets", "aggregate"])');
+    // 推拉流必须单独请求：老后端不认 groups=proxies（400），并进主请求会让整块 summary 失败。
+    expect(source).toContain('getHomeDashboardSummary(["proxies"])');
     expect(source).toContain("dashboardSummary.value.assets");
     expect(source).not.toContain("listDevices");
     expect(source).not.toContain("listChannels");
@@ -34,6 +36,19 @@ describe("editable realtime dashboard layout", () => {
     expect(source).toContain("<OnlineDonut");
     expect(source).not.toContain('class="runtime-title"');
     expect(source).toContain('<CardTitle icon="server" title="流媒体运行态" />');
+    // 推拉流并进运行态卡：数据必须走后端聚合（配置表 ∩ 媒体总览），不能前端按 originType 自己数。
+    expect(source).toContain("<small>拉流代理</small>");
+    expect(source).toContain("<small>推流接入</small>");
+    expect(source).toContain('proxyOnline("pull")');
+    expect(source).toContain('proxyOnline("ingest")');
+    expect(source).toContain("openIngress('pull')");
+    expect(source).toContain("openIngress('ingest')");
+    // ⛔ 运行态不可用时必须显示「--」：online 恒为 0 是「不知道」不是「都不在线」。
+    expect(source).not.toMatch(/item\.originType\s*===/);
+    expect(source).toMatch(
+      /function proxyOnline\([^)]*\)\s*\{\s*if \(!proxySummary\.value \|\| !proxyRuntimeAvailable\.value\) return "--";/s
+    );
+    expect(source).toMatch(/\.runtime\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*1fr\);/s);
     expect(source).toContain('<CardTitle icon="platform" title="平台信息" />');
     expect(source).toContain("fetchSipPlatformInfo");
     expect(source).toContain("getHomeDashboardSummary");

@@ -130,7 +130,11 @@
               ><button type="button" @click.stop="openMediaRuntimeLedger('sessions')">
                 <small>网络会话</small><strong>{{ number(runtimeMetric(mediaRuntimeLedger.totals.sessions)) }}</strong></button
               ><button type="button" @click.stop="openMediaRuntimeLedger('recordings')">
-                <small>录制中</small><strong>{{ number(runtimeMetric(mediaRuntimeLedger.totals.recordings)) }}</strong>
+                <small>录制中</small><strong>{{ number(runtimeMetric(mediaRuntimeLedger.totals.recordings)) }}</strong></button
+              ><button type="button" :title="proxyHint('pull')" @click.stop="openIngress('pull')">
+                <small>拉流代理</small><strong>{{ proxyOnline("pull") }}</strong></button
+              ><button type="button" :title="proxyHint('ingest')" @click.stop="openIngress('ingest')">
+                <small>推流接入</small><strong>{{ proxyOnline("ingest") }}</strong>
               </button>
             </div>
           </template>
@@ -274,7 +278,9 @@ import {
   getHomeDashboardSummary,
   resetHomeDashboardLayout,
   saveHomeDashboardLayout,
-  type HomeDashboardSummary
+  type HomeDashboardSection,
+  type HomeDashboardSummary,
+  type ProxySummary
 } from "@/api/home-dashboard";
 import { createDashboardGrid, type DashboardGridHandle } from "./dashboardGridAdapter";
 import { APP_VERSION_TEXT } from "@/config/version";
@@ -301,8 +307,10 @@ import { buildMediaRuntimeLedger, type MediaRuntimeLedgerKind } from "./dashboar
 import { cumulativeTrend } from "./dashboardState";
 import { useDashboardDrilldown } from "./useDashboardDrilldown";
 import { hasPermission } from "@/hooks/usePermission";
+import { useRouter } from "vue-router";
 
 defineOptions({ name: "Home" });
+const router = useRouter();
 const gridElement = ref<HTMLElement | null>(null);
 const layout = ref<DashboardLayout>(clone(DEFAULT_DASHBOARD_LAYOUT));
 const savedLayout = ref<DashboardLayout>(clone(DEFAULT_DASHBOARD_LAYOUT));
@@ -319,6 +327,8 @@ const clockNow = ref(new Date());
 const platformInfo = ref<SipPlatformInfo | null>(null);
 const systemEnvironment = ref<SystemEnvironment | null>(null);
 const dashboardSummary = ref<HomeDashboardSummary | null>(null);
+/** 推拉流是单独一次请求（见 refreshData），不混进主 summary，失败只影响运行态卡两格。 */
+const proxySection = ref<HomeDashboardSection<ProxySummary> | null>(null);
 const devices = ref({ total: 0, online: 0 }),
   channels = ref({ total: 0, online: 0 });
 type TrafficDirection = "upstream" | "downstream";
@@ -422,6 +432,27 @@ const trafficDescription = computed(() => (trafficDirection.value === "upstream"
 const trafficTrendColor = computed(() => (trafficDirection.value === "upstream" ? "var(--uvp-brand)" : "var(--uvp-brand-cyan)"));
 const trafficCoveragePartial = computed(() => dashboardSummary.value?.traffic?.status === "partial");
 const mediaRuntimeLedger = computed(() => buildMediaRuntimeLedger(mediaOverview.value, dashboardSummary.value?.bindings?.data));
+/**
+ * 推拉流在线数：后端算「配置表 ∩ 媒体总览」，前端只负责展示。
+ * ⛔ 不能拿 mediaOverview.streams 按 originType 自己数 —— 「推流接入」和国标点播
+ *    在 ZLM 里都报 rtp_push，自己数必然把国标实时流也算成推流。
+ */
+const proxySummary = computed<ProxySummary | null>(() => {
+  const section = proxySection.value;
+  return section && ["ok", "partial", "empty"].includes(section.status) ? section.data : null;
+});
+const proxyRuntimeAvailable = computed(() => proxySummary.value?.runtimeAvailable === true);
+function proxyOnline(kind: "pull" | "ingest") {
+  if (!proxySummary.value || !proxyRuntimeAvailable.value) return "--";
+  return number(proxySummary.value[kind].online);
+}
+function proxyHint(kind: "pull" | "ingest") {
+  const stat = proxySummary.value?.[kind];
+  if (!stat) return "正在读取推拉流配置";
+  const label = kind === "pull" ? "拉流代理" : "推流接入";
+  if (!proxyRuntimeAvailable.value) return `${label}：已启用 ${number(stat.enabled)} 路，媒体运行态不可用，在线数未知`;
+  return `${label}：在线 ${number(stat.online)} / 启用 ${number(stat.enabled)}，点击进入接入管理`;
+}
 /** 观看者按远端 IP 去重：一人多路只算一位，鼠标悬停给出背后真实连接数。 */
 const viewerHint = computed(() => {
   const ledger = mediaRuntimeLedger.value;
@@ -530,6 +561,11 @@ function openMediaRuntimeLedger(kind: MediaRuntimeLedgerKind) {
   mediaLedgerKind.value = kind;
   mediaLedgerVisible.value = true;
 }
+/** 推拉流两格直接进「接入管理」对应视图（拉流 / 推流），这里是运行态最自然的下一步。 */
+function openIngress(view: "pull" | "ingest") {
+  if (editing.value) return;
+  void router.push({ path: "/media/ingress", query: { view } });
+}
 function openWidgetDrilldown(id: DashboardWidgetId) {
   openDashboardCardDrilldown(
     id,
@@ -573,9 +609,12 @@ async function refreshData() {
     getZLMOverview(),
     canViewSipConfig.value ? fetchSipPlatformInfo() : Promise.resolve(null),
     getHomeDashboardSummary(["assets", "aggregate"]),
-    getSystemEnvironment()
+    getSystemEnvironment(),
+    // 推拉流单独一次请求：老后端还不认 groups=proxies（返回 400），
+    // 混进上面那次会让整块 summary 失败、首页大半变空，所以宁可多一个请求。
+    getHomeDashboardSummary(["proxies"])
   ]);
-  const [sip, overview, platform, summary, environment] = results;
+  const [sip, overview, platform, summary, environment, proxies] = results;
   if (sip.status === "fulfilled") sipSnapshot.value = sip.value.data;
   if (overview.status === "fulfilled") {
     mediaOverview.value = overview.value.data;
@@ -595,6 +634,8 @@ async function refreshData() {
     // ⛔ 这里不再自攒趋势样本：成功率与流量的序列都由后端随 summary 一起给
     //    （前端自攒只有"打开页面后这 2 分钟"，且一刷新就归零，画出来是假的平线）。
   } else dashboardSummary.value = null;
+  // 推拉流取不到（老后端 / 无权限 / 请求失败）就是「未知」，两格显示 "--"，不影响其它卡。
+  proxySection.value = proxies.status === "fulfilled" ? (proxies.value.data.proxies ?? null) : null;
   updatedAt.value = new Date();
   refreshing.value = false;
 }
@@ -920,8 +961,8 @@ onBeforeUnmount(() => {
 }
 .runtime {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 4px 12px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 8px;
   margin-top: 6px;
 }
 .runtime button {

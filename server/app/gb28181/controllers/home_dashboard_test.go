@@ -239,3 +239,54 @@ func performDashboardRequest(router http.Handler, method, path string, body []by
 	router.ServeHTTP(w, request)
 	return w
 }
+
+// 推拉流分组只算「配置表 ∩ 媒体总览」：这里没有媒体总览（controller.overview 为空），
+// online 必须是 0 且 runtimeAvailable=false，前端据此显示「--」而不是「都不在线」。
+func TestHomeSummaryProxiesGroupCountsConfigurationWithoutRuntime(t *testing.T) {
+	app.Response = response.NewResponseHandler()
+	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.GbZLMPullProxy{}, &models.GbZLMPushIngest{}))
+	require.NoError(t, db.Create(&models.GbZLMPullProxy{
+		Name: "大门球机", NodeID: 1, App: "pull", Stream: "gate", SourceURL: "rtsp://10.0.0.9/live",
+		NoneReader: models.PullProxyNoneReaderOnDemand, Enabled: true,
+	}).Error)
+	require.NoError(t, db.Create(&models.GbZLMPushIngest{
+		NodeID: 1, App: "push", Stream: "cam", Name: "三楼推流", Secret: "s3cret", Enabled: false,
+	}).Error)
+
+	controller := NewHomeDashboardController(func() *gorm.DB { return db })
+	controller.mediaRead = func(*gin.Context) bool { return false }
+	result := performDashboardRequest(dashboardSummaryRouter(controller), http.MethodGet, "/summary?groups=proxies", nil)
+	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+
+	var body struct {
+		Data map[string]struct {
+			Status string `json:"status"`
+			Data   struct {
+				Pull struct {
+					Total   int `json:"total"`
+					Enabled int `json:"enabled"`
+					Online  int `json:"online"`
+				} `json:"pull"`
+				Ingest struct {
+					Total   int `json:"total"`
+					Enabled int `json:"enabled"`
+					Online  int `json:"online"`
+				} `json:"ingest"`
+				RuntimeAvailable bool `json:"runtimeAvailable"`
+			} `json:"data"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(result.Body.Bytes(), &body))
+	proxies, ok := body.Data["proxies"]
+	require.True(t, ok, result.Body.String())
+	require.NotContains(t, body.Data, "media")
+	require.NotContains(t, body.Data, "sip")
+	require.False(t, proxies.Data.RuntimeAvailable)
+	require.Equal(t, 1, proxies.Data.Pull.Total)
+	require.Equal(t, 1, proxies.Data.Pull.Enabled)
+	require.Equal(t, 0, proxies.Data.Pull.Online)
+	require.Equal(t, 1, proxies.Data.Ingest.Total)
+	require.Equal(t, 0, proxies.Data.Ingest.Enabled)
+}
