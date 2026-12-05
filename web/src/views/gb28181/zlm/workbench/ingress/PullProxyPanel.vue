@@ -800,6 +800,9 @@ function changePageSize(size: number) {
 /* 弹窗表单用 a-form layout="vertical"（与节点、设备等页面同一套），
    ⛔ 不要自写 label 字号/颜色：基准页的标签是 14px/620，自写会退成 12px/400。 */
 .pull-proxy-form {
+  /* Arco 的 .arco-form 自带 width:100%，这里再给 padding 就会多出 4px（content-box）
+     顶到弹窗 body 外面，body 因此长出水平滚动条 ⇒ 必须显式 border-box */
+  box-sizing: border-box;
   display: block;
 
   /* 弹窗内容较长（模板卡片 + 两组字段 + 开关），限高滚动避免撑破视口 */
