@@ -27,7 +27,12 @@ const (
 	CodeUnsupportedCapability ManagementErrorCode = "unsupported_capability"
 	CodeOwnershipConflict     ManagementErrorCode = "ownership_conflict"
 	CodeServiceUnavailable    ManagementErrorCode = "service_unavailable"
-	CodeInternal              ManagementErrorCode = "internal_error"
+	// CodeUpstreamRejected means the media node understood the call and
+	// refused it on business grounds: the source address is unreachable, the
+	// device rejected the credentials, the channel does not exist. It is a
+	// caller-fixable condition, so it must never surface as 500.
+	CodeUpstreamRejected ManagementErrorCode = "upstream_rejected"
+	CodeInternal         ManagementErrorCode = "internal_error"
 
 	// ErrorCode* aliases follow the naming used by existing domain packages
 	// while Code* remains the short wire-contract spelling.
@@ -40,6 +45,7 @@ const (
 	ErrorCodeUnsupportedCapability = CodeUnsupportedCapability
 	ErrorCodeOwnershipConflict     = CodeOwnershipConflict
 	ErrorCodeServiceUnavailable    = CodeServiceUnavailable
+	ErrorCodeUpstreamRejected      = CodeUpstreamRejected
 	ErrorCodeInternal              = CodeInternal
 )
 
@@ -171,6 +177,12 @@ func HTTPStatusForCode(code ManagementErrorCode) int {
 		return http.StatusGatewayTimeout
 	case CodeUnsupportedCapability:
 		return http.StatusUnprocessableEntity
+	case CodeUpstreamRejected:
+		// 422: the request itself is well formed, but the media node refused
+		// to carry it out. Deliberately not 5xx — the operator has to fix the
+		// source address or credentials, and a 500 sends them hunting for a
+		// platform fault that does not exist.
+		return http.StatusUnprocessableEntity
 	case CodeOwnershipConflict:
 		return http.StatusConflict
 	case CodeServiceUnavailable:
@@ -230,6 +242,58 @@ func NewOwnershipConflictError(nodeID, reason string, causes ...error) *Manageme
 		reason = "resource is owned or changed"
 	}
 	return NewManagementError(CodeOwnershipConflict, nodeID, reason, false, causes...)
+}
+
+// NewUpstreamRejectedError reports that the media node understood the call
+// and refused it. The message is expected to be operator-facing: it should
+// name the likely cause (credentials rejected, source unreachable, channel
+// missing) and may carry the sanitized upstream reason in parentheses.
+func NewUpstreamRejectedError(nodeID, message string, causes ...error) *ManagementError {
+	if strings.TrimSpace(message) == "" {
+		message = "媒体节点拒绝了该请求"
+	}
+	return NewManagementError(CodeUpstreamRejected, nodeID, message, false, causes...)
+}
+
+// upstreamRejectMsgPattern pulls the human-readable reason out of the text
+// produced by zlm.newIngressResponseError ("... code=-1 msg=DESCRIBE:401 ...").
+// The input has already been redacted for URLs and secrets by the zlm layer.
+var upstreamRejectMsgPattern = regexp.MustCompile(`(?i)\bmsg=(.*)$`)
+
+// describeUpstreamRejection turns a raw ZLM refusal into an operator-facing
+// Chinese sentence. ZLM reports the real cause in free-form English ("DESCRIBE:
+// 401 Unauthorized", "connect failed"), which is useless to the person filling
+// the form, so the common classes are named explicitly and the original reason
+// is kept in parentheses for troubleshooting.
+func describeUpstreamRejection(err error) string {
+	reason := ""
+	if err != nil {
+		reason = strings.TrimSpace(err.Error())
+	}
+	if match := upstreamRejectMsgPattern.FindStringSubmatch(reason); len(match) == 2 {
+		reason = strings.TrimSpace(match[1])
+	}
+	// A refusal without any msg means ZLM returned a code but no explanation;
+	// the generic branch below still beats a bare 500.
+	lower := strings.ToLower(reason)
+	switch {
+	case strings.Contains(lower, "401"), strings.Contains(lower, "403"),
+		strings.Contains(lower, "unauthorized"), strings.Contains(lower, "forbidden"),
+		strings.Contains(lower, "auth"):
+		return "源设备拒绝认证，请检查用户名和密码（" + reason + "）"
+	case strings.Contains(lower, "404"), strings.Contains(lower, "not found"),
+		strings.Contains(lower, "no such"), strings.Contains(lower, "不存在"):
+		return "源地址不存在，请检查通道号或路径（" + reason + "）"
+	case strings.Contains(lower, "refused"), strings.Contains(lower, "timeout"),
+		strings.Contains(lower, "timed out"), strings.Contains(lower, "connect"),
+		strings.Contains(lower, "unreachable"), strings.Contains(lower, "no route"),
+		strings.Contains(lower, "reset"):
+		return "无法连接源地址，请检查 IP、端口与网络（" + reason + "）"
+	case reason == "":
+		return "媒体节点拒绝了该请求，未返回具体原因"
+	default:
+		return "拉流失败：" + reason
+	}
 }
 
 func NewInternalError(nodeID, message string, causes ...error) *ManagementError {

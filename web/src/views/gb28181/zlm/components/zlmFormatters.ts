@@ -93,8 +93,23 @@ function errorStatus(error: unknown) {
   return candidate?.response?.status ?? candidate?.status;
 }
 
+// 后端把「媒体节点听懂了但拒绝执行」单独归类成 upstream_rejected（422），
+// 并给出可读原因。这里只放行我们自己造的那几种句式，其余一律退回固定文案，
+// 保持「不把后端原始错误文本透给浏览器」这条既有约定。
+const UPSTREAM_REJECTED_PREFIXES = ["源设备拒绝认证", "源地址不存在", "无法连接源地址", "拉流失败：", "媒体节点拒绝了该请求"];
+
+function safeUpstreamRejectionLabel(message: string | undefined): string | null {
+  const text = message?.trim();
+  if (!text) return null;
+  return UPSTREAM_REJECTED_PREFIXES.some(prefix => text.startsWith(prefix)) ? text : null;
+}
+
 export function zlmErrorPresentation(error: unknown): ZLMErrorPresentation {
   const responseMessage = (error as { response?: { data?: { message?: string } } } | null)?.response?.data?.message;
+  const responseCode = (error as { response?: { data?: { code?: string } } } | null)?.response?.data?.code;
+  if (responseCode === "upstream_rejected") {
+    return { label: safeUpstreamRejectionLabel(responseMessage) ?? "源地址拉流失败，请检查地址与凭据", retryable: false };
+  }
   if (responseMessage?.includes("单端口监听未启用或端口不一致")) {
     return { label: responseMessage, retryable: false };
   }

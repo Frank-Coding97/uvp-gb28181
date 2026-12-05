@@ -1209,6 +1209,13 @@ func normalizeProxyError(err error, nodeID int64) error {
 		return NewUnsupportedCapabilityError(nodeIDString(nodeID), "", err)
 	case errors.Is(err, ErrNodeOffline):
 		return NewNodeOfflineError(nodeIDString(nodeID), err)
+	case errors.Is(err, zlm.ErrIngressRejected):
+		// ZLM answered with a business code: it understood the request and
+		// refused it (source unreachable, credentials rejected, channel
+		// missing). That is a fixable configuration problem, not a platform
+		// fault — returning 500 here made operators debug the media node
+		// while the actual cause was the camera password.
+		return NewUpstreamRejectedError(nodeIDString(nodeID), describeUpstreamRejection(err), err)
 	default:
 		return NewInternalError(nodeIDString(nodeID), "ZLM proxy operation failed", err)
 	}

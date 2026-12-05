@@ -55,3 +55,27 @@ describe("ZLM shared formatters", () => {
     ).toMatchObject({ label: "单端口监听未启用或端口不一致，请检查节点服务配置并重启媒体节点", retryable: false });
   });
 });
+
+describe("upstream rejection presentation", () => {
+  it("shows the operator-facing reason the backend built for a refused pull", () => {
+    const detail = "源设备拒绝认证，请检查用户名和密码（DESCRIBE:401 Unauthorized）";
+    expect(
+      zlmErrorPresentation({ response: { status: 422, data: { code: "upstream_rejected", message: detail } } })
+    ).toMatchObject({ label: detail, retryable: false });
+  });
+
+  it("falls back to a fixed label when the message is not one of ours", () => {
+    expect(
+      zlmErrorPresentation({
+        response: { status: 422, data: { code: "upstream_rejected", message: "secret=abc http://internal" } }
+      })
+    ).toMatchObject({ label: "源地址拉流失败，请检查地址与凭据", retryable: false });
+  });
+
+  it("keeps the unsupported-capability wording for a plain 422", () => {
+    expect(zlmErrorPresentation({ response: { status: 422 } })).toMatchObject({
+      label: "当前节点不支持此能力",
+      retryable: false
+    });
+  });
+});

@@ -288,3 +288,49 @@ func TestClientProxyValidation(t *testing.T) {
 		t.Fatalf("err=%v, want ErrIngressInvalidRequest", err)
 	}
 }
+
+// ZLM 回了业务错误码（code != 0）说明它听懂了请求并拒绝执行，
+// 上层要能据此返回 4xx，而不是把所有失败都当成平台内部故障。
+func TestClientProxyRefusalIsClassifiedAsRejected(t *testing.T) {
+	client, server := newMockClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"code":-1,"msg":"DESCRIBE:401 Unauthorized"}`))
+	})
+	defer server.Close()
+
+	_, err := client.AddStreamProxy(context.Background(), StreamProxyRequest{
+		VHost: "__defaultVhost__", App: "pull", Stream: "pull_1", URL: "rtsp://example.com/live",
+	})
+	if err == nil {
+		t.Fatal("expected ZLM refusal")
+	}
+	if !errors.Is(err, ErrIngressRejected) {
+		t.Fatalf("refusal must carry ErrIngressRejected: %v", err)
+	}
+	if !errors.Is(err, ErrIngressResponse) {
+		t.Fatalf("refusal must stay an ErrIngressResponse for existing callers: %v", err)
+	}
+	if !strings.Contains(err.Error(), "401 Unauthorized") {
+		t.Fatalf("refusal should keep the upstream reason: %q", err)
+	}
+}
+
+// 响应里没有业务码（缺 data.key）是平台/传输侧问题，不能算「上游拒绝」。
+func TestClientProxyMalformedResponseIsNotARejection(t *testing.T) {
+	client, server := newMockClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"code":0,"data":{}}`))
+	})
+	defer server.Close()
+
+	_, err := client.AddStreamProxy(context.Background(), StreamProxyRequest{
+		VHost: "__defaultVhost__", App: "pull", Stream: "pull_1", URL: "rtsp://example.com/live",
+	})
+	if err == nil {
+		t.Fatal("expected missing key error")
+	}
+	if errors.Is(err, ErrIngressRejected) {
+		t.Fatalf("malformed response must not be treated as a rejection: %v", err)
+	}
+	if !errors.Is(err, ErrIngressResponse) {
+		t.Fatalf("expected ErrIngressResponse: %v", err)
+	}
+}

@@ -17,6 +17,14 @@ var (
 	// required field. The ZLM endpoint is not called for this error.
 	ErrIngressInvalidRequest = errors.New("zlm ingress invalid request")
 	ErrIngressResponse       = errors.New("zlm ingress response error")
+	// ErrIngressRejected marks a response where ZLM itself answered with a
+	// non-zero business code, i.e. the upstream understood the call and
+	// refused it (source unreachable, credentials rejected, channel missing).
+	// It is deliberately narrower than ErrIngressResponse: a malformed or
+	// truncated response that never carried a business code stays a plain
+	// ErrIngressResponse, because that is a platform/transport fault rather
+	// than something the caller can fix by editing the request.
+	ErrIngressRejected = errors.New("zlm rejected the request")
 )
 
 // StreamProxyRequest describes a ZLM pull-stream proxy. Optional fields are
@@ -188,7 +196,7 @@ func (c *Client) callIngress(ctx context.Context, api string, params map[string]
 }
 
 func newIngressResponseError(api string, response baseResp, values ...string) error {
-	err := fmt.Errorf("%w: %s code=%d msg=%s", ErrIngressResponse, api, response.Code, response.Msg)
+	err := fmt.Errorf("%w: %w: %s code=%d msg=%s", ErrIngressRejected, ErrIngressResponse, api, response.Code, response.Msg)
 	return redactIngressError{err: err, urls: values}
 }
 

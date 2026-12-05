@@ -3,6 +3,8 @@ package management_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/glebarez/sqlite"
@@ -17,13 +19,13 @@ import (
 )
 
 type fakePullExecutor struct {
-	added     []zlm.StreamProxyRequest
-	addNodes  []int64
-	deleted   []string
-	listed    map[int64][]zlm.StreamProxyInfo
-	addErr    error
-	listErr   error
-	nextKey   string
+	added    []zlm.StreamProxyRequest
+	addNodes []int64
+	deleted  []string
+	listed   map[int64][]zlm.StreamProxyInfo
+	addErr   error
+	listErr  error
+	nextKey  string
 }
 
 func (f *fakePullExecutor) AddPull(_ context.Context, nodeID int64, request zlm.StreamProxyRequest) (*zlm.ProxyCreateResult, error) {
@@ -254,4 +256,43 @@ func TestPullProxyCreateCanSaveWithoutPulling(t *testing.T) {
 	require.False(t, created.Enabled)
 	require.Empty(t, executor.added, "关闭启用时不应向 ZLM 发起拉流")
 	require.False(t, created.Present)
+}
+
+// 源拉不通时必须给 4xx + 人话原因：这条曾经是 500 internal_error，
+// 把「摄像头拒了密码」报成「平台挂了」，排查方向直接被带偏。
+func TestPullProxyCreateMapsUpstreamRefusalToClientError(t *testing.T) {
+	manager, executor, db := newPullProxyManager(t)
+	executor.addErr = fmt.Errorf("%w: addStreamProxy code=-1 msg=DESCRIBE:401 Unauthorized", zlm.ErrIngressRejected)
+
+	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:Tudou%401997@192.168.10.203:554/Streaming/Channels/101", TimeoutSec: 10,
+	})
+	require.Error(t, err)
+
+	typed, ok := management.AsManagementError(err)
+	require.True(t, ok)
+	require.Equal(t, management.CodeUpstreamRejected, typed.Code)
+	require.Equal(t, http.StatusUnprocessableEntity, typed.HTTPStatus())
+	require.Contains(t, typed.Message, "拒绝认证", "要直接告诉用户是凭据被拒，不是平台故障")
+	require.Contains(t, typed.Message, "401 Unauthorized", "原始原因要保留，便于排查")
+
+	var count int64
+	require.NoError(t, db.Model(&gbmodels.GbZLMPullProxy{}).Count(&count).Error)
+	require.Zero(t, count, "拉流失败不能落库")
+}
+
+// 传输层/响应残缺仍按内部错误处理，不能伪装成「用户填错了」。
+func TestPullProxyCreateKeepsInternalErrorForMalformedResponse(t *testing.T) {
+	manager, executor, _ := newPullProxyManager(t)
+	executor.addErr = fmt.Errorf("%w: addStreamProxy 缺少 data.key", zlm.ErrIngressResponse)
+
+	_, err := manager.Create(context.Background(), 1, management.PullProxyCreateInput{
+		NodeID: 3, SourceURL: "rtsp://admin:secret@192.168.1.10:554/live", TimeoutSec: 10,
+	})
+	require.Error(t, err)
+
+	typed, ok := management.AsManagementError(err)
+	require.True(t, ok)
+	require.Equal(t, management.CodeInternal, typed.Code)
+	require.Equal(t, http.StatusInternalServerError, typed.HTTPStatus())
 }
