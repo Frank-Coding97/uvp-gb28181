@@ -94,6 +94,29 @@ func (controller *ZLMManagementController) ResetPushIngestSecret(c *gin.Context)
 	writeManagementSuccess(c, result)
 }
 
+// StopPushIngestStream 断开正在推的那一路。
+//
+// ⛔ 只断开连接、不碰配置：对方若配了自动重连会立刻推回来，
+// 要真正挡住得停用配置或换密钥。这点和拉流代理的「停止」语义不同。
+func (controller *ZLMManagementController) StopPushIngestStream(c *gin.Context) {
+	markManagementAudit(c, "push_ingest.stop", 0, nil, "", "", "requested")
+	if controller == nil || controller.bundle == nil || controller.bundle.PushIngests == nil {
+		controller.serviceUnavailable(c, 0, "push ingest")
+		return
+	}
+	id, err := parsePushIngestID(c)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	result, err := controller.bundle.PushIngests.StopStream(requestContext(c), id)
+	if err != nil {
+		writeManagementError(c, err)
+		return
+	}
+	writeManagementSuccess(c, result)
+}
+
 func (controller *ZLMManagementController) DeletePushIngestConfig(c *gin.Context) {
 	markManagementAudit(c, "push_ingest.delete", 0, nil, "", "", "requested")
 	if controller == nil || controller.bundle == nil || controller.bundle.PushIngests == nil {

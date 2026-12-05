@@ -94,19 +94,19 @@ type ZLMRecordingAPI interface {
 // facade. A nil field means that capability is not wired yet and is exposed
 // as a typed 503; handlers never panic or silently switch to a raw proxy.
 type ZLMManagementBundle struct {
-	Overview  ZLMOverviewAPI
-	Streams   ZLMStreamAPI
-	Snapshot  ZLMSnapshotAPI
-	Sessions  ZLMSessionAPI
-	Proxies   ZLMProxyAPI
+	Overview ZLMOverviewAPI
+	Streams  ZLMStreamAPI
+	Snapshot ZLMSnapshotAPI
+	Sessions ZLMSessionAPI
+	Proxies  ZLMProxyAPI
 	// PullProxies 是「接入管理」的拉流代理业务面：跨节点汇总、配置持久化、
 	// 按需重拉。与 Proxies（ZLM 资源浏览器）是两套语义，不要合并。
 	PullProxies ZLMPullProxyAPI
 	// PushIngests 是「推流接入」业务面：不建 ZLM 对象，只登记密钥与地址。
 	PushIngests ZLMPushIngestAPI
 	FFmpeg      ZLMFFmpegAPI
-	RTP       ZLMRTPAPI
-	Recording ZLMRecordingAPI
+	RTP         ZLMRTPAPI
+	Recording   ZLMRecordingAPI
 }
 
 type ZLMManagementController struct {
@@ -498,5 +498,6 @@ type ZLMPushIngestAPI interface {
 	Create(context.Context, uint64, management.PushIngestCreateInput) (*management.PushIngestView, error)
 	Update(context.Context, uint64, management.PushIngestPatch) (*management.PushIngestView, error)
 	ResetSecret(context.Context, uint64) (*management.PushIngestView, error)
+	StopStream(context.Context, uint64) (*management.PushIngestStopResult, error)
 	Delete(context.Context, uint64) error
 }

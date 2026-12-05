@@ -57,6 +57,16 @@ type PushIngestMediaReader interface {
 	GetMediaListFiltered(ctx context.Context, nodeID int64, filter zlm.MediaFilter) ([]zlm.MediaInfo, error)
 }
 
+// PushIngestStreamCloser 主动断开推流方与 ZLM 的连接。
+//
+// ⛔ 推流接入没有「ZLM 对象」可删（流是对方推上来的），要停只能 close_streams。
+// ⛔ 不要走 StreamService.CloseStream：那条路先做设备归属校验，
+// 第三方推流不在归属体系里，会被判「不属于本平台」直接拒掉。
+type PushIngestStreamCloser interface {
+	// CloseAppStream 返回真正关掉的流条数；0 表示查的时候已经没在推了。
+	CloseAppStream(ctx context.Context, nodeID int64, app, stream string) (int, error)
+}
+
 // PushIngestManager 管理「推流接入」：给一路 app/stream 配固定密钥并下发推流地址。
 //
 // ⛔ 这里不创建任何 ZLM 对象：ZLM 天生在监听 RTMP/RTSP 端口，推流地址是固定形态，
@@ -65,12 +75,13 @@ type PushIngestManager struct {
 	config     PushIngestStore
 	nodes      PushIngestNodeSource
 	media      PushIngestMediaReader
+	closer     PushIngestStreamCloser
 	clock      func() time.Time
 	randReader interface{ Read([]byte) (int, error) }
 }
 
-func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource, media PushIngestMediaReader) *PushIngestManager {
-	return &PushIngestManager{config: config, nodes: nodes, media: media, clock: time.Now, randReader: rand.Reader}
+func NewPushIngestManager(config PushIngestStore, nodes PushIngestNodeSource, media PushIngestMediaReader, closer PushIngestStreamCloser) *PushIngestManager {
+	return &PushIngestManager{config: config, nodes: nodes, media: media, closer: closer, clock: time.Now, randReader: rand.Reader}
 }
 
 // PushIngestCreateInput 是登记一路推流接入的可写字段。
@@ -257,6 +268,36 @@ func (m *PushIngestManager) Delete(ctx context.Context, id uint64) error {
 		return pushIngestRowError(err)
 	}
 	return nil
+}
+
+// PushIngestStopResult 是断开一路推流的结果。
+type PushIngestStopResult struct {
+	ID uint64 `json:"id"`
+	// Closed=false 表示点下去的时候 ZLM 里已经没有这路流了（对方自己断了）。
+	// 这不是失败：界面刷新一下状态就对了，不该弹红字。
+	Closed bool `json:"closed"`
+}
+
+// StopStream 主动断开正在推的那一路。
+//
+// ⛔ 只断开连接，不碰配置：对方若配了自动重连会立刻推回来，
+// 这不是 bug —— 要真正挡住只能停用这条配置或换密钥。
+func (m *PushIngestManager) StopStream(ctx context.Context, id uint64) (*PushIngestStopResult, error) {
+	if m == nil || m.config == nil {
+		return nil, NewServiceUnavailableError("", "push ingest service is not configured")
+	}
+	if m.closer == nil {
+		return nil, NewServiceUnavailableError("", "push ingest stream closer is not configured")
+	}
+	row, err := m.config.GetByID(ctx, id)
+	if err != nil {
+		return nil, pushIngestRowError(err)
+	}
+	closed, err := m.closer.CloseAppStream(ctx, row.NodeID, row.App, row.Stream)
+	if err != nil {
+		return nil, NewInternalError(nodeIDString(row.NodeID), "断开推流失败", err)
+	}
+	return &PushIngestStopResult{ID: id, Closed: closed > 0}, nil
 }
 
 // AuthorizePublish 供 on_publish 钩子校验推流密钥。

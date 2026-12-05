@@ -85,5 +85,14 @@ export const updateZLMPushIngest = (id: number, request: ZLMPushIngestPatch) =>
 export const resetZLMPushIngestSecret = (id: number) =>
   http.request<BaseResult<ZLMPushIngest>>("post", baseUrlApi(`gb28181/zlm/push-ingests/${id}/reset`));
 
+/**
+ * 断开正在推的那一路（close_streams 强制关流，配置不动）。
+ *
+ * ⛔ 只断连接：对方若配了自动重连会立刻推回来，要真正挡住得停用或换密钥。
+ * `closed=false` 表示点下去时对方已经自己断了，不是失败。
+ */
+export const stopZLMPushIngestStream = (id: number) =>
+  http.request<BaseResult<{ id: number; closed: boolean }>>("post", baseUrlApi(`gb28181/zlm/push-ingests/${id}/stop`));
+
 export const deleteZLMPushIngest = (id: number) =>
   http.request<BaseResult<{ id: number }>>("delete", baseUrlApi(`gb28181/zlm/push-ingests/${id}`));

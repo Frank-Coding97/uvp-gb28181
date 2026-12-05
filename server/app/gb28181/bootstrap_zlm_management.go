@@ -91,6 +91,8 @@ func setupZLMManagementCore(nodeService *gbzlmsvc.NodeService, restart *gbzlmsvc
 		// 运行态读的是 ZLM 实际在流的媒体源：推流方断开时 ZLM 不会回调平台，
 		// 只有 getMediaList 能回答「此刻还在不在推」。
 		runtime,
+		// 「断开」走 close_streams：推流接入没有 ZLM 对象可删，只能强制关流。
+		gbzlmmanagement.NewNodePushIngestCloser(executor),
 	)
 	// hook 侧必须在核心装配时就有策略：无人观看回调和按需重建都走它。
 	// 传 nil 会让拉流代理退回「没人看就关、关了不会自己起来」的旧行为。

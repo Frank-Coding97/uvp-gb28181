@@ -7,19 +7,21 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   reset: vi.fn(),
+  stop: vi.fn(),
   remove: vi.fn()
 }));
-const feedback = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
+const feedback = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 
 vi.mock("@/api/gb28181-zlm-push-ingest", () => ({
   listZLMPushIngests: api.list,
   createZLMPushIngest: api.create,
   updateZLMPushIngest: api.update,
   resetZLMPushIngestSecret: api.reset,
+  stopZLMPushIngestStream: api.stop,
   deleteZLMPushIngest: api.remove
 }));
 vi.mock("@arco-design/web-vue", () => ({
-  Message: { success: feedback.success, error: feedback.error, warning: feedback.warning }
+  Message: { success: feedback.success, error: feedback.error, warning: feedback.warning, info: feedback.info }
 }));
 vi.mock("@/hooks/usePermission", () => ({ hasPermission: () => true }));
 // 控制台本体依赖 canvas / lottie，node 环境加载不了；
@@ -191,5 +193,68 @@ describe("PushIngestPanel 播放", () => {
 
     await vi.advanceTimersByTimeAsync(20_000);
     expect(api.list).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PushIngestPanel 停止", () => {
+  const row = (patch: Record<string, unknown> = {}) => ({
+    id: 1,
+    nodeId: 1,
+    nodeName: "节点 1",
+    app: "live",
+    stream: "cam-1",
+    name: "会议室",
+    secret: "s",
+    enabled: true,
+    createdBy: 1,
+    createdAt: 0,
+    rtmpUrl: "rtmp://10.0.0.7:1935/live/cam-1?key=s",
+    rtspUrl: "",
+    portsProbed: true,
+    online: true,
+    readerCount: 0,
+    bytesSpeed: 0,
+    liveSecs: 0,
+    playbackUrls: { wsFlv: "ws://10.0.0.7:11980/live/cam-1.live.flv" },
+    ...patch
+  });
+
+  it("asks ZLM to close exactly the stream being watched", async () => {
+    api.stop.mockResolvedValue({ code: 0, message: "", data: { id: 1, closed: true } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+    const vm = wrapper.vm as any;
+
+    vm.openPlayer(row());
+    await vm.stopStream(row());
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(api.stop).toHaveBeenCalledWith(1);
+    // 停止不是删除：配置必须留着，否则对方重推还得重新登记一遍
+    expect(api.remove).not.toHaveBeenCalled();
+    expect(feedback.success).toHaveBeenCalled();
+    // 正在看的那路断了，控制台必须一起关，否则停在离线画面
+    expect(vm.player.visible).toBe(false);
+  });
+
+  it("does not report an error when the stream was already gone", async () => {
+    api.stop.mockResolvedValue({ code: 0, message: "", data: { id: 1, closed: false } });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await (wrapper.vm as any).stopStream(row());
+
+    expect(feedback.error).not.toHaveBeenCalled();
+    expect(feedback.info).toHaveBeenCalled();
+  });
+
+  it("surfaces upstream failures instead of pretending the stream is gone", async () => {
+    api.stop.mockResolvedValue({ code: 500, message: "节点不可达" });
+    const wrapper = mountPanel();
+    await vi.advanceTimersByTimeAsync(0);
+
+    await (wrapper.vm as any).stopStream(row());
+
+    expect(feedback.error).toHaveBeenCalled();
   });
 });

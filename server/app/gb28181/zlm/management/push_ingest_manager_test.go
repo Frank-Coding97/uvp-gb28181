@@ -120,7 +120,7 @@ func newPushIngestTestManagerWithMedia(store PushIngestStore, media PushIngestMe
 			7: {RTMPPort: 11935, RTMPEnabled: true, RTSPPort: 10554, RTSPEnabled: true, HTTPPort: 11980},
 		},
 	}
-	return NewPushIngestManager(store, nodes, media)
+	return NewPushIngestManager(store, nodes, media, nil)
 }
 
 func TestPushIngestAuthorizePublishKeepsUnregisteredStreamsOpen(t *testing.T) {
@@ -202,7 +202,7 @@ func TestPushIngestBuildsBothProtocolsWithTheNodePorts(t *testing.T) {
 
 func TestPushIngestFallsBackToZLMDefaultPortsWhenNodeConfigIsUnreadable(t *testing.T) {
 	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
-	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil)
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil)
 	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
 	require.NoError(t, err)
 	// 端口读不到时用 ZLM 默认值，并且必须标记出来，界面上要提示。
@@ -310,10 +310,79 @@ func TestPushIngestViewCarriesPlaybackURLsForThePlatformPlayer(t *testing.T) {
 
 func TestPushIngestOmitsPlaybackURLsWhenPortsWereNotProbed(t *testing.T) {
 	nodes := fakePushIngestNodes{nodes: []*node.Node{{ID: 9, Name: "节点 9", Host: "10.0.0.9", State: node.StateActive}}}
-	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil)
+	manager := NewPushIngestManager(&fakePushIngestStore{}, nodes, nil, nil)
 	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 9, App: "live", Stream: "cam-9"})
 	require.NoError(t, err)
 	// 兜底端口拼不出可用的 http-flv，宁可不给地址也不给一个必然打不开的。
 	require.Nil(t, created.PlaybackURLs.WSFLV)
 	require.False(t, created.PortsProbed)
+}
+
+// fakePushIngestCloser 记录被要求断开的流，并可指定返回条数或错误。
+type fakePushIngestCloser struct {
+	closed int
+	err    error
+	calls  []string
+}
+
+func (f *fakePushIngestCloser) CloseAppStream(_ context.Context, nodeID int64, app, stream string) (int, error) {
+	f.calls = append(f.calls, strings.Join([]string{nodeIDString(nodeID), app, stream}, "/"))
+	if f.err != nil {
+		return 0, f.err
+	}
+	return f.closed, nil
+}
+
+func newPushIngestStopTestManager(store PushIngestStore, closer PushIngestStreamCloser) *PushIngestManager {
+	nodes := fakePushIngestNodes{
+		nodes: []*node.Node{{ID: 7, Name: "节点 7", Host: "10.0.0.7", State: node.StateActive}},
+		configs: map[int64]node.ServerConfig{
+			7: {RTMPPort: 11935, RTMPEnabled: true, HTTPPort: 11980},
+		},
+	}
+	return NewPushIngestManager(store, nodes, nil, closer)
+}
+
+// 断开必须精确落在登记的那条身份上：同名的流在别的节点上不该被连带关掉。
+func TestPushIngestStopClosesExactlyTheRegisteredStream(t *testing.T) {
+	store := &fakePushIngestStore{}
+	closer := &fakePushIngestCloser{closed: 2}
+	manager := newPushIngestStopTestManager(store, closer)
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+
+	result, err := manager.StopStream(context.Background(), created.ID)
+	require.NoError(t, err)
+	require.True(t, result.Closed)
+	require.Equal(t, []string{"7/live/cam-1"}, closer.calls)
+}
+
+// 点下去时对方已经自己断了：这不是失败，界面刷新一下状态就对了。
+func TestPushIngestStopReportsStreamAlreadyGone(t *testing.T) {
+	store := &fakePushIngestStore{}
+	manager := newPushIngestStopTestManager(store, &fakePushIngestCloser{closed: 0})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+
+	result, err := manager.StopStream(context.Background(), created.ID)
+	require.NoError(t, err)
+	require.False(t, result.Closed)
+}
+
+// 节点连不上必须报错：假装成功会让用户以为流已经断了，实际还在推。
+func TestPushIngestStopSurfacesUpstreamFailure(t *testing.T) {
+	store := &fakePushIngestStore{}
+	manager := newPushIngestStopTestManager(store, &fakePushIngestCloser{err: errors.New("node down")})
+	created, err := manager.Create(context.Background(), 1, PushIngestCreateInput{NodeID: 7, App: "live", Stream: "cam-1"})
+	require.NoError(t, err)
+
+	_, err = manager.StopStream(context.Background(), created.ID)
+	require.Error(t, err)
+}
+
+// 没装配断开能力时宁可报「服务不可用」，也不能静默返回成功。
+func TestPushIngestStopWithoutCloserIsUnavailable(t *testing.T) {
+	manager := newPushIngestTestManager(&fakePushIngestStore{})
+	_, err := manager.StopStream(context.Background(), 1)
+	require.Error(t, err)
 }

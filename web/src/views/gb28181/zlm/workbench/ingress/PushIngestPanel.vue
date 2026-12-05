@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { Message } from "@arco-design/web-vue";
-import { ClipboardCopy, KeyRound, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
+import { ClipboardCopy, CircleStop, KeyRound, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-vue-next";
 import {
   createZLMPushIngest,
   deleteZLMPushIngest,
   listZLMPushIngests,
   resetZLMPushIngestSecret,
+  stopZLMPushIngestStream,
   updateZLMPushIngest,
   type ZLMPushIngest,
   type ZLMPushIngestPage
@@ -138,6 +139,34 @@ function closePlayer() {
   player.visible = false;
   // 小窗状态不跨会话：下次点播放必须从大窗开始
   player.displayMode = "expanded";
+}
+
+/** 正在断开的那条 id：同一时刻只允许一个，避免连点。 */
+const stoppingId = ref<number | null>(null);
+
+/**
+ * 断开正在推的那一路：调 ZLM close_streams 强制关流，配置保留。
+ *
+ * ⛔ 只断连接，不是封禁：对方若配了自动重连会立刻推回来，
+ *    要真正挡住得停用这条配置或换密钥 —— 这点和拉流代理的「停止」不同。
+ */
+async function stopStream(record: ZLMPushIngest) {
+  if (stoppingId.value !== null) return;
+  stoppingId.value = record.id;
+  try {
+    const response = await stopZLMPushIngestStream(record.id);
+    if (response.code !== 0) throw new Error(response.message || "断开失败");
+    // 断的正是自己正在看的那路：控制台里流已经没了，留着只会显示离线
+    if (player.record?.id === record.id) closePlayer();
+    if (response.data?.closed) Message.success("已断开，对方需要重新推流");
+    else Message.info("对方已经不在推了");
+    await load();
+    scheduleAutoRefresh();
+  } catch (error) {
+    Message.error(error instanceof Error ? error.message : "断开失败");
+  } finally {
+    stoppingId.value = null;
+  }
 }
 
 const playerVisible = computed({
@@ -416,7 +445,7 @@ onBeforeUnmount(clearPollTimer);
       :pagination="false"
       row-key="id"
       class="uvp-data-table push-ingest-panel__table"
-      :scroll="{ x: 1320, y: '100%' }"
+      :scroll="{ x: 1400, y: '100%' }"
     >
       <template #columns>
         <a-table-column title="名称" :width="170">
@@ -479,7 +508,7 @@ onBeforeUnmount(clearPollTimer);
         <a-table-column title="创建时间" :width="150">
           <template #cell="{ record }">{{ formatCreatedAt(record.createdAt) }}</template>
         </a-table-column>
-        <a-table-column title="操作" :width="250" fixed="right">
+        <a-table-column title="操作" :width="330" fixed="right">
           <template #cell="{ record }">
             <div class="uvp-table-actions">
               <!-- 播放对只读用户也开放：这是「看对方推了什么」的唯一入口 -->
@@ -487,6 +516,18 @@ onBeforeUnmount(clearPollTimer);
                 <template #icon><Play :size="14" /></template>
                 <span>播放</span>
               </a-link>
+              <!-- 只有真在推的时候才给「停止」：没流可停，点了只会让人困惑 -->
+              <a-popconfirm
+                v-if="canManage && record.online"
+                content="断开后对方需要重新推流；若对方会自动重连，很快又会推上来。确定断开？"
+                ok-text="断开"
+                @ok="stopStream(record)"
+              >
+                <a-link class="uvp-table-action uvp-table-action--stop">
+                  <template #icon><CircleStop :size="14" /></template>
+                  <span>停止</span>
+                </a-link>
+              </a-popconfirm>
               <template v-if="canManage">
                 <a-link class="uvp-table-action uvp-table-action--edit" @click="openEdit(record)">
                   <template #icon><Pencil :size="14" /></template>

@@ -1274,6 +1274,8 @@ func registerZLMManagementRoutes(zlm *gin.RouterGroup) {
 	zlm.POST("/push-ingests", func(c *gin.Context) { currentZLMManagementController().CreatePushIngestConfig(c) })
 	zlm.PUT("/push-ingests/:id", func(c *gin.Context) { currentZLMManagementController().UpdatePushIngestConfig(c) })
 	zlm.POST("/push-ingests/:id/reset", func(c *gin.Context) { currentZLMManagementController().ResetPushIngestSecret(c) })
+	// 断开正在推的那一路（不碰配置）；和 pull-proxies 的 stop 一样只在有流时给按钮。
+	zlm.POST("/push-ingests/:id/stop", func(c *gin.Context) { currentZLMManagementController().StopPushIngestStream(c) })
 	zlm.DELETE("/push-ingests/:id", func(c *gin.Context) { currentZLMManagementController().DeletePushIngestConfig(c) })
 
 	zlm.GET("/nodes/:id/proxies/pull", func(c *gin.Context) { currentZLMManagementController().PullProxies(c) })
