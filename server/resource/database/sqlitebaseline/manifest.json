@@ -1,12 +1,12 @@
 {
-  "version": "sqlite-baseline-20261122-r1",
+  "version": "sqlite-baseline-20261205-r1",
   "source": "uvp-gb28181.sql",
-  "source_sha256": "4fa0a65582fc516ddd6ce597421553ae54dd960124f1814fa1d9f08034ae7ca2",
-  "sha256": "d163644dab9b163ab235925af81acba27da29fc18947e2c0b3e8290b589b0b44",
-  "tables": 117,
+  "source_sha256": "6f5c40abe61e14931fe6faf29ad5a0703ff2372f1e8746aede2f3efab7fdb1ad",
+  "sha256": "16a093931e16fc58f3f31f3206e667f7f98b4c4d5258721c02cc8b21660f8ab6",
+  "tables": 119,
   "seed_statements": 39,
   "foreign_keys_kept": 3,
-  "autoincrement_tables": 97,
+  "autoincrement_tables": 99,
   "tables_without_autoincrement": [
     "gb_device_operation_intent",
     "gb_openapi_play_grant",

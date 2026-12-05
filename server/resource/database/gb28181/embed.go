@@ -14,4 +14,9 @@ import "embed"
 //go:embed migrations/2026-11-30-sip-security-disposition*.sql
 //go:embed migrations/2026-12-01-permission-menu-binding-backfill*.sql
 //go:embed migrations/2026-12-01-channel-catalog-presence*.sql
+// 2026-12-05 接入管理：MySQL 侧是 10 个细粒度脚本（靠 information_schema 判存在性），
+// 非 MySQL 方言合成一份（见各文件头部注释：SQLite 没有 ADD COLUMN IF NOT EXISTS，
+// 且文件名排序会让 owner-dept 先于建表执行）。⚠️ 漏登记 = 老库升级后没有这两张表，
+// 表现是接入管理页面直接 500、权限里也没有这些接口。
+//go:embed migrations/2026-12-05-*.sql
 var FS embed.FS

@@ -3410,6 +3410,16 @@
           "collation": null
         },
         {
+          "name": "catalog_present",
+          "type": "tinyint(1)",
+          "nullable": false,
+          "default": "1",
+          "extra": "",
+          "comment": "设备当前目录是否包含此通道",
+          "collation": null,
+          "boolean": true
+        },
+        {
           "name": "status",
           "type": "tinyint(1)",
           "nullable": true,

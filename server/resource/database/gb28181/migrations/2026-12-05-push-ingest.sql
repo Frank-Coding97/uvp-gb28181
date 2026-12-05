@@ -24,10 +24,14 @@ CREATE TABLE IF NOT EXISTS `gb_zlm_push_ingest` (
   `name` varchar(128) NOT NULL DEFAULT '' COMMENT '备注（谁在推，给人看）',
   `secret` varchar(64) NOT NULL COMMENT '推流密钥，地址以 ?key= 携带',
   `enabled` tinyint(1) NOT NULL DEFAULT 1,
+  `enable_audio` tinyint(1) NOT NULL DEFAULT 1 COMMENT '0=丢弃音频轨',
+  `record_enabled` tinyint(1) NOT NULL DEFAULT 0 COMMENT '1=由媒体服务器录制 MP4',
+  `owner_dept_id` bigint unsigned NOT NULL DEFAULT 0 COMMENT '归属部门，数据权限按此过滤',
   `created_by` bigint unsigned NOT NULL DEFAULT 0,
   `created_at` datetime(3) NOT NULL,
   `updated_at` datetime(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_gb_zlm_push_ingest_identity` (`node_id`,`app`,`stream`),
-  KEY `idx_gb_zlm_push_ingest_enabled` (`node_id`,`enabled`)
+  KEY `idx_gb_zlm_push_ingest_enabled` (`node_id`,`enabled`),
+  KEY `idx_gb_zlm_push_ingest_dept` (`owner_dept_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='ZLM推流接入配置';

@@ -421,6 +421,7 @@ CREATE TABLE `gb_channel` (
   `latitude` decimal(10,6) NULL DEFAULT 0.000000 COMMENT '纬度',
   `position_source` varchar(16) NOT NULL DEFAULT '' COMMENT 'é€šé“åæ ‡æ¥æº catalog/mobile/manual,ç©º=æ— åæ ‡',
   `position_updated_at` datetime(3) NULL COMMENT 'é€šé“åæ ‡æœ€è¿‘æ›´æ–°æ—¶é—´',
+  `catalog_present` tinyint(1) NOT NULL DEFAULT 1 COMMENT '设备当前目录是否包含此通道',
   `status` tinyint(1) NULL DEFAULT 0 COMMENT '通道在线 0离线 1在线',
   `stream_id` varchar(64) NOT NULL DEFAULT '' COMMENT '当前播放流ID(ZLM app/stream),空=未点播',
   `current_ssrc` varchar(10) NOT NULL DEFAULT '' COMMENT '当前实时媒体会话SSRC',

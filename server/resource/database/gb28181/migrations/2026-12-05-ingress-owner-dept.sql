@@ -60,17 +60,36 @@ SET @ddl := (
 PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- 存量回填 1/2：按创建人的当前部门归属。
-UPDATE `gb_zlm_pull_proxy` AS p
-JOIN `sys_users` AS u ON u.id = p.created_by
-SET p.owner_dept_id = u.dept_id
-WHERE p.owner_dept_id = 0 AND u.dept_id > 0;
+-- ⛔ 本文件按文件名排序跑在「建表」之前（i 开头 < p 开头），表还不存在时这里的
+--    UPDATE 必须整体跳过 —— 否则升级直接报「表不存在」，把启动卡死。
+--    建表语句已直接带 owner_dept_id，新建出来的表没有存量行，跳过不影响结果。
+SET @pull_proxy_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_pull_proxy'
+);
+SET @push_ingest_exists := (
+  SELECT COUNT(*) FROM information_schema.TABLES
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'gb_zlm_push_ingest'
+);
 
-UPDATE `gb_zlm_push_ingest` AS i
-JOIN `sys_users` AS u ON u.id = i.created_by
-SET i.owner_dept_id = u.dept_id
-WHERE i.owner_dept_id = 0 AND u.dept_id > 0;
+SET @ddl := IF(@pull_proxy_exists = 1,
+  'UPDATE `gb_zlm_pull_proxy` p JOIN `sys_users` u ON u.id = p.created_by SET p.owner_dept_id = u.dept_id WHERE p.owner_dept_id = 0 AND u.dept_id > 0',
+  'SELECT 1');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @ddl := IF(@push_ingest_exists = 1,
+  'UPDATE `gb_zlm_push_ingest` i JOIN `sys_users` u ON u.id = i.created_by SET i.owner_dept_id = u.dept_id WHERE i.owner_dept_id = 0 AND u.dept_id > 0',
+  'SELECT 1');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- 存量回填 2/2：创建人已被删除或本身没部门的，落到根部门「总部」，
 -- 保证超管（data_scope=1）之外至少还有归属，不会变成谁都看不见的孤儿数据。
-UPDATE `gb_zlm_pull_proxy` SET `owner_dept_id` = 1 WHERE `owner_dept_id` = 0;
-UPDATE `gb_zlm_push_ingest` SET `owner_dept_id` = 1 WHERE `owner_dept_id` = 0;
+SET @ddl := IF(@pull_proxy_exists = 1,
+  'UPDATE `gb_zlm_pull_proxy` SET `owner_dept_id` = 1 WHERE `owner_dept_id` = 0',
+  'SELECT 1');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @ddl := IF(@push_ingest_exists = 1,
+  'UPDATE `gb_zlm_push_ingest` SET `owner_dept_id` = 1 WHERE `owner_dept_id` = 0',
+  'SELECT 1');
+PREPARE stmt FROM @ddl; EXECUTE stmt; DEALLOCATE PREPARE stmt;
